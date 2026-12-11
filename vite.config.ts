@@ -7,8 +7,8 @@ import { VitePWA } from 'vite-plugin-pwa';
 const REPO_BASE = '/corner-boxing/';
 
 // `--mode http` = plain-HTTP localhost dev (desktop testing). Default dev = HTTPS for the phone.
-export default defineConfig(({ command, mode }) => ({
-  base: command === 'build' ? REPO_BASE : '/',
+export default defineConfig(({ command, mode, isPreview }) => ({
+  base: command === 'build' || isPreview ? REPO_BASE : '/',
   define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.1.0') },
   plugins: [
     react(),

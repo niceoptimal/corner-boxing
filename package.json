@@ -11,6 +11,7 @@
     "prebuild": "node scripts/prepare-assets.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host",
+    "preview:local": "vite preview --mode http --port 4174",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -b"
