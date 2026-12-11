@@ -11,6 +11,8 @@ export interface ComboResult {
   durationMs: number | null;
 }
 
+export const EVENT_LATENCY = 900;
+
 export interface PadMatcherOpts {
   /** ms after the call to start the combo */
   startWindowMs: number;
@@ -38,6 +40,12 @@ export class ComboMatcher {
     const tok = this.combo[this.idx];
     const t = ev.kind === 'punch' ? ev.tPeak : ev.t;
     if (t < this.calledAt) return false;
+    // Too slow? (judged on the punch's own impact time, not when the event arrives)
+    const lim = this.idx === 0 ? this.opts.startWindowMs : this.opts.gapMs;
+    if (t - this.lastT > lim) {
+      this.push('miss', t, this.idx === 0 ? 'too slow off the call' : 'too slow between punches');
+      return true;
+    }
     if (tok.kind === 'punch') {
       if (ev.kind !== 'punch') return false; // ignore stray head movement during punch tokens
       if (ev.verdict.status === 'unclear' || ev.base === 'unclear') {
@@ -70,10 +78,11 @@ export class ComboMatcher {
     if (this.idx >= this.combo.length) this.finish();
   }
 
-  /** Call every frame with current time to apply timeouts. */
+  /** Call every frame with current time to apply timeouts. Punch events arrive after the
+   * hand returns, so allow `EVENT_LATENCY` grace before declaring a miss. */
   tick(now: number) {
     if (this.done) return;
-    const limit = this.idx === 0 ? this.opts.startWindowMs : this.opts.gapMs;
+    const limit = (this.idx === 0 ? this.opts.startWindowMs : this.opts.gapMs) + EVENT_LATENCY;
     if (now - this.lastT > limit) {
       while (this.hits.length < this.combo.length) this.hits.push('miss');
       if (!this.firstFlaw) this.firstFlaw = this.idx === 0 ? 'too slow off the call' : 'finish the combo';

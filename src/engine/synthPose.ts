@@ -1,8 +1,8 @@
-// Synthetic landmark sequences for engine tests. World coords: metres, hips at origin,
+// Synthetic landmark sequences: used by engine tests (fixtures) and lesson demo animations. World coords: metres, hips at origin,
 // y down, smaller z = closer to camera, person's LEFT = +x (as MediaPipe reports a
 // front-facing person in an un-mirrored camera image).
-import type { Landmark, PoseFrame, Vec3 } from '../src/engine/types';
-import { LM } from '../src/engine/landmarks';
+import type { Landmark, PoseFrame, Vec3 } from './types';
+import { LM } from './landmarks';
 
 export type Pose = Record<number, Vec3>;
 

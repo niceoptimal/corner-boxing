@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computeFeatures } from '../src/engine/features';
 import { PunchDetector } from '../src/engine/punchDetector';
 import type { PunchEvent, Stance } from '../src/engine/types';
-import { punchSequence, type PunchKind } from './synth';
+import { punchSequence, type PunchKind } from '../src/engine/synthPose';
 
 function run(kind: PunchKind, opts: Parameters<typeof punchSequence>[1] = {}, stance: Stance = 'orthodox') {
   const det = new PunchDetector(null, undefined, stance);

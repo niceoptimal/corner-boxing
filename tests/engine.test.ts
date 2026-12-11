@@ -10,7 +10,7 @@ import { ComboMatcher } from '../src/engine/padSession';
 import { parseCombo, speakCombo, comboToString, pickCombo, rng } from '../src/engine/combos';
 import { LM } from '../src/engine/landmarks';
 import type { HeadMoveEvent, PunchEvent } from '../src/engine/types';
-import { guardPose, headMoveSequence, holdSequence, punchSequence, toFrame } from './synth';
+import { guardPose, headMoveSequence, holdSequence, punchSequence, toFrame } from '../src/engine/synthPose';
 
 describe('head movement', () => {
   const run = (o: { x: number; y: number; z: number }) => {
@@ -156,7 +156,7 @@ describe('combos + pad matcher', () => {
     b.feed(punch('jab', 300, 'flawed')); b.feed(punch('cross', 600));
     expect(b.result!.verdict.reason).toBe('right hand dropped');
     const c = new ComboMatcher(parseCombo('1-2'), 0, opts);
-    c.feed(punch('jab', 300)); c.tick(2000);
+    c.feed(punch('jab', 300)); c.tick(3000);
     expect(c.result!.hits).toEqual(['clean', 'miss']);
     const d = new ComboMatcher(parseCombo('2b'), 0, opts);
     d.feed(punch('cross', 300, 'clean', 'head'));
