@@ -1,0 +1,49 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import basicSsl from '@vitejs/plugin-basic-ssl';
+import { VitePWA } from 'vite-plugin-pwa';
+
+// GitHub Pages serves the app under /<repo>/. Local dev serves it at /.
+const REPO_BASE = '/corner-boxing/';
+
+export default defineConfig(({ command }) => ({
+  base: command === 'build' ? REPO_BASE : '/',
+  plugins: [
+    react(),
+    basicSsl(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      injectRegister: 'auto',
+      includeAssets: ['icons/*.png', 'icons/*.svg'],
+      manifest: {
+        name: 'Corner — Boxing Coach',
+        short_name: 'Corner',
+        description: 'On-device boxing coach with camera pose tracking.',
+        theme_color: '#0b0b0d',
+        background_color: '#0b0b0d',
+        display: 'standalone',
+        orientation: 'any',
+        start_url: '.',
+        scope: '.',
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        // Precache everything, including the ~15 MB WASM and the pose models.
+        globPatterns: ['**/*.{js,css,html,png,svg,ico,webmanifest,wasm,task}'],
+        maximumFileSizeToCacheInBytes: 40 * 1024 * 1024,
+        navigateFallback: 'index.html',
+        cleanupOutdatedCaches: true,
+      },
+    }),
+  ],
+  server: { host: true, port: 5173 },
+  preview: { host: true, port: 4173 },
+  test: {
+    environment: 'node',
+    include: ['tests/**/*.test.ts'],
+  },
+}));

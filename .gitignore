@@ -1,0 +1,10 @@
+node_modules
+dist
+dev-dist
+public/mediapipe
+public/models/*.task
+*.local
+.DS_Store
+coverage
+tests/tmp
+BOXING_APP_PROMPT.md
