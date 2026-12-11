@@ -40,7 +40,9 @@ export function params(level: number, intensity = 1): DifficultyParams {
 
 /** After a session: raise when clean and not gassed, lower when struggling or gassed. */
 export function adaptLevel(d: Difficulty, m: SessionMetrics): Difficulty {
-  const clean = overallCleanPct(m);
+  // Only trust sessions with enough judged work; tiny samples shouldn't move difficulty.
+  const judged = Object.values(m.punches).reduce((a, s) => a + s.clean + s.flawed, 0);
+  const clean = judged >= 20 ? overallCleanPct(m) : null;
   const combo = m.combos.total >= 5 ? m.combos.clean / m.combos.total : null;
   const perf = combo !== null && clean !== null ? 0.5 * combo + 0.5 * clean : combo ?? clean;
   let level = d.level;
@@ -86,7 +88,7 @@ export function drillFor(w: WeakPoint, level: number): DrillSpec {
     };
     return {
       id: `drill:${w.id}`,
-      title: `${name[0].toUpperCase()}${name.slice(1)} fix`,
+      title: `${name[0].toUpperCase()}${name.slice(1)} ${w.code ? 'fix' : 'sharpening'}`,
       why: w.label,
       combo,
       targetClean: n,

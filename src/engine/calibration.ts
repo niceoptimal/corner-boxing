@@ -95,6 +95,9 @@ export class CalibrationSession {
     if (this.step !== 'punches') return false;
     const label = PUNCH_LABELS[this.punchIdx];
     if (ev.hand !== punchHand(label)) return false;
+    // Reject punches the rules confidently read as a different punch (e.g. a hook while
+    // asked for jabs) — but keep ambiguous ones: that's exactly what calibration is for.
+    if (ev.base !== label && ev.base !== 'unclear' && ev.confidence >= 0.8) return false;
     (this.samples[label] ??= []).push(ev.features);
     return true;
   }

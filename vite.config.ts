@@ -6,12 +6,13 @@ import { VitePWA } from 'vite-plugin-pwa';
 // GitHub Pages serves the app under /<repo>/. Local dev serves it at /.
 const REPO_BASE = '/corner-boxing/';
 
-export default defineConfig(({ command }) => ({
+// `--mode http` = plain-HTTP localhost dev (desktop testing). Default dev = HTTPS for the phone.
+export default defineConfig(({ command, mode }) => ({
   base: command === 'build' ? REPO_BASE : '/',
   define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.1.0') },
   plugins: [
     react(),
-    basicSsl(),
+    ...(mode === 'http' ? [] : [basicSsl()]),
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',

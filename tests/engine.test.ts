@@ -117,6 +117,8 @@ describe('calibration', () => {
     tr.setCalibration(prof);
     for (let i = 0; i < 5; i++) feed(punchSequence('jab', { seed: i + 1 }));
     expect(cal.samples.jab?.length).toBe(5);
+    feed(punchSequence('leadHook', { seed: 9 }));
+    expect(cal.samples.leadHook).toBeUndefined();
     const r = cal.update(t, null, null, assessFrame(null, true));
     expect(r.punch).toBe('cross');
   });

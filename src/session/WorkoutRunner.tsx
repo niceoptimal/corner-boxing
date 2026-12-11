@@ -28,6 +28,7 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   const [betweenLeft, setBetweenLeft] = useState(10);
   const [summary, setSummary] = useState<null | { notes: string[]; dur: number; before: number; after: number }>(null);
   const [intensity, setIntensity] = useState(1);
+  const [confirmEnd, setConfirmEnd] = useState(false);
   const metrics = useRef(new MetricsCollector()).current;
   const coach = useRef(new Coach(settings.verbosity)).current;
   const startedAt = useRef(Date.now());
@@ -86,8 +87,9 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   return (
     <StartGate title={title} onCancel={onExit}>
       {body}
-      <button className="icon-btn" aria-label="End session" style={{ position: 'absolute', zIndex: 15, top: 'calc(var(--sat) + 10px)', left: '50%', transform: 'translateX(-50%)' }}
-        onClick={() => { if (confirm('End this session? Progress so far is saved.')) end(); }}>✕</button>
+      <button className={confirmEnd ? 'btn danger' : 'icon-btn'} aria-label="End session"
+        style={{ position: 'absolute', zIndex: 15, top: 'calc(var(--sat) + 10px)', left: '50%', transform: 'translateX(-50%)', background: confirmEnd ? 'rgba(40,0,0,.9)' : undefined }}
+        onClick={() => { if (confirmEnd) end(); else { setConfirmEnd(true); setTimeout(() => setConfirmEnd(false), 3000); } }}>{confirmEnd ? 'Tap again to end' : '✕'}</button>
     </StartGate>
   );
 }

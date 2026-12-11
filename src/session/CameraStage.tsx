@@ -9,6 +9,7 @@ import type { Landmark, PoseFrame, PunchEvent, Thresholds } from '../engine/type
 import { acquireCamera, cameraErrorMessage, releaseCamera, type CameraError } from '../lib/camera';
 import { getPoseLandmarker, PoseLoop } from '../lib/pose';
 import { SessionRecorder } from '../lib/recorder';
+import { SimLoop, simEnabled } from '../lib/simCamera';
 import { keepAwake } from '../lib/wakeLock';
 import { sfx } from '../lib/sfx';
 import { voice } from '../lib/speech';
@@ -84,6 +85,13 @@ export function CameraStage(p: Props) {
     if (p.apiRef) p.apiRef.current = api;
 
     (async () => {
+      if (simEnabled()) {
+        const sim = new SimLoop((frame, t) => onFrame(frame, t, sim as unknown as PoseLoop));
+        loopRef.current = sim as unknown as PoseLoop;
+        sim.start();
+        setStatus('ready');
+        return;
+      }
       try {
         keepAwake(true);
         stream = await acquireCamera();
@@ -188,7 +196,7 @@ export function CameraStage(p: Props) {
         <div className="overlay-screen solid">
           <div className="callout bad" style={{ fontSize: 40 }}>Can’t track</div>
           <p style={{ maxWidth: 520 }}>{error}</p>
-          <button className="btn primary" onClick={() => location.reload()}>Try again</button>
+          <div className="row"><button className="btn" onClick={() => history.back()}>‹ Back</button><button className="btn primary" onClick={() => location.reload()}>Try again</button></div>
         </div>
       )}
       {status === 'ready' && p.children}

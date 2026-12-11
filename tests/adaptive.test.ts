@@ -89,3 +89,11 @@ describe('adaptive coaching', () => {
     expect(adaptLevel({ level: 4 }, emptyMetrics()).level).toBe(4);
   });
 });
+
+describe('adaptive guard rails', () => {
+  it('does not change level on a tiny sample', () => {
+    const mc = new MetricsCollector();
+    for (let i = 0; i < 3; i++) mc.addPunch({ kind: 'punch', base: 'jab', target: 'head', hand: 'lead', confidence: 0.9, tStart: 0, tPeak: 1, tEnd: 2, guardReturnMs: 200, otherHandUp: true, shoulderTurnDeg: 10, hipTurnDeg: 5, features: [], verdict: { status: 'clean' } });
+    expect(adaptLevel({ level: 5 }, mc.m).level).toBe(5);
+  });
+});

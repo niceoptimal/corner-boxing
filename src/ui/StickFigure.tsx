@@ -74,7 +74,7 @@ export function StickFigure({ moves, southpaw = false, size = 260, speed = 1 }: 
       ctx.clearRect(0, 0, size, size * 1.25);
       // Mirror like a mirror: the viewer sees the figure as in their own front-camera preview.
       // 3/4 view so punches toward the camera are visible as extension.
-      const P = (v: Vec3) => ({ x: size / 2 - (v.x * 0.6 + v.z * 0.8) * size * 0.95, y: size * 0.75 + v.y * size * 0.75 });
+      const P = (v: Vec3) => ({ x: size / 2 - (v.x * 0.82 + v.z * 0.57) * size * 1.15, y: size * 0.55 + v.y * size * 0.68 });
       ctx.lineCap = 'round';
       ctx.strokeStyle = '#3a3a42'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(10, P({ x: 0, y: 0.9, z: 0 }).y + 6); ctx.lineTo(size - 10, P({ x: 0, y: 0.9, z: 0 }).y + 6); ctx.stroke();

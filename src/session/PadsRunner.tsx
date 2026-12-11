@@ -235,7 +235,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
           )}
           {phase === 'round' && feedback && <div className={`callout ${feedback.kind}`} style={{ position: 'absolute', bottom: '16vh', left: 0, right: 0 }}>{feedback.text}</div>}
           {phase === 'rest' && report && (
-            <div style={{ pointerEvents: 'auto', background: 'rgba(0,0,0,.6)', borderRadius: 20, padding: 18 }}>
+            <div style={{ pointerEvents: 'auto', background: 'rgba(0,0,0,.85)', borderRadius: 20, padding: 18 }}>
               <div className="huge l" style={{ color: 'var(--good)' }}>{fmtTime(c.remainingSec)}</div>
               <PunchReport m={report} title={`Round ${c.round} report`} />
             </div>
