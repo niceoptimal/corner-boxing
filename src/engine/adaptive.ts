@@ -1,0 +1,198 @@
+// Adaptive difficulty, correction drills and the Today's Workout generator.
+import { parseCombo, pickCombo, rng, type ComboToken } from './combos';
+import { overallCleanPct, type SessionMetrics } from './metrics';
+import { PUNCH_NAME } from './punchDetector';
+import type { ExerciseId } from './repCounters';
+import { SKILL_KEYS, type SkillKey, type SkillModel, type WeakPoint } from './skillModel';
+import type { PunchBase } from './types';
+
+export interface Difficulty { level: number } // 1..10
+
+export interface DifficultyParams {
+  comboLevel: number;
+  callIntervalMs: number; // time between pad calls
+  startWindowMs: number; // time to start the combo after the call
+  gapMs: number; // max time between combo tokens
+  guardReturnMs: number; // clean if hand returns within this
+  padRounds: number;
+  roundSec: number;
+  restSec: number;
+  drillReps: number;
+  incomingRate: number; // 0..1 chance a call is a defensive one
+}
+
+export function params(level: number, intensity = 1): DifficultyParams {
+  const L = Math.max(1, Math.min(10, level));
+  const i = Math.max(0.5, Math.min(1, intensity));
+  return {
+    comboLevel: L * (0.6 + 0.4 * i),
+    callIntervalMs: Math.round(Math.max(1700, 4300 - L * 250) / i),
+    startWindowMs: Math.round(Math.max(900, 2000 - L * 100) / i),
+    gapMs: Math.round(Math.max(500, 1100 - L * 55) / i),
+    guardReturnMs: Math.round(Math.max(380, 760 - L * 32)),
+    padRounds: Math.round((3 + Math.floor(L / 4)) * (i < 1 ? 0.75 : 1)),
+    roundSec: L >= 6 ? 180 : 120,
+    restSec: Math.round(Math.max(30, 75 - L * 4) / i),
+    drillReps: 6 + Math.round(L * 0.8),
+    incomingRate: Math.min(0.4, 0.08 + L * 0.03),
+  };
+}
+
+/** After a session: raise when clean and not gassed, lower when struggling or gassed. */
+export function adaptLevel(d: Difficulty, m: SessionMetrics): Difficulty {
+  const clean = overallCleanPct(m);
+  const combo = m.combos.total >= 5 ? m.combos.clean / m.combos.total : null;
+  const perf = combo !== null && clean !== null ? 0.5 * combo + 0.5 * clean : combo ?? clean;
+  let level = d.level;
+  if (m.gassed.length) level -= 0.35 * Math.min(2, m.gassed.length);
+  else if (perf !== null && perf >= 0.8) level += 0.3;
+  else if (perf !== null && perf >= 0.7) level += 0.1;
+  else if (perf !== null && perf < 0.55) level -= 0.3;
+  return { level: Math.round(Math.max(1, Math.min(10, level)) * 100) / 100 };
+}
+
+// ---------- Correction drills ----------
+
+export interface DrillSpec {
+  id: string;
+  title: string;
+  why: string;
+  combo: ComboToken[];
+  targetClean: number;
+  criteria: string;
+  guardReturnMs: number;
+  /** body area emphasis for the overlay */
+  focus?: string;
+  weakPointId?: string;
+}
+
+const DRILL_COMBO: Partial<Record<PunchBase, string>> = {
+  jab: '1', cross: '2', leadHook: '3', rearHook: '4', leadUppercut: '5', rearUppercut: '6',
+};
+
+export function drillFor(w: WeakPoint, level: number): DrillSpec {
+  const p = params(level);
+  const strictReturn = Math.max(350, p.guardReturnMs - 120);
+  const n = p.drillReps + 2;
+  if (w.base) {
+    const name = PUNCH_NAME[w.base];
+    const combo = parseCombo(DRILL_COMBO[w.base] ?? '1');
+    const crit: Record<string, string> = {
+      otherHandDropped: `${n} clean ${name}s with the other hand glued to the chin the whole time`,
+      noReturn: `${n} clean ${name}s, back to the chin within ${(strictReturn / 1000).toFixed(1)} s`,
+      slowReturn: `${n} clean ${name}s, back to the chin within ${(strictReturn / 1000).toFixed(1)} s`,
+      noRotation: `${n} clean ${name}s with a visible shoulder turn`,
+      chinUp: `${n} clean ${name}s with the chin tucked`,
+    };
+    return {
+      id: `drill:${w.id}`,
+      title: `${name[0].toUpperCase()}${name.slice(1)} fix`,
+      why: w.label,
+      combo,
+      targetClean: n,
+      criteria: crit[w.code ?? ''] ?? `${n} clean ${name}s`,
+      guardReturnMs: strictReturn,
+      weakPointId: w.id,
+    };
+  }
+  if (w.skill === 'headMovement') {
+    return { id: 'drill:head', title: 'Slip & roll', why: w.label, combo: parseCombo('slipL-slipR-roll'), targetClean: Math.round(n / 2),
+      criteria: `${Math.round(n / 2)} clean slip-slip-roll sequences, hands up`, guardReturnMs: p.guardReturnMs, weakPointId: w.id };
+  }
+  if (w.skill === 'guard') {
+    return { id: 'drill:guard', title: 'Guard discipline 1-2', why: w.label, combo: parseCombo('1-2'), targetClean: n,
+      criteria: `${n} clean 1-2s, both hands home within ${(strictReturn / 1000).toFixed(1)} s`, guardReturnMs: strictReturn, weakPointId: w.id };
+  }
+  if (w.skill === 'body') {
+    return { id: 'drill:body', title: 'Change levels', why: w.label, combo: parseCombo('1-2b'), targetClean: n,
+      criteria: `${n} clean jab, cross-to-body`, guardReturnMs: p.guardReturnMs, weakPointId: w.id };
+  }
+  return { id: `drill:${w.id}`, title: 'Stance 1-2', why: w.label, combo: parseCombo('1-2'), targetClean: n,
+    criteria: `${n} clean 1-2s staying in your stance`, guardReturnMs: p.guardReturnMs, weakPointId: w.id };
+}
+
+// ---------- Workout generator ----------
+
+export type Block =
+  | { kind: 'rope'; title: string; intervals: number; workSec: number; restSec: number }
+  | { kind: 'drill'; title: string; drill: DrillSpec }
+  | { kind: 'pads'; title: string; rounds: number; roundSec: number; restSec: number; weights: Partial<Record<PunchBase, number>> }
+  | { kind: 'shadow'; title: string; rounds: number; roundSec: number; restSec: number }
+  | { kind: 'conditioning'; title: string; items: { id: ExerciseId; target: number }[] }
+  | { kind: 'cooldown'; title: string; stretches: { name: string; seconds: number; cue: string }[] };
+
+export interface WorkoutPlan { minutes: number; level: number; blocks: Block[]; estMinutes: number; focus: string[] }
+
+export const STRETCHES = [
+  { name: 'Shoulder cross-body', seconds: 30, cue: 'Pull your arm across your chest. Switch halfway.' },
+  { name: 'Triceps overhead', seconds: 30, cue: 'Elbow up, hand down your back. Switch halfway.' },
+  { name: 'Hip flexor lunge', seconds: 40, cue: 'Low lunge, squeeze the back glute. Switch halfway.' },
+  { name: 'Hamstring fold', seconds: 30, cue: 'Soft knees, let your head hang.' },
+  { name: 'Calf stretch', seconds: 30, cue: 'Hands on the wall, back heel down. Switch halfway.' },
+  { name: 'Neck release', seconds: 30, cue: 'Ear to shoulder, slow. Both sides.' },
+  { name: 'Box breathing', seconds: 40, cue: 'In for four, hold four, out four, hold four.' },
+];
+
+export function blockMinutes(b: Block): number {
+  switch (b.kind) {
+    case 'rope': return (b.intervals * (b.workSec + b.restSec)) / 60;
+    case 'drill': return 2 + b.drill.targetClean * 0.1;
+    case 'pads': case 'shadow': return (b.rounds * b.roundSec + (b.rounds - 1) * b.restSec) / 60 + 0.5;
+    case 'conditioning': return b.items.reduce((a, i) => a + (i.id === 'plank' ? i.target / 60 + 0.5 : i.target / 15 + 0.5), 0) + 1;
+    case 'cooldown': return b.stretches.reduce((a, s) => a + s.seconds, 0) / 60;
+  }
+}
+
+export function generateWorkout(opts: {
+  minutes: number; level: number; skills: SkillModel; weakPoints: WeakPoint[]; seed?: number;
+}): WorkoutPlan {
+  const { minutes, level, skills, weakPoints } = opts;
+  const r = rng(opts.seed ?? Date.now());
+  const p = params(level);
+  const long = minutes >= 40;
+  const blocks: Block[] = [];
+
+  blocks.push({ kind: 'rope', title: 'Rope warm-up', intervals: long ? 4 : 3, workSec: 60, restSec: 20 });
+
+  // Correction drills for the top weak points (2 for short sessions, 3 for long).
+  const drills = weakPoints.slice(0, long ? 3 : 2).map((w) => drillFor(w, level));
+  if (drills.length < 2) {
+    // No data yet: rotate through skills, weakest first.
+    const weakest = [...SKILL_KEYS].filter((k) => k in { jab: 1, cross: 1, leadHook: 1, rearHook: 1, leadUppercut: 1, rearUppercut: 1 })
+      .sort((a, b) => skills[a].rating - skills[b].rating);
+    for (const k of weakest.slice(0, 2 - drills.length))
+      drills.push(drillFor({ id: `${k}:general`, label: `${PUNCH_NAME[k as PunchBase]} sharpening`, rate: 0, attempts: 0, skill: k, base: k as PunchBase }, level));
+  }
+  for (const d of drills) blocks.push({ kind: 'drill', title: d.title, drill: d });
+
+  // Pad work weighted toward weak punches (but covers everything via the library).
+  const weights: Partial<Record<PunchBase, number>> = {};
+  for (const w of weakPoints) if (w.base) weights[w.base] = (weights[w.base] ?? 0) + 1.5 * w.rate + 0.3;
+  for (const k of ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'] as PunchBase[])
+    weights[k] = (weights[k] ?? 0) + Math.max(0, (65 - skills[k].rating) / 40);
+  blocks.push({ kind: 'pads', title: 'Virtual pads', rounds: long ? p.padRounds : Math.max(2, p.padRounds - 1), roundSec: p.roundSec, restSec: p.restSec, weights });
+  blocks.push({ kind: 'shadow', title: 'Shadowboxing', rounds: long ? 3 : 2, roundSec: p.roundSec, restSec: p.restSec });
+
+  const cond: ExerciseId[] = ['pushup', 'squat', 'burpee', 'jumpingJack', 'plank'];
+  const pick = cond.sort(() => r() - 0.5).slice(0, long ? 4 : 3);
+  const scale = 0.7 + 0.06 * level;
+  const base: Record<ExerciseId, number> = { pushup: 15, squat: 20, burpee: 10, jumpingJack: 30, plank: 45, jumpRope: 100 };
+  blocks.push({ kind: 'conditioning', title: 'Conditioning', items: pick.map((id) => ({ id, target: Math.round(base[id] * scale) })) });
+
+  const stretches = STRETCHES.slice(0, long ? 7 : 5);
+  blocks.push({ kind: 'cooldown', title: 'Cool-down & stretch', stretches });
+
+  // Trim / extend shadow rounds to fit the requested length.
+  let est = blocks.reduce((a, b) => a + blockMinutes(b), 0);
+  const shadow = blocks.find((b) => b.kind === 'shadow') as Extract<Block, { kind: 'shadow' }>;
+  while (est > minutes + 2 && shadow.rounds > 1) { shadow.rounds--; est = blocks.reduce((a, b) => a + blockMinutes(b), 0); }
+  while (est < minutes - 3 && shadow.rounds < 5) { shadow.rounds++; est = blocks.reduce((a, b) => a + blockMinutes(b), 0); }
+
+  return {
+    minutes, level, blocks, estMinutes: Math.round(est),
+    focus: weakPoints.slice(0, 3).map((w) => w.label),
+  };
+}
+
+export { pickCombo };
+export type { SkillKey };

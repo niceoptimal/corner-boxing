@@ -1,0 +1,147 @@
+// Calibration flow logic: framing -> guard hold (3 s) -> 5 of each punch.
+// Produces a CalibrationProfile with personal thresholds and kNN samples.
+import { LM, dist } from './landmarks';
+import type { FrameFeatures } from './features';
+import type { CalibrationProfile, PoseFrame, PunchBase, PunchEvent, Stance, Vec3 } from './types';
+import type { QualityResult } from './frameQuality';
+import { PUNCH_LABELS, PUNCH_NAME } from './punchDetector';
+
+export type CalibStep = 'framing' | 'guard' | 'punches' | 'done';
+
+export interface CalibUi {
+  step: CalibStep;
+  prompt: string;
+  /** 0..1 progress of the current step */
+  progress: number;
+  punch?: PunchBase;
+  punchCount?: number;
+  /** text the coach should say now (only set on transitions) */
+  say?: string;
+}
+
+export const PUNCHES_PER_TYPE = 5;
+const GUARD_HOLD_MS = 3000;
+const FRAMING_HOLD_MS = 1500;
+const PUNCH_TYPE_TIMEOUT_MS = 25000;
+
+const median = (a: number[]) => {
+  if (!a.length) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  return s[Math.floor(s.length / 2)];
+};
+const medVec = (a: Vec3[]): Vec3 => ({ x: median(a.map((v) => v.x)), y: median(a.map((v) => v.y)), z: median(a.map((v) => v.z)) });
+
+export function punchHand(p: PunchBase): 'lead' | 'rear' {
+  return p === 'jab' || p === 'leadHook' || p === 'leadUppercut' ? 'lead' : 'rear';
+}
+
+export class CalibrationSession {
+  step: CalibStep = 'framing';
+  private since = 0;
+  private guardFrames: { ff: FrameFeatures; frame: PoseFrame }[] = [];
+  private punchIdx = 0;
+  private punchSince = 0;
+  samples: Record<string, number[][]> = {};
+  partial: CalibrationProfile | null = null;
+
+  constructor(private stance: Stance) {}
+
+  get currentPunch(): PunchBase | undefined { return this.step === 'punches' ? PUNCH_LABELS[this.punchIdx] : undefined; }
+
+  /** Call every frame. `ff` may be null when no pose. */
+  update(t: number, frame: PoseFrame | null, ff: FrameFeatures | null, q: QualityResult): CalibUi {
+    switch (this.step) {
+      case 'framing': {
+        if (q.fullBodyOk) {
+          if (!this.since) this.since = t;
+          const p = (t - this.since) / FRAMING_HOLD_MS;
+          if (p >= 1) { this.step = 'guard'; this.since = 0; return { step: 'guard', prompt: 'Take your guard and hold still', progress: 0, say: 'Good. Now take your guard and hold still.' }; }
+          return { step: 'framing', prompt: 'Hold there…', progress: p };
+        }
+        this.since = 0;
+        return { step: 'framing', prompt: q.message ?? 'Step back until your full body fits', progress: q.framing * 0.9 };
+      }
+      case 'guard': {
+        const still = ff && frame && q.upperBodyOk && ff.lead.guardDist < 1.1 && ff.rear.guardDist < 1.1;
+        if (still) {
+          if (!this.since) this.since = t;
+          this.guardFrames.push({ ff: ff!, frame: frame! });
+          const p = (t - this.since) / GUARD_HOLD_MS;
+          if (p >= 1) {
+            this.partial = this.buildProfile();
+            this.step = 'punches';
+            this.punchSince = t;
+            const first = PUNCH_LABELS[0];
+            return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${PUNCH_NAME[first]}s`, progress: 0, punch: first, punchCount: 0, say: `Guard recorded. Now throw ${PUNCHES_PER_TYPE} ${PUNCH_NAME[first]}s. Return to guard after each one.` };
+          }
+          return { step: 'guard', prompt: 'Hold your guard', progress: p };
+        }
+        this.since = 0; this.guardFrames = [];
+        return { step: 'guard', prompt: q.issue !== 'ok' ? q.message ?? 'Hands up' : 'Hands up to your chin', progress: 0 };
+      }
+      case 'punches': {
+        const label = PUNCH_LABELS[this.punchIdx];
+        const n = this.samples[label]?.length ?? 0;
+        if (n >= PUNCHES_PER_TYPE || t - this.punchSince > PUNCH_TYPE_TIMEOUT_MS) return this.nextPunch(t);
+        return { step: 'punches', prompt: `${PUNCH_NAME[label]} — ${n}/${PUNCHES_PER_TYPE}`, progress: n / PUNCHES_PER_TYPE, punch: label, punchCount: n };
+      }
+      default:
+        return { step: 'done', prompt: 'Calibration complete', progress: 1 };
+    }
+  }
+
+  /** Feed detected punches while in the punch step. Returns true if accepted. */
+  addPunch(ev: PunchEvent): boolean {
+    if (this.step !== 'punches') return false;
+    const label = PUNCH_LABELS[this.punchIdx];
+    if (ev.hand !== punchHand(label)) return false;
+    (this.samples[label] ??= []).push(ev.features);
+    return true;
+  }
+
+  private nextPunch(t: number): CalibUi {
+    this.punchIdx++;
+    this.punchSince = t;
+    if (this.punchIdx >= PUNCH_LABELS.length) {
+      this.step = 'done';
+      return { step: 'done', prompt: 'Calibration complete', progress: 1, say: 'Calibration complete. Nice work.' };
+    }
+    const label = PUNCH_LABELS[this.punchIdx];
+    return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${PUNCH_NAME[label]}s`, progress: 0, punch: label, punchCount: 0, say: `${PUNCHES_PER_TYPE} ${PUNCH_NAME[label]}s.` };
+  }
+
+  skipPunchType(t: number) { if (this.step === 'punches') return this.nextPunch(t); return null; }
+
+  buildProfile(): CalibrationProfile {
+    const fr = this.guardFrames;
+    const sw = median(fr.map(({ frame }) => dist(frame.world[LM.leftShoulder], frame.world[LM.rightShoulder])));
+    const arm = median(
+      fr.flatMap(({ frame }) => {
+        const w = frame.world;
+        return [
+          dist(w[LM.leftShoulder], w[LM.leftElbow]) + dist(w[LM.leftElbow], w[LM.leftWrist]),
+          dist(w[LM.rightShoulder], w[LM.rightElbow]) + dist(w[LM.rightElbow], w[LM.rightWrist]),
+        ];
+      }),
+    );
+    return {
+      version: 1,
+      createdAt: Date.now(),
+      stance: this.stance,
+      shoulderWidth: sw || 0.35,
+      armLength: arm || 0.55,
+      guardDistLead: median(fr.map((f) => f.ff.lead.guardDist)) || 0.55,
+      guardDistRear: median(fr.map((f) => f.ff.rear.guardDist)) || 0.55,
+      headNeutral: medVec(fr.map((f) => f.ff.headRel)),
+      headHipNeutral: medVec(fr.map((f) => f.ff.headHip)),
+      headPitch: median(fr.map((f) => f.ff.headPitch)),
+      footRatio: median(fr.filter((f) => f.ff.feetVisible).map((f) => f.ff.footRatio)) || 1.1,
+      samples: {},
+    };
+  }
+
+  result(): CalibrationProfile | null {
+    if (!this.partial) return null;
+    return { ...this.partial, samples: this.samples };
+  }
+}
