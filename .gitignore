@@ -3,8 +3,10 @@ dist
 dev-dist
 public/mediapipe
 public/models/*.task
+public/models/*.glb
 *.local
 .DS_Store
 coverage
 tests/tmp
 BOXING_APP_PROMPT.md
+!public/models/boxer.glb

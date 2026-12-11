@@ -4,7 +4,8 @@ import { BONES, LM } from '../engine/landmarks';
 import { blend, guardPose, punchTarget, punchVia, type Pose, type PunchKind } from '../engine/synthPose';
 import type { Vec3 } from '../engine/types';
 
-export type DemoMove = PunchKind | 'guard' | 'slipLeft' | 'slipRight' | 'roll' | 'duck' | 'pullBack' | 'pivot' | 'stepBack';
+export type DemoMove = PunchKind | 'jabBody' | 'crossBody' | 'leadHookBody' | 'rearHookBody'
+  | 'guard' | 'slipLeft' | 'slipRight' | 'roll' | 'duck' | 'pullBack' | 'pivot' | 'stepBack';
 
 function headOffset(p: Pose, o: Vec3, shoulders = 0.5): Pose {
   const out: Pose = { ...p };
@@ -28,8 +29,10 @@ export function demoKeys(move: DemoMove, southpaw = false): Pose[] {
     case 'pivot': { const p = { ...g }; p[LM.rightAnkle] = { x: 0.05, y: 0.85, z: 0.25 }; p[LM.rightKnee] = { x: -0.04, y: 0.42, z: 0.12 }; keys = [g, p]; break; }
     case 'stepBack': { const p: Pose = {}; for (const k of Object.keys(g)) p[+k] = { ...g[+k], y: g[+k].y, z: g[+k].z + 0.2 }; keys = [g, p]; break; }
     default: {
-      const via = punchVia(move);
-      keys = via ? [g, { ...g, ...via } as Pose, punchTarget(move)] : [g, punchTarget(move)];
+      const body = move.endsWith('Body');
+      const kind = (body ? move.slice(0, -4) : move) as PunchKind;
+      const via = punchVia(kind);
+      keys = via ? [g, { ...g, ...via } as Pose, punchTarget(kind, body)] : [g, punchTarget(kind, body)];
     }
   }
   if (southpaw) {

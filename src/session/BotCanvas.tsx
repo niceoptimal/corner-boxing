@@ -1,25 +1,54 @@
-// Full-screen canvas that animates the pad-holder bot at display refresh rate.
+// Full-screen pad holder: a 3D human in a ring (three.js) plus a 2D overlay canvas for
+// approach rings, grades and banners. Animates at display refresh rate.
 import { useEffect, useRef } from 'react';
-import { drawBot, type BotScene } from './botDraw';
+import { botFrame, drawOverlay, type BotScene } from './botDraw';
+import { Figure3D } from '../three/figure';
+import { KITS } from '../three/humanRig';
 
 export function BotCanvas({ scene }: { scene: React.MutableRefObject<BotScene> }) {
-  const ref = useRef<HTMLCanvasElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const gl = useRef<HTMLCanvasElement>(null);
+  const ov = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
+    let fig: Figure3D | null = null;
+    try { fig = new Figure3D(gl.current!, { ring: true, kit: KITS.partner }); } catch (e) { console.error('3D unavailable', e); }
     let id = 0;
+    let lastW = 0, lastH = 0;
     const loop = () => {
-      const cv = ref.current;
-      if (cv) {
+      const cv = ov.current, box = wrap.current;
+      if (cv && box) {
+        const now = performance.now();
+        const sc = scene.current;
+        const W = box.clientWidth, H = box.clientHeight;
         const dpr = Math.min(2, window.devicePixelRatio || 1);
-        const W = cv.clientWidth, H = cv.clientHeight;
-        if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-        const ctx = cv.getContext('2d')!;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        try { drawBot(ctx, W, H, scene.current, performance.now()); } catch (e) { console.error(e); }
+        if (W !== lastW || H !== lastH) {
+          lastW = W; lastH = H;
+          cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+          fig?.resize(W, H);
+          // frame his upper body and the mitts; back off on narrow (portrait) screens
+          const aspect = W / Math.max(1, H);
+          fig?.setView(0, Math.min(4.6, 2.5 * Math.max(1, 0.8 / aspect)), 1.5, 1.2);
+        }
+        try {
+          const f = botFrame(sc, now);
+          if (fig) { fig.setPose(f.pose, f.hands); fig.render(); }
+          const ctx = cv.getContext('2d')!;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawOverlay(ctx, W, H, sc, now, f, (side) => fig ? fig.handScreen(side > 0 ? 0 : 1, W, H) : { x: W / 2 + side * W * 0.15, y: H * 0.4, r: 30 });
+          // getting tagged shakes the view
+          const sh = now - sc.taggedAt < 350 ? (1 - (now - sc.taggedAt) / 350) * 14 : 0;
+          box.style.transform = sh ? `translate(${(Math.random() - 0.5) * sh}px, ${(Math.random() - 0.5) * sh}px)` : '';
+        } catch (e) { console.error(e); }
       }
       id = requestAnimationFrame(loop);
     };
     id = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(id);
+    return () => { cancelAnimationFrame(id); fig?.dispose(); };
   }, [scene]);
-  return <canvas ref={ref} className="bot-scene" />;
+  return (
+    <div ref={wrap} className="bot-scene">
+      <canvas ref={gl} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
+      <canvas ref={ov} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
+    </div>
+  );
 }

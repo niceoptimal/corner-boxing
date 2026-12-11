@@ -15,7 +15,7 @@ import { ShadowRunner } from '../session/ShadowRunner';
 import { ReadRunner } from '../session/ReadRunner';
 import { Quiz } from '../ui/Quiz';
 import { StartGate } from '../session/StartGate';
-import { StickFigure } from '../ui/StickFigure';
+import { Demo3D } from '../ui/Demo3D';
 import { Page } from '../ui/components';
 import { useCoachData } from './useCoachData';
 import type { LessonProgress } from './Lessons';
@@ -96,7 +96,7 @@ export function Lesson({ id }: { id: string }) {
       ))}
       <div className="card" style={{ marginBottom: 14, background: '#101014' }}>
         <div className="small muted" style={{ textTransform: 'uppercase', fontWeight: 800, letterSpacing: '.08em' }}>What good looks like</div>
-        <StickFigure moves={lesson.demo} southpaw={settings.stance === 'southpaw'} size={240} />
+        <Demo3D moves={lesson.demo} southpaw={settings.stance === 'southpaw'} />
       </div>
       <div className="card tight" style={{ marginBottom: 14 }}><b>Pass:</b> {lesson.pass}</div>
       {lesson.honesty && <div className="card tight small muted" style={{ marginBottom: 14 }}>📷 {lesson.honesty}</div>}

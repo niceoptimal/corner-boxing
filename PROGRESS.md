@@ -4,7 +4,8 @@
 Session 1 (2026-12-11): all 10 phases built, 55 unit tests passing, deployed.
 **Live URL: https://niceoptimal.github.io/corner-boxing/** (repo: https://github.com/niceoptimal/corner-boxing)
 Session 2 (2026-12-11): first iPhone feedback acted on. False punches fixed, duck/slip detection rewritten, pad work rebuilt as a pad-holder bot with rhythm, tells and feints, new "Reading punches" and "Fix common problems" lesson tracks. 70 tests passing.
-Next session: iPhone check of the bot (timing windows feel, head-movement thresholds, tell readability from 2.5 m), then fixtures + tuning.
+Session 3 (2026-12-11): 3D. A realistic human boxer (built in Blender with MakeHuman, all CC0) is now the pad holder (in a boxing ring, moves like a person) and the lesson demo figure (slow-mo, highlight pauses, technically correct poses incl. body shots with a level change).
+Next session: iPhone check of the bot (timing windows feel, head-movement thresholds, tell readability from 2.5 m, 3D frame rate next to MediaPipe), then fixtures + tuning.
 
 ## Phases
 | # | Phase | Status |
@@ -46,7 +47,13 @@ Next task: install on the iPhone, run calibration + a pad round with debug mode 
 - **Difficulty only adapts** with ≥ 20 judged punches or ≥ 5 combos in a session.
 - **Models**: `pose_landmarker_lite` (default, fastest) and `pose_landmarker_full` (optional in settings), float16, downloaded at build time by `scripts/prepare-assets.mjs` (not committed).
 
+- **3D character**: `public/models/boxer.glb` (committed, ~4.9 MB, precached) is built by `scripts/blender/build_boxer.py` (Blender 4.2+ with the MPFB extension and the CC0 "MakeHuman system assets" pack): muscular male, Mixamo-compatible rig, MakeHuman skin/eyes/brows/hair, plus trunks and boots cut from the body surface and modelled gloves. Everything is CC0. Rebuild: `blender --background --python scripts/blender/build_boxer.py -- public/models/boxer.glb`.
+- **Driving the character**: `src/three/humanRig.ts` retargets a 33-point landmark pose onto the rig (aim each limb bone at the next joint; hips/chest/head from two-vector frames). Kit colours tint trunks/trim per use (red for the demo boxer, black/gold for the pad holder). The low-poly figure in `figure.ts` stays as a fallback while the model loads or if it fails.
+- **Demo poses** come from `src/three/technique.ts` (parametric: blade, hip/chest yaw, knee drop, lean, tilt, head, IK'd wrist targets), not from the engine's synthetic poses (those stay simple because the tests depend on them). Straights to the head go to the opponent's chin with an upright body; body shots change level with the knees; hooks ~90° with elbow at shoulder height and a foot pivot; uppercuts dip then drive up.
+- **Pad holder** (`src/session/botDraw.ts` + `BotCanvas.tsx`): pose is a pure function of combo state + time (breathing, beat bounce, sway, wandering with real foot steps, glances, mitt taps between combos, step-in swings, tells as body motion). A 2D overlay draws the approach rings, grades and banners at the mitts' projected screen positions.
+
 ## Known issues / not yet verified on iPhone
+- 3D rendering cost next to MediaPipe on the iPhone 14 is unmeasured (shadows + ~16k-vertex skinned character). If FPS drops, first lower the 3D pixel ratio or turn off shadows in `figure.ts`.
 - **Nothing has run on a real iPhone or a real camera yet.** All tracking logic is verified on synthetic landmark sequences (unit tests) and a simulated boxer (`?sim`). Thresholds will need tuning from real fixtures.
 - FPS target ≥ 25 on iPhone 14: unmeasured. Desktop (old GeForce GT 545, GPU delegate) ran ~57 ms/frame with no person in view. Lite model is the default; if FPS is low, check the debug readout first.
 - MediaPipe world-landmark depth (z) is noisy: jab/cross detection uses extension and elbow angle mainly; pull-backs and shoulder/hip rotation are rough.
@@ -61,4 +68,5 @@ Next task: install on the iPhone, run calibration + a pad round with debug mode 
 - 2026-12-11: Scaffold, icons, asset pipeline. Engine modules + 51 unit tests.
 - 2026-12-11: Browser layer (camera, pose loop, voice queue, sfx, wake lock, recorder), Dexie data layer, all screens and session runners, lessons, onboarding/placement, progress, recordings, settings, export/import.
 - 2026-12-11: Sim camera mode, adaptive guard rails, calibration sample filter, fixture replay test. Public repo + GitHub Pages workflow; deployed. Offline verified on localhost.
+- 2026-12-11 (session 3): Realistic 3D boxer (Blender + MakeHuman, CC0) as pad holder in a ring and as the lesson demo figure; demo poses rewritten for correct technique; body-shot demos added.
 - 2026-12-11 (session 2): From first iPhone use — false punches (arm already out / jitter), ducks and slips never registering, pad work disliked. Fixed detection (smoothing, start-from-guard, real-movement checks, image-space head movement), rebuilt pad work as a pad-holder bot with rhythm, tells, swings and feints, added "Reading punches" (tells quiz + bot reading drills, feints, rhythm, flinching) and "Fix common problems" (17 lessons) tracks.

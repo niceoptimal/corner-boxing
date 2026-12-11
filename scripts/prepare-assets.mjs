@@ -22,7 +22,7 @@ const modelDir = join(root, 'public/models');
 mkdirSync(modelDir, { recursive: true });
 for (const [name, url] of Object.entries(models)) {
   const p = join(modelDir, name);
-  if (existsSync(p) && statSync(p).size > 100_000) continue;
+  if (existsSync(p) && statSync(p).size > 50_000) continue;
   console.log(`Downloading ${name} ...`);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to download ${name}: ${res.status}`);
