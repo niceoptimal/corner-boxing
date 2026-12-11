@@ -45,7 +45,8 @@ export function detect(lm: PoseLandmarker, video: HTMLVideoElement, t: number): 
   if (!r.landmarks?.length || !r.worldLandmarks?.length) return null;
   const conv = (a: { x: number; y: number; z: number; visibility?: number }[]): Landmark[] =>
     a.map((p) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility ?? 1 }));
-  return { t, image: conv(r.landmarks[0]), world: conv(r.worldLandmarks[0]) };
+  const aspect = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 0.75;
+  return { t, image: conv(r.landmarks[0]), world: conv(r.worldLandmarks[0]), aspect };
 }
 
 /** Runs detection on every new video frame. */

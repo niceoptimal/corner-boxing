@@ -14,6 +14,7 @@ interface Sample {
   ext: number;
   guardDist: number;
   otherGuardDist: number;
+  img: { x: number; y: number };
   shoulderYaw: number;
   hipYaw: number;
   headPitch: number;
@@ -27,13 +28,21 @@ interface ArmState {
   peakDisp: number;
   refractoryUntil: number;
   history: Sample[]; // short rolling window for velocity + start point
+  /** provisional event emitted at impact (null = rejected / none yet) */
+  impact: PunchEvent | null;
+  impactDone: boolean;
 }
 
 export const PUNCH_LABELS: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
 
 const START_DISP = 0.35; // sw: wrist displacement from guard to call it a punch start
 const MIN_PEAK_DISP = 0.5; // sw
-const MIN_SPEED = 2.2; // sw/s
+const MIN_SPEED = 2.2; // sw/s, sustained over ~2 frames
+const MIN_MEAN_SPEED = 1.6; // sw/s, start → peak
+// Real-movement checks (a held arm + tracking jitter must never count as a punch):
+const MIN_ANGLE_GAIN = 25; // deg: straights must actually extend the elbow
+const MIN_IMG_TRAVEL = 0.2; // image torso lengths: hooks must visibly travel
+const MIN_IMG_RISE = 0.1; // image torso lengths: uppercuts must visibly come up
 const MAX_ACTIVE_MS = 900; // start->peak
 const MAX_RETURN_WAIT = 1200; // peak->give up waiting for the hand to come home
 const BODY_TARGET_Y = 0.4; // wrist this far below shoulder line (sw) at peak = body shot
@@ -126,6 +135,9 @@ export function classify(f: number[], role: HandRole, knn: Knn | null): Classify
 export class PunchDetector {
   private arms: Record<HandRole, ArmState> = { lead: this.fresh(), rear: this.fresh() };
   private knn: Knn | null = null;
+  private nextId = 1;
+  /** provisional events from the last update() (emitted at impact, before the return is known) */
+  impacts: PunchEvent[] = [];
   constructor(
     private calib: CalibrationProfile | null,
     public thresholds: Thresholds = DEFAULT_THRESHOLDS,
@@ -144,7 +156,7 @@ export class PunchDetector {
   }
 
   private fresh(): ArmState {
-    return { phase: 'guard', start: null, samples: [], peakIdx: 0, peakDisp: 0, refractoryUntil: 0, history: [] };
+    return { phase: 'guard', start: null, samples: [], peakIdx: 0, peakDisp: 0, refractoryUntil: 0, history: [], impact: null, impactDone: false };
   }
 
   reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; }
@@ -160,6 +172,7 @@ export class PunchDetector {
   /** Feed one frame; returns any punches that completed on this frame. */
   update(ff: FrameFeatures): PunchEvent[] {
     const out: PunchEvent[] = [];
+    this.impacts = [];
     for (const role of ['lead', 'rear'] as HandRole[]) {
       const ev = this.updateArm(role, ff);
       if (ev) out.push(ev);
@@ -184,6 +197,7 @@ export class PunchDetector {
       shoulderYaw: ff.shoulderYaw,
       hipYaw: ff.hipYaw,
       headPitch: ff.headPitch,
+      img: arm.img,
     };
   }
 
@@ -210,9 +224,11 @@ export class PunchDetector {
       // Reference = most "guarded" sample in the recent window.
       const ref = st.history.reduce((a, b) => (b.guardDist < a.guardDist ? b : a), st.history[0]);
       const disp = dist3(s.rel, ref.rel);
-      const prev = st.history[st.history.length - 2];
-      const speed = prev ? dist3(s.rel, prev.rel) / Math.max(1, s.t - prev.t) * 1000 : 0;
-      if (disp > START_DISP && speed > MIN_SPEED && ref.guardDist < gThr * 1.15) {
+      // Speed over ~2 frames (one jittery frame can't start a punch).
+      const prev = st.history[Math.max(0, st.history.length - 3)];
+      const speed = prev && prev !== s ? dist3(s.rel, prev.rel) / Math.max(1, s.t - prev.t) * 1000 : 0;
+      // Must start from the guard: a hand that's already out can't "throw" a punch.
+      if (disp > START_DISP && speed > MIN_SPEED && ref.guardDist < gThr) {
         st.phase = 'active';
         st.start = ref;
         st.samples = st.history.filter((h) => h.t >= ref.t);
@@ -232,6 +248,11 @@ export class PunchDetector {
       if (disp < st.peakDisp * 0.8 || s.t - start.t > MAX_ACTIVE_MS) {
         if (st.peakDisp < MIN_PEAK_DISP || peak.t - start.t > MAX_ACTIVE_MS) { this.endArm(st, s.t); return null; }
         st.phase = 'returning';
+        // Impact: emit a provisional event right away so pads can react at the moment of contact.
+        const imp = this.buildEvent(role, start, st.samples, st.peakIdx, null, false, s.t, ff, true);
+        st.impactDone = true;
+        st.impact = imp;
+        if (imp) this.impacts.push(imp);
       }
       return null;
     }
@@ -244,8 +265,11 @@ export class PunchDetector {
     const chained = !back && minSince < st.peakDisp * 0.55 && disp > minSince + START_DISP * 0.8;
     const timedOut = s.t - peak.t > MAX_RETURN_WAIT;
     if (back || chained || timedOut) {
-      const ev = this.buildEvent(role, start, st.samples, st.peakIdx, back ? s.t - peak.t : null, chained, s.t, ff);
+      // Final event only if the impact was accepted; same id as the provisional one.
+      const ev = st.impact ? this.buildEvent(role, start, st.samples, st.peakIdx, back ? s.t - peak.t : null, chained, s.t, ff, false, st.impact.id) : null;
       this.endArm(st, chained ? s.t - 120 : s.t);
+      // Hand never came home and the read was weak: more likely an arm movement than a punch.
+      if (ev && timedOut && !back && ev.confidence < 0.6) return null;
       return ev;
     }
     return null;
@@ -257,11 +281,14 @@ export class PunchDetector {
     st.samples = [];
     st.peakDisp = 0;
     st.refractoryUntil = t + 120;
+    st.impact = null;
+    st.impactDone = false;
   }
 
   private buildEvent(
     role: HandRole, start: Sample, samples: Sample[], peakIdx: number,
     returnMs: number | null, chained: boolean, tEnd: number, ff: FrameFeatures,
+    provisional = false, id?: number,
   ): PunchEvent | null {
     const peak = samples[peakIdx];
     const features = trajectoryFeatures(start, samples, peak, role);
@@ -269,6 +296,7 @@ export class PunchDetector {
     // A hand dropping down and away is not a punch.
     const rs = ruleScores(features);
     if (features[2] < -0.5 && rs.straight < 0.3 && rs.upper < 0.3 && rs.hook < 0.3) return null;
+    if (!realMovement(start, samples, peak, cls.base, reach(peak, start))) return null;
     const target = peak.rel.y > BODY_TARGET_Y ? 'body' : 'head';
     const otherThr = this.guardThreshold(role === 'lead' ? 'rear' : 'lead');
     // The other hand must be home around the moment of impact (peak ± a little).
@@ -279,6 +307,8 @@ export class PunchDetector {
     const hipTurnDeg = ff.rotationVisible ? Math.abs(yawDiff(peak.hipYaw, start.hipYaw)) : null;
     const ev: PunchEvent = {
       kind: 'punch',
+      id: id ?? this.nextId++,
+      provisional,
       base: cls.base,
       target,
       hand: role,
@@ -296,11 +326,28 @@ export class PunchDetector {
     ev.verdict = judgePunch(ev, {
       thresholds: this.thresholds,
       stance: this.stance,
-      chained,
+      chained: chained || provisional,
       chinUp: this.calib ? peak.headPitch < this.calib.headPitch - 0.12 : false,
     });
     return ev;
   }
+}
+
+/** Did the arm really throw something, or is this tracking jitter / an arm that was already out? */
+export function realMovement(start: Sample, samples: Sample[], peak: Sample, base: PunchBase | 'unclear', peakReach: number): boolean {
+  // Time from when the hand actually started moving (the start sample can be a held guard frame).
+  const moveStart = samples.find((s) => reach(s, start) > peakReach * 0.15) ?? start;
+  const ms = Math.max(60, peak.t - moveStart.t);
+  if ((peakReach / ms) * 1000 < MIN_MEAN_SPEED) return false;
+  const angleGain = peak.elbowAngle - start.elbowAngle;
+  const imgTravel = Math.hypot(peak.img.x - start.img.x, peak.img.y - start.img.y);
+  let lowest = start.img.y;
+  for (const s of samples) { if (s.t > peak.t) break; lowest = Math.max(lowest, s.img.y); }
+  const imgRise = lowest - peak.img.y;
+  if (base === 'jab' || base === 'cross') return angleGain >= MIN_ANGLE_GAIN || imgTravel >= MIN_IMG_TRAVEL * 1.5;
+  if (base === 'leadHook' || base === 'rearHook') return imgTravel >= MIN_IMG_TRAVEL;
+  if (base === 'leadUppercut' || base === 'rearUppercut') return imgRise >= MIN_IMG_RISE;
+  return angleGain >= MIN_ANGLE_GAIN || imgTravel >= MIN_IMG_TRAVEL;
 }
 
 /** Punch "reach" from the start point; upward travel counts extra so uppercuts peak at the top, not the dip. */

@@ -10,6 +10,8 @@ export interface PoseFrame {
   t: number; // ms
   image: Landmark[];
   world: Landmark[];
+  /** image width / height (for isotropic image-space measurements). Default 0.75. */
+  aspect?: number;
 }
 
 export type Stance = 'orthodox' | 'southpaw';
@@ -21,6 +23,10 @@ export type Target = 'head' | 'body';
 
 export interface PunchEvent {
   kind: 'punch';
+  /** stable id: the provisional (impact) event and the final event share it */
+  id?: number;
+  /** true for the early event emitted at impact, before the guard return is known */
+  provisional?: boolean;
   base: PunchBase | 'unclear';
   target: Target;
   hand: HandRole;

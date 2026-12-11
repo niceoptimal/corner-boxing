@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { computeFeatures } from '../src/engine/features';
 import { PunchDetector } from '../src/engine/punchDetector';
 import type { PunchEvent, Stance } from '../src/engine/types';
-import { punchSequence, type PunchKind } from '../src/engine/synthPose';
+import { blend, guardPose, holdSequence, punchSequence, punchTarget, toFrame, type PunchKind } from '../src/engine/synthPose';
+import { Tracker } from '../src/engine/tracker';
 
 function run(kind: PunchKind, opts: Parameters<typeof punchSequence>[1] = {}, stance: Stance = 'orthodox') {
   const det = new PunchDetector(null, undefined, stance);
@@ -85,5 +86,49 @@ describe('punch detection + classification', () => {
     const out: PunchEvent[] = [];
     for (const f of [...a, ...b]) { const ff = computeFeatures(f, 'orthodox'); if (ff) out.push(...det.update(ff)); }
     expect(out.map((e) => e.base)).toEqual(['jab', 'cross']);
+  });
+});
+
+describe('no false punches', () => {
+  const runTracker = (frames: ReturnType<typeof holdSequence>) => {
+    const tr = new Tracker({ stance: 'orthodox', calib: null });
+    const out: PunchEvent[] = [];
+    for (const f of frames) out.push(...tr.process(f, f.t).punches);
+    return out;
+  };
+  const noisyHold = (p: ReturnType<typeof guardPose>, ms: number, noise: number, seed = 9) => {
+    let s = seed;
+    const rand = () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; };
+    const out = [];
+    for (let t = 0; t < ms; t += 33) out.push(toFrame(p, t, rand, noise));
+    return out;
+  };
+  it('arm held out in the jab position with tracking jitter is not a punch', () => {
+    expect(runTracker(noisyHold(punchTarget('jab'), 4000, 0.015))).toEqual([]);
+  });
+  it('arm already up in the uppercut position is not an uppercut', () => {
+    expect(runTracker(noisyHold(punchTarget('leadUppercut'), 4000, 0.015))).toEqual([]);
+  });
+  it('slowly raising the arm is not a punch', () => {
+    const g = guardPose(), up = punchTarget('leadUppercut');
+    const frames = [];
+    for (let t = 0; t < 1500; t += 33) frames.push(toFrame(blend(g, up, t / 1500), t));
+    expect(runTracker(frames)).toEqual([]);
+  });
+  it('still detects real punches through the smoother', () => {
+    const ev = runTracker(punchSequence('leadUppercut', { seed: 2, noise: 0.006 }));
+    expect(ev.map((e) => e.base)).toEqual(['leadUppercut']);
+  });
+  it('emits a provisional impact before the final event, with the same id', () => {
+    const tr = new Tracker({ stance: 'orthodox', calib: null });
+    let impactT = -1, finalT = -1, impactId = -1, finalId = -2;
+    for (const f of punchSequence('jab', { seed: 1 })) {
+      const o = tr.process(f, f.t);
+      if (o.impacts.length && impactT < 0) { impactT = f.t; impactId = o.impacts[0].id!; }
+      if (o.punches.length && finalT < 0) { finalT = f.t; finalId = o.punches[0].id!; }
+    }
+    expect(impactT).toBeGreaterThan(0);
+    expect(impactT).toBeLessThan(finalT);
+    expect(impactId).toBe(finalId);
   });
 });

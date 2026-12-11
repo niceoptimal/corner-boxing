@@ -109,7 +109,7 @@ export function toFrame(p: Pose, t: number, rand?: () => number, noise = 0, sout
     world.push(w);
     image.push({ x: 0.5 + w.x * 0.6, y: 0.45 + w.y * 0.45, z: w.z, visibility });
   }
-  return { t, world, image };
+  return { t, world, image, aspect: 0.75 };
 }
 
 function mirrorIndex(i: number): number {

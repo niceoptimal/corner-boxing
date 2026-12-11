@@ -5,6 +5,7 @@ import { checkForm, type FormState } from './formChecks';
 import { GestureTracker, type GestureEvent, type GestureState } from './gestures';
 import { HeadMovementDetector } from './headMovement';
 import { PunchDetector } from './punchDetector';
+import { PoseSmoother } from './smoothing';
 import type { CalibrationProfile, HeadMoveEvent, PoseFrame, PunchEvent, Stance, Thresholds } from './types';
 import { DEFAULT_THRESHOLDS } from './types';
 
@@ -15,6 +16,8 @@ export interface TrackerOutput {
   ff: FrameFeatures | null;
   form: FormState | null;
   punches: PunchEvent[];
+  /** provisional punch events at the moment of impact (same ids as the later final events) */
+  impacts: PunchEvent[];
   head: HeadMoveEvent | null;
   gestures: GestureEvent[];
   gesture: GestureState;
@@ -35,6 +38,7 @@ export class Tracker {
   punch: PunchDetector;
   head: HeadMovementDetector;
   gestures = new GestureTracker();
+  smoother = new PoseSmoother();
   thresholds: Thresholds;
   private guardDownSince = 0;
   private guardDropFired = false;
@@ -42,13 +46,13 @@ export class Tracker {
   constructor(public opts: TrackerOptions) {
     this.thresholds = { ...DEFAULT_THRESHOLDS, ...(opts.thresholds ?? {}) };
     this.punch = new PunchDetector(opts.calib, this.thresholds, opts.stance);
-    this.head = new HeadMovementDetector(opts.calib?.headHipNeutral);
+    this.head = new HeadMovementDetector();
   }
 
   setCalibration(c: CalibrationProfile | null) {
     this.opts.calib = c;
     this.punch.setCalibration(c);
-    this.head = new HeadMovementDetector(c?.headHipNeutral);
+    this.head = new HeadMovementDetector();
   }
 
   setThresholds(t: Partial<Thresholds>) {
@@ -56,21 +60,25 @@ export class Tracker {
     this.punch.thresholds = this.thresholds;
   }
 
-  process(frame: PoseFrame | null, t: number, brightness?: number): TrackerOutput {
+  process(rawFrame: PoseFrame | null, t: number, brightness?: number): TrackerOutput {
+    // Smooth landmark jitter before anything reads it (the skeleton drawn also uses this).
+    const frame = rawFrame ? this.smoother.apply(rawFrame) : null;
+    if (!rawFrame) this.smoother.reset();
     const quality = assessFrame(frame?.image ?? null, !!this.opts.needFullBody, brightness);
     const present = quality.upperBodyOk;
     let ff: FrameFeatures | null = null, form: FormState | null = null;
-    let punches: PunchEvent[] = [], head: HeadMoveEvent | null = null, guardDropped = false;
+    let punches: PunchEvent[] = [], impacts: PunchEvent[] = [], head: HeadMoveEvent | null = null, guardDropped = false;
 
     if (frame && present) {
       ff = computeFeatures(frame, this.opts.stance, this.opts.calib);
       if (ff) {
         const boxing = this.opts.boxing !== false;
-        if (boxing) punches = this.punch.update(ff);
+        if (boxing) { punches = this.punch.update(ff); impacts = this.punch.impacts; }
         form = checkForm(ff, this.opts.calib, this.thresholds, {
           punching: { lead: this.punch.isActive('lead'), rear: this.punch.isActive('rear') },
         });
-        if (boxing) head = this.head.update(ff, form.guardUp);
+        // Throwing a cross moves the head too: don't call that a slip.
+        if (boxing) head = this.head.update(frame, ff.headHip.z, { suppress: this.punch.isActive('lead') || this.punch.isActive('rear') });
         if (boxing && !form.guardUp) {
           if (!this.guardDownSince) this.guardDownSince = t;
           if (!this.guardDropFired && t - this.guardDownSince > 400) { guardDropped = true; this.guardDropFired = true; }
@@ -78,6 +86,6 @@ export class Tracker {
       }
     }
     const g = this.gestures.update({ t, present, handsUp: handsAboveHead(frame?.image ?? null), guardUp: !!form?.guardUp });
-    return { t, frame, quality, ff, form, punches, head, gestures: g.events, gesture: g.state, guardDropped };
+    return { t, frame, quality, ff, form, punches, impacts, head, gestures: g.events, gesture: g.state, guardDropped };
   }
 }

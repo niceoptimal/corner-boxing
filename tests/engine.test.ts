@@ -16,9 +16,36 @@ describe('head movement', () => {
   const run = (o: { x: number; y: number; z: number }) => {
     const d = new HeadMovementDetector();
     const out: HeadMoveEvent[] = [];
-    for (const f of headMoveSequence(o)) { const ff = computeFeatures(f, 'orthodox')!; const e = d.update(ff, true); if (e) out.push(e); }
+    for (const f of headMoveSequence(o)) { const ff = computeFeatures(f, 'orthodox')!; const e = d.update(f, ff.headHip.z); if (e) out.push(e); }
     return out;
   };
+  // Knees bend: the whole body drops (head AND hips). The old hip-relative detector missed this.
+  it('duck with the knees (whole body drops)', () => {
+    const d = new HeadMovementDetector();
+    const out: HeadMoveEvent[] = [];
+    const g = guardPose();
+    const frames: ReturnType<typeof toFrame>[] = [];
+    let t = 0;
+    const down = (k: number) => { const p: typeof g = {}; for (const i of Object.keys(g)) { const q = g[+i]; p[+i] = { x: q.x, y: q.y, z: q.z }; } const off = { x: 0, y: 0.2 * k, z: 0 }; return toFrame(p, t, undefined, 0, false).image.map((v) => ({ ...v, y: v.y + off.y * 0.45 })); };
+    for (let i = 0; i < 30; i++, t += 33) frames.push({ t, world: toFrame(g, t).world, image: down(0), aspect: 0.75 });
+    for (let i = 1; i <= 8; i++, t += 33) frames.push({ t, world: toFrame(g, t).world, image: down(i / 8), aspect: 0.75 });
+    for (let i = 0; i < 6; i++, t += 33) frames.push({ t, world: toFrame(g, t).world, image: down(1), aspect: 0.75 });
+    for (let i = 7; i >= 0; i--, t += 33) frames.push({ t, world: toFrame(g, t).world, image: down(i / 8), aspect: 0.75 });
+    for (const f of frames) { const e = d.update(f, 0); if (e) out.push(e); }
+    expect(out.map((e) => e.type)).toEqual(['duck']);
+  });
+  it('slow drift is not a head movement', () => {
+    const d = new HeadMovementDetector();
+    const out: HeadMoveEvent[] = [];
+    const g = guardPose();
+    for (let t = 0; t < 6000; t += 33) {
+      const f = toFrame(g, t);
+      const shift = (t / 6000) * 0.15; // drifts 15 % of the frame over 6 s
+      const e = d.update({ ...f, image: f.image.map((v) => ({ ...v, x: v.x + shift })) }, 0);
+      if (e) out.push(e);
+    }
+    expect(out).toEqual([]);
+  });
   it('slip to the left (person’s left = +x)', () => expect(run({ x: 0.16, y: 0.03, z: 0 }).map((e) => e.type)).toEqual(['slipLeft']));
   it('slip to the right', () => expect(run({ x: -0.16, y: 0.03, z: 0 }).map((e) => e.type)).toEqual(['slipRight']));
   it('duck', () => expect(run({ x: 0, y: 0.18, z: 0 }).map((e) => e.type)).toEqual(['duck']));

@@ -13,6 +13,8 @@ export interface ArmFeatures {
   guardDist: number;
   /** wrist relative to shoulder-mid, in shoulder widths (x toward the person's LEFT is +) */
   rel: Vec3;
+  /** wrist in the IMAGE, relative to the image shoulder mid, in image torso lengths (x = image right, y = down) */
+  img: { x: number; y: number };
   visible: boolean;
 }
 
@@ -43,6 +45,8 @@ export interface FrameFeatures {
   /** hip mid lateral position between feet: 0 = over rear foot, 1 = over lead foot */
   weightLateral: number | null;
   feetVisible: boolean;
+  /** image torso length (shoulder mid → hip mid) in isotropic image units (fraction of image height) */
+  torsoImg: number;
 }
 
 const VIS = 0.5;
@@ -72,6 +76,12 @@ export function computeFeatures(
   const nose = w[LM.nose];
   const earMid = mid(w[LM.leftEar], w[LM.rightEar]);
   const armLength = calib?.armLength && calib.armLength > 0.3 ? calib.armLength : sw * 1.45;
+  const aspect = frame.aspect ?? 0.75;
+  const P = (i: number) => ({ x: im[i].x * aspect, y: im[i].y });
+  const sMidI = { x: (P(LM.leftShoulder).x + P(LM.rightShoulder).x) / 2, y: (P(LM.leftShoulder).y + P(LM.rightShoulder).y) / 2 };
+  const hMidI = { x: (P(LM.leftHip).x + P(LM.rightHip).x) / 2, y: (P(LM.leftHip).y + P(LM.rightHip).y) / 2 };
+  const swI = Math.hypot(P(LM.leftShoulder).x - P(LM.rightShoulder).x, P(LM.leftShoulder).y - P(LM.rightShoulder).y);
+  const torsoImg = Math.max(Math.hypot(sMidI.x - hMidI.x, sMidI.y - hMidI.y), swI * 1.1, 0.02);
 
   const arm = (role: HandRole): ArmFeatures => {
     const side = sideOf(role, stance);
@@ -83,6 +93,7 @@ export function computeFeatures(
       ext: dist(shoulder, wrist) / armLength,
       guardDist: dist(wrist, mouth) / sw,
       rel: toBody(wrist, shoulderMid, sw, leftSign),
+      img: { x: (P(ix.wrist).x - sMidI.x) / torsoImg, y: (P(ix.wrist).y - sMidI.y) / torsoImg },
       visible: vis(im[ix.wrist]) > VIS && vis(im[ix.elbow]) > VIS,
     };
   };
@@ -127,6 +138,7 @@ export function computeFeatures(
     leadFootForward,
     weightLateral,
     feetVisible,
+    torsoImg,
   };
 }
 
