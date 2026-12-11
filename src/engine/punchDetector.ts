@@ -321,6 +321,7 @@ export class PunchDetector {
       shoulderTurnDeg,
       hipTurnDeg,
       features,
+      probs: cls.probs,
       verdict: { status: 'clean' },
     };
     ev.verdict = judgePunch(ev, {

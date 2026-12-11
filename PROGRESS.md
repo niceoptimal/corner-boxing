@@ -3,7 +3,8 @@
 ## Where we left off
 Session 1 (2026-12-11): all 10 phases built, 55 unit tests passing, deployed.
 **Live URL: https://niceoptimal.github.io/corner-boxing/** (repo: https://github.com/niceoptimal/corner-boxing)
-Next session: on-iPhone testing. Record real fixtures in debug mode, tune thresholds (punch classifier, guard zone, head-movement trigger, rep counters) against them, and fix whatever the real camera shows.
+Session 2 (2026-12-11): first iPhone feedback acted on. False punches fixed, duck/slip detection rewritten, pad work rebuilt as a pad-holder bot with rhythm, tells and feints, new "Reading punches" and "Fix common problems" lesson tracks. 70 tests passing.
+Next session: iPhone check of the bot (timing windows feel, head-movement thresholds, tell readability from 2.5 m), then fixtures + tuning.
 
 ## Phases
 | # | Phase | Status |
@@ -28,7 +29,11 @@ Next task: install on the iPhone, run calibration + a pad round with debug mode 
 - **Punch detection** (punchDetector.ts): per-arm state machine guard → active → returning. Start = wrist displacement > 0.35 sw at > 2.2 sw/s; peak must reach 0.5 sw. "Reach" adds 0.6× upward travel so uppercuts peak at the top, not at the dip. Classification = rule scores (straight/hook/upper from elbow angle, extension, elbow height, inward travel, dip-and-rise) blended with a per-user kNN (k=5) trained on calibration samples (trust 0.15–0.55 by nearest distance). Confidence < 0.55 → "unclear" (not wrong). Body shot = wrist > 0.4 sw below shoulder line at peak.
 - **Verdict order**: unclear → other hand dropped (other wrist outside guard zone for ≥2 frames around impact) → no return / slow return (> guardReturnMs, default 600, adaptive 380–760) → chin up → no shoulder turn (cross/hooks, < 12°, only when visible).
 - **Guard zone**: wrist-to-mouth distance ≤ calibrated guard dist × 1.5 + 0.15 sw (default guard dist 0.45 sw).
-- **Head movement**: nose relative to hip mid vs a slowly re-learned neutral; trigger 0.32 sw, reset 0.14 sw; roll = drop + lateral range.
+- **Head movement** (rewritten session 2): measured in the IMAGE (phone is fixed), units = image torso length, against a baseline that follows with a ~1.2 s time constant. Duck = head drop ≥ 0.24 torso; slip = head sideways ≥ 0.2 relative to hips or ≥ 0.3 absolute; pull-back = world z ≥ 0.35 sw. Emits the moment the head is off the line; held > 2.5 s = new neutral. Suppressed while a punch is in flight. (The old hip-relative version missed knee-bend ducks because the hips drop too.)
+- **Landmark smoothing**: One Euro filter (min cutoff 3 Hz) on world + image landmarks before the engine.
+- **False-punch guards** (session 2): punch must start from inside the guard zone, speed measured over 2 frames, mean speed ≥ 1.6 sw/s from motion start, and a real-movement check — straights must open the elbow ≥ 25°, hooks must travel ≥ 0.2 torso in the image, uppercuts must rise ≥ 0.1 torso in the image. No-return events with confidence < 0.6 are dropped.
+- **Impact events**: the detector emits a provisional event at the peak (`TrackerOutput.impacts`) and the final one after the return, with the same `id`. Pads score on impact (instant feedback) and downgrade on a slow/no return.
+- **Pad bot** (engine/padBot.ts + session/botDraw.ts): mitts presented one at a time on a beat (level 1 → 720 ms, level 10 → 390 ms); approach ring closes on the target time; window −(0.5 beat + 90) … +(0.6 beat + 160) ms, first mitt +450 ms and the bot re-anchors to your first punch. Hand must be right; a close read (called type prob ≥ 0.22) counts; only otherHandDropped / slow / no return mark a hit as flawed. Defence tokens = bot attacks with a tell (shoulder, hand back, elbow, weight, knee dip, eyes, step) of 1050 → 500 ms; dodge = head event in the tell window or head off-line at impact; feints (level ≥ 5) punish biting. Camera = picture-in-picture.
 - **Gestures**: gassed = both wrists above eyes (+ elbows above shoulders) for 2 s; auto-pause = upper body not in frame for 3 s; resume = in frame + guard for 2 s.
 - **Rep counters** (repCounters.ts): push-up elbow < 125 → > 150 (clean if < 100 and hips within line); squat knee < 125 → > 160 (clean if < 100, lean < 55°, knees not caving); jumping jack cycle with arms-overhead + feet > 1.5 sw; burpee floor → stand → jump; plank timer only while straight; jump rope = hip/ankle bounce peaks with adaptive hysteresis.
 - **Adaptive** (adaptive.ts): level 1–10 → params (call interval, timing windows, guard-return limit, rounds, rest, drill reps). After a session: +0.3 if ≥ 80 % clean, −0.35 per gassed, −0.3 if < 55 %. Gassed mid-session → intensity 0.8 for the rest.
@@ -50,8 +55,10 @@ Next task: install on the iPhone, run calibration + a pad round with debug mode 
 - Service-worker registration can't be exercised in the Claude desktop browser pane on github.io (pane limitation); it was verified on localhost (installs, precaches models + WASM, serves offline).
 - Burpee and jump-rope counters are the least validated (synthetic tests only for rope; burpee has no test yet).
 - Bundle: one ~640 kB JS chunk (MediaPipe JS included). Fine for a PWA, could be code-split later.
+- Pad bot timing windows, head-movement thresholds and tell readability are tuned on synthetic data and the simulator only. The eyes-open part of the flinch lesson can't be checked by the camera (the lesson says so).
 
 ## Changelog
 - 2026-12-11: Scaffold, icons, asset pipeline. Engine modules + 51 unit tests.
 - 2026-12-11: Browser layer (camera, pose loop, voice queue, sfx, wake lock, recorder), Dexie data layer, all screens and session runners, lessons, onboarding/placement, progress, recordings, settings, export/import.
 - 2026-12-11: Sim camera mode, adaptive guard rails, calibration sample filter, fixture replay test. Public repo + GitHub Pages workflow; deployed. Offline verified on localhost.
+- 2026-12-11 (session 2): From first iPhone use — false punches (arm already out / jitter), ducks and slips never registering, pad work disliked. Fixed detection (smoothing, start-from-guard, real-movement checks, image-space head movement), rebuilt pad work as a pad-holder bot with rhythm, tells, swings and feints, added "Reading punches" (tells quiz + bot reading drills, feints, rhythm, flinching) and "Fix common problems" (17 lessons) tracks.

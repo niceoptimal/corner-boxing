@@ -3,18 +3,26 @@
 import { params, type DrillSpec } from '../engine/adaptive';
 import { parseCombo } from '../engine/combos';
 import type { DemoMove } from '../ui/StickFigure';
+import type { TellKind } from '../engine/padBot';
+import type { HeadMoveType } from '../engine/types';
+
+export interface QuizQ { q: string; options: string[]; answer: number; why: string }
 
 export type Practice =
   | { type: 'drill'; combo: string; reps: number; criteria: string; strictReturn?: boolean }
   | { type: 'guard'; seconds: number; label: string }
   | { type: 'shadow'; rounds: number; roundSec: number; passClean: number; maxGuardDrops: number }
-  | { type: 'pads'; combos: number; passClean: number }
+  | { type: 'pads'; combos: number; passClean: number; list?: string[] }
+  | { type: 'read'; reps: number; feintRate: number; tells?: TellKind[]; moves?: HeadMoveType[]; tellAmp: number; label: boolean; slow?: number; pass: number }
+  | { type: 'quiz'; questions: QuizQ[]; pass: number }
   | { type: 'none' };
 
 export interface Lesson {
   id: string;
   title: string;
   explain: string[];
+  /** extra structured content: "Why it happens", "The fix", ... */
+  sections?: { h: string; items: string[] }[];
   demo: DemoMove[];
   practice: Practice;
   pass: string;
@@ -25,7 +33,9 @@ export interface Track { id: string; title: string; blurb: string; requires?: st
 
 const D = (combo: string, reps: number, criteria: string, strictReturn = false): Practice => ({ type: 'drill', combo, reps, criteria, strictReturn });
 
-export const TRACKS: Track[] = [
+import { EXTRA_TRACKS } from './lessonsExtra';
+
+const BASE_TRACKS: Track[] = [
   {
     id: 'fundamentals', title: 'Fundamentals refresh', blurb: 'Stance, guard and each punch — checked strictly.',
     lessons: [
@@ -64,7 +74,7 @@ export const TRACKS: Track[] = [
   {
     id: 'combos-advanced', title: 'Combinations: advanced', blurb: 'Level changes, uppercuts and defence inside combos.', requires: 'combos-basic',
     lessons: [
-      { id: 'a-1232', title: '1-2-3-2', demo: ['jab', 'cross', 'leadHook', 'cross'], explain: ['Four-punch string with no pause — the last cross is the one that lands.'], practice: { type: 'pads', combos: 12, passClean: 0.7 }, pass: '70% of pad combos clean.' },
+      { id: 'a-1232', title: '1-2-3-2', demo: ['jab', 'cross', 'leadHook', 'cross'], explain: ['Four-punch string with no pause — the last cross is the one that lands.'], practice: { type: 'pads', combos: 12, passClean: 0.7, list: ['1-2-3-2'] }, pass: '70% of pad combos clean.' },
       { id: 'a-163', title: '1-6-3 and 5-2-3', demo: ['jab', 'rearUppercut', 'leadHook'], explain: ['Uppercuts in the middle of combos split the guard.', 'Short, tight, back to the chin.'], practice: D('1-6-3', 8, '8 clean 1-6-3s'), pass: '8 clean.' },
       { id: 'a-3b32', title: '3 body - 3 - 2', demo: ['leadHook', 'leadHook', 'cross'], explain: ['Double up the hook: body then head, without resetting.', 'Change levels with the knees.'], practice: D('3b-3-2', 8, '8 clean'), pass: '8 clean.' },
       { id: 'a-def', title: 'Punch – move – punch', demo: ['jab', 'cross', 'slipLeft', 'cross'], explain: ['Finish a combo, move the head, punch again.', 'Never stand still on the centre line after you throw.'], practice: D('1-2-slipL-2', 8, '8 clean 1-2, slip, 2'), pass: '8 clean.' },
@@ -74,7 +84,7 @@ export const TRACKS: Track[] = [
     id: 'defense', title: 'Defence & counters', blurb: 'Slips, rolls, pull-backs, parries and blocks — plus counters off each.',
     lessons: [
       { id: 'd-slip', title: 'Slips', demo: ['slipLeft', 'slipRight'], explain: ['Small rotation and bend at the knees — move the head just off the line.', 'Eyes stay on the target, hands stay home.'], practice: D('slipL-slipR', 8, '8 clean slip-slip pairs'), pass: '8 clean.',
-        honesty: 'Head movement is measured from head displacement relative to your hips. Very small slips may not register.' },
+        honesty: 'Head movement is measured from how far your head moves in the picture (about a hand’s width counts). Tiny slips may not register.' },
       { id: 'd-roll', title: 'Rolls (bob & weave)', demo: ['roll'], explain: ['Under the hook in a U-shape — knees, not waist.', 'Come up on the other side with hands up and a punch ready.'], practice: D('roll', 8, '8 clean rolls'), pass: '8 clean.' },
       { id: 'd-pull', title: 'Pull-back & counter', demo: ['pullBack', 'cross'], explain: ['Shift weight to the rear foot, chin stays down.', 'Fire the cross as the weight comes forward.'], practice: D('pull-2', 8, '8 clean pull-back counters'), pass: '8 clean.',
         honesty: 'Pull-backs are judged from depth change, which is the least reliable axis. Treat the verdicts as rough.' },
@@ -115,6 +125,9 @@ export const TRACKS: Track[] = [
     ],
   },
 ];
+
+// Reading punches and the problem fixer come right after the fundamentals.
+export const TRACKS: Track[] = [BASE_TRACKS[0], ...EXTRA_TRACKS, ...BASE_TRACKS.slice(1)];
 
 export function findLesson(id: string): { track: Track; lesson: Lesson } | null {
   for (const t of TRACKS) for (const l of t.lessons) if (l.id === id) return { track: t, lesson: l };

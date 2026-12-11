@@ -43,6 +43,8 @@ interface Props {
   messages?: boolean;
   children?: ReactNode;
   apiRef?: React.MutableRefObject<StageApi | null>;
+  /** full-screen scene behind everything (e.g. the pad bot); the camera then shows as a small picture-in-picture */
+  background?: ReactNode;
 }
 
 const PART_BONES: Record<BodyPart, number[]> = {
@@ -186,7 +188,8 @@ export function CameraStage(p: Props) {
 
   const showRing = ui.gassed > 0.05 || ui.resume > 0.05 || (ui.away > 0.2 && !ui.paused);
   return (
-    <div className={`stage ${p.dim ? 'dim' : ''}`}>
+    <div className={`stage ${p.dim ? 'dim' : ''} ${p.background ? 'pip' : ''}`}>
+      {p.background}
       <video ref={videoRef} playsInline muted autoPlay />
       <canvas ref={canvasRef} className="overlay" />
       {status !== 'ready' && status !== 'error' && (

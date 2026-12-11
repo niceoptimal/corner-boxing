@@ -12,6 +12,8 @@ import { DrillRunner } from '../session/DrillRunner';
 import { GuardHoldRunner } from '../session/GuardHoldRunner';
 import { PadsRunner } from '../session/PadsRunner';
 import { ShadowRunner } from '../session/ShadowRunner';
+import { ReadRunner } from '../session/ReadRunner';
+import { Quiz } from '../ui/Quiz';
 import { StartGate } from '../session/StartGate';
 import { StickFigure } from '../ui/StickFigure';
 import { Page } from '../ui/components';
@@ -22,7 +24,7 @@ export function Lesson({ id }: { id: string }) {
   const { settings, back } = useStore();
   const found = findLesson(id);
   const data = useCoachData();
-  const [stage, setStage] = useState<'learn' | 'practice' | 'result'>('learn');
+  const [stage, setStage] = useState<'learn' | 'practice' | 'quiz' | 'result'>('learn');
   const [result, setResult] = useState<{ passed: boolean; detail: string } | null>(null);
   const metrics = useRef(new MetricsCollector()).current;
   const coach = useRef(new Coach(settings.verbosity)).current;
@@ -53,11 +55,25 @@ export function Lesson({ id }: { id: string }) {
       const c = overallCleanPct(metrics.m) ?? 0;
       complete(c >= p.passClean && metrics.m.guardDrops <= p.maxGuardDrops, `${Math.round(c * 100)}% clean, ${metrics.m.guardDrops} guard drops.`);
     }} />;
-    if (p.type === 'pads') body = <PadsRunner ctx={ctx} cfg={{ rounds: 1, roundSec: 600, restSec: 0, fixedCombos: p.combos, title: lesson.title, weights: Object.fromEntries(parseCombo(lesson.id === 'a-1232' ? '1-2-3-2' : '1-2').flatMap((t) => (t.kind === 'punch' ? [[t.base, 2]] : []))) }} onDone={() => {
+    if (p.type === 'read') body = <ReadRunner ctx={ctx} cfg={p} onDone={(r) => {
+      const ok = r.dodged + r.held, rate = r.total ? ok / r.total : 0;
+      const weak = Object.entries(r.byTell).filter(([, v]) => v.n >= 2 && v.ok / v.n < 0.5).map(([k]) => k);
+      complete(rate >= p.pass, `Read ${ok} of ${r.total} right (need ${Math.round(p.pass * 100)}%). ${r.tagged} tagged${r.bit ? `, bit on ${r.bit} feint${r.bit > 1 ? 's' : ''}` : ''}.${weak.length ? ` Missed most often: ${weak.join(', ')} tells.` : ''}`);
+    }} />;
+    if (p.type === 'pads') body = <PadsRunner ctx={ctx} cfg={{ rounds: 1, roundSec: 600, restSec: 0, fixedCombos: p.combos, title: lesson.title, combos: p.list, weights: Object.fromEntries(parseCombo(p.list?.[0] ?? '1-2').flatMap((t) => (t.kind === 'punch' ? [[t.base, 2]] : []))) }} onDone={() => {
       const m = metrics.m.combos; const c = m.total ? m.clean / m.total : 0;
       complete(c >= p.passClean, `${m.clean}/${m.total} combos clean.`);
     }} />;
     return <StartGate title={lesson.title} onCancel={() => setStage('learn')}>{body}</StartGate>;
+  }
+
+  if (stage === 'quiz' && lesson.practice.type === 'quiz') {
+    const p = lesson.practice;
+    return (
+      <Page title={lesson.title}>
+        <Quiz questions={p.questions} onDone={(n) => complete(n / p.questions.length >= p.pass, `${n} of ${p.questions.length} right (need ${Math.ceil(p.pass * p.questions.length)}).`)} />
+      </Page>
+    );
   }
 
   return (
@@ -72,6 +88,12 @@ export function Lesson({ id }: { id: string }) {
       <div className="card" style={{ marginBottom: 14 }}>
         {lesson.explain.map((e, i) => <p key={i} style={{ margin: '6px 0' }}>{e}</p>)}
       </div>
+      {lesson.sections?.map((s) => (
+        <div key={s.h} className="card" style={{ marginBottom: 14 }}>
+          <div className="small" style={{ textTransform: 'uppercase', fontWeight: 900, letterSpacing: '.08em', color: 'var(--accent)', marginBottom: 6 }}>{s.h}</div>
+          <ul style={{ margin: 0, paddingLeft: 20 }}>{s.items.map((it, i) => <li key={i} style={{ margin: '5px 0' }}>{it}</li>)}</ul>
+        </div>
+      ))}
       <div className="card" style={{ marginBottom: 14, background: '#101014' }}>
         <div className="small muted" style={{ textTransform: 'uppercase', fontWeight: 800, letterSpacing: '.08em' }}>What good looks like</div>
         <StickFigure moves={lesson.demo} southpaw={settings.stance === 'southpaw'} size={240} />
@@ -80,7 +102,9 @@ export function Lesson({ id }: { id: string }) {
       {lesson.honesty && <div className="card tight small muted" style={{ marginBottom: 14 }}>📷 {lesson.honesty}</div>}
       {lesson.practice.type === 'none'
         ? <button className="btn primary big block" onClick={() => complete(true, 'Marked as done.')}>Mark as done</button>
-        : <button className="btn primary big block" onClick={() => { startedAt.current = Date.now(); setStage('practice'); }}>{stage === 'result' ? 'Practice again' : 'Start practice'}</button>}
+        : lesson.practice.type === 'quiz'
+          ? <button className="btn primary big block" onClick={() => setStage('quiz')}>{stage === 'result' ? 'Quiz again' : 'Take the quiz'}</button>
+          : <button className="btn primary big block" onClick={() => { startedAt.current = Date.now(); setStage('practice'); }}>{stage === 'result' ? 'Practice again' : 'Start practice'}</button>}
       <button className="btn ghost block" style={{ marginTop: 8 }} onClick={back}>Back to lessons</button>
     </Page>
   );

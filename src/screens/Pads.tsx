@@ -19,7 +19,8 @@ export function Pads() {
   }
   return (
     <Page title="Virtual pads">
-      <p>The coach calls combos out loud and puts pads where the punches should land. Throw them in order, on time, with clean form. Red gloves coming at you: slip, roll or duck the way the arrow says. Flawed combos get called again.</p>
+      <p>A pad-holder bot calls the combo, then holds up the mitts one at a time on its rhythm. Land each punch when the ring closes on the mitt. Now and then it shows a tell and swings at you: slip the straights, roll under the hooks. From level 5 it also feints, so don’t bite. Flawed combos get called again.</p>
+      <p className="small muted">Your camera shows small in the corner so you can still check your form.</p>
       <div className="card">
         <div className="setting"><div className="label"><b>Rounds</b><span>{p.roundSec / 60} min rounds · {p.restSec}s rest (from your level)</span></div>
           <Seg value={r} options={[2, 3, 4, 5, 6].map((n) => ({ v: n, l: String(n) }))} onChange={setRounds} /></div>

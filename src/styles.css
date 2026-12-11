@@ -98,6 +98,10 @@ input[type=range] { accent-color: var(--accent); width: 140px; }
 .stage video, .stage canvas.overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .stage video { transform: scaleX(-1); }
 .stage.dim video { filter: brightness(.45) saturate(.6); }
+.stage canvas.bot-scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stage.pip video, .stage.pip canvas.overlay { inset: auto; left: calc(var(--sal) + 12px); bottom: calc(var(--sab) + 12px); width: min(30vw, 30vh); height: min(40vw, 40vh); border-radius: 16px; z-index: 2; }
+.stage.pip video { border: 3px solid rgba(255,255,255,.3); background: #000; }
+.stage.pip.dim video { filter: none; }
 .hud { position: absolute; inset: 0; pointer-events: none; padding: calc(var(--sat) + 10px) calc(var(--sar) + 14px) calc(var(--sab) + 14px) calc(var(--sal) + 14px); display: flex; flex-direction: column; }
 .hud > * { pointer-events: auto; }
 .hud .pe-none { pointer-events: none; }
@@ -132,6 +136,9 @@ input[type=range] { accent-color: var(--accent); width: 140px; }
 .combo-chips .c.flawed, .combo-chips .c.wrong, .combo-chips .c.miss { background: var(--bad); border-color: var(--bad); }
 .combo-chips .c.unclear { background: #555; }
 .combo-chips .c.def { font-size: min(8vh, 8vw); }
+.combo-chips.small-chips { flex: 1; align-self: center; }
+.combo-chips.small-chips .c { font-size: min(6vh, 7vw); border-width: 3px; }
+.combo-chips.small-chips .c.def { font-size: min(4vh, 4.5vw); }
 .debug { position: absolute; left: calc(var(--sal) + 8px); top: calc(var(--sat) + 70px); z-index: 9; background: rgba(0,0,0,.78); font: 11px/1.35 ui-monospace, Menlo, Consolas, monospace; padding: 8px 10px; border-radius: 10px; max-width: 60vw; white-space: pre; pointer-events: auto; color: #c7ffda; }
 .debug button { font: 11px ui-monospace, monospace; margin-top: 6px; margin-right: 6px; padding: 4px 8px; border-radius: 6px; border: 1px solid #3c6; background: #0b2; color: #000; }
 

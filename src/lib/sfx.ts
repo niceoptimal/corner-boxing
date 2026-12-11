@@ -47,6 +47,10 @@ export const sfx = {
   bad: () => tone(160, 0.22, 'sawtooth', 0.25),
   warn: () => { tone(1200, 0.08, 'square', 0.3); tone(1200, 0.08, 'square', 0.3, 0.14); },
   incoming: () => tone(400, 0.25, 'sawtooth', 0.35, 0, 1400),
+  whoosh: () => { tone(900, 0.22, 'sawtooth', 0.12, 0, 180); tone(1400, 0.18, 'triangle', 0.1, 0.02, 300); },
+  thud: () => { tone(90, 0.25, 'sine', 0.9, 0, 45); tone(160, 0.12, 'square', 0.25); },
+  /** soft metronome click for the bot's rhythm */
+  beat: (accent = false) => tone(accent ? 1500 : 1000, 0.03, 'sine', accent ? 0.22 : 0.12),
   /** Boxing bell: inharmonic partials with a long decay, struck `times` times. */
   bell: (times = 1) => {
     for (let i = 0; i < times; i++) for (const [f, g] of [[620, 0.5], [1240, 0.25], [1680, 0.18], [2470, 0.1], [3130, 0.06]] as const)

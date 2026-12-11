@@ -42,6 +42,8 @@ export interface PunchEvent {
   shoulderTurnDeg: number | null;
   hipTurnDeg: number | null;
   features: number[];
+  /** classifier probabilities for this hand's punch types (lets pads accept a close read) */
+  probs?: Record<string, number>;
   verdict: RepVerdict;
 }
 
