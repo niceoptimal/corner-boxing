@@ -10,6 +10,7 @@ import { DEFAULT_THRESHOLDS } from './types';
 
 export interface TrackerOutput {
   t: number;
+  frame: PoseFrame | null;
   quality: QualityResult;
   ff: FrameFeatures | null;
   form: FormState | null;
@@ -77,6 +78,6 @@ export class Tracker {
       }
     }
     const g = this.gestures.update({ t, present, handsUp: handsAboveHead(frame?.image ?? null), guardUp: !!form?.guardUp });
-    return { t, quality, ff, form, punches, head, gestures: g.events, gesture: g.state, guardDropped };
+    return { t, frame, quality, ff, form, punches, head, gestures: g.events, gesture: g.state, guardDropped };
   }
 }

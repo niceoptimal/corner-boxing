@@ -8,6 +8,7 @@ const REPO_BASE = '/corner-boxing/';
 
 export default defineConfig(({ command }) => ({
   base: command === 'build' ? REPO_BASE : '/',
+  define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.1.0') },
   plugins: [
     react(),
     basicSsl(),
@@ -40,6 +41,7 @@ export default defineConfig(({ command }) => ({
       },
     }),
   ],
+  build: { chunkSizeWarningLimit: 1500 },
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },
   test: {
