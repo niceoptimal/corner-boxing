@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronLeft } from 'lucide-react';
 import { useStore } from '../app/store';
 
 export function Page({ title, children, right, onBack }: { title: string; children: ReactNode; right?: ReactNode; onBack?: () => void }) {
@@ -7,7 +8,7 @@ export function Page({ title, children, right, onBack }: { title: string; childr
     <div className="page">
       <div className="page-inner">
         <div className="topbar">
-          <button className="back" aria-label="Back" onClick={onBack ?? back}>‹</button>
+          <button className="back" aria-label="Back" onClick={onBack ?? back}><ChevronLeft size={22} strokeWidth={2.25} /></button>
           <h1 className="grow">{title}</h1>
           {right}
         </div>
@@ -53,7 +54,7 @@ export function Stat({ v, k }: { v: ReactNode; k: string }) {
   return <div className="stat"><span className="v num">{v}</span><span className="k">{k}</span></div>;
 }
 
-export function Empty({ icon, title, children }: { icon: string; title: string; children?: ReactNode }) {
+export function Empty({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
   return <div className="empty"><div className="big">{icon}</div><b>{title}</b><div className="small" style={{ marginTop: 6 }}>{children}</div></div>;
 }
 

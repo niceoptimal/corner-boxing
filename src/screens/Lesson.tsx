@@ -16,12 +16,14 @@ import { ReadRunner } from '../session/ReadRunner';
 import { Quiz } from '../ui/Quiz';
 import { StartGate } from '../session/StartGate';
 import { Demo3D } from '../ui/Demo3D';
+import { Camera, CheckCircle2, ExternalLink, FlaskConical, Lightbulb, ListChecks, RotateCcw, Target, TriangleAlert, XCircle, type LucideIcon } from 'lucide-react';
+import { SOURCES } from '../content/sources';
 import { Page } from '../ui/components';
 import { useCoachData } from './useCoachData';
 import type { LessonProgress } from './Lessons';
 
 export function Lesson({ id }: { id: string }) {
-  const { settings, back } = useStore();
+  const { settings } = useStore();
   const found = findLesson(id);
   const data = useCoachData();
   const [stage, setStage] = useState<'learn' | 'practice' | 'quiz' | 'result'>('learn');
@@ -76,36 +78,66 @@ export function Lesson({ id }: { id: string }) {
     );
   }
 
+  const secStyle = (h: string): [string, LucideIcon] =>
+    /error/i.test(h) ? ['errors', TriangleAlert] : /fix/i.test(h) ? ['fix', CheckCircle2] : /research/i.test(h) ? ['research', FlaskConical] : ['plain', Lightbulb];
+  const practiceLabel = { drill: 'Tracked drill', guard: 'Tracked hold', shadow: 'Tracked round', pads: 'Pad work', read: 'Reading test', quiz: 'Quiz', none: 'Reading' }[lesson.practice.type];
+  const cta = lesson.practice.type === 'none'
+    ? <button className="btn primary big block" onClick={() => complete(true, 'Marked as done.')}><CheckCircle2 size={20} /> Mark as done</button>
+    : lesson.practice.type === 'quiz'
+      ? <button className="btn primary big block" onClick={() => setStage('quiz')}>{stage === 'result' ? <><RotateCcw size={20} /> Quiz again</> : <><ListChecks size={20} /> Take the quiz</>}</button>
+      : <button className="btn primary big block" onClick={() => { startedAt.current = Date.now(); setStage('practice'); }}>{stage === 'result' ? <><RotateCcw size={20} /> Practise again</> : <><Target size={20} /> Start practice</>}</button>;
+
   return (
     <Page title={track.title}>
-      <h1 style={{ fontFamily: 'var(--display)', fontStyle: 'italic', textTransform: 'uppercase', fontSize: 34, margin: '0 0 10px', letterSpacing: '-0.02em' }}>{lesson.title}</h1>
+      <div className="lesson-title">{lesson.title}</div>
+      <div className="lesson-meta">
+        <span className="chip accent">{practiceLabel}</span>
+        {lesson.sources?.length ? <span className="chip"><FlaskConical size={12} /> {lesson.sources.length} source{lesson.sources.length > 1 ? 's' : ''}</span> : null}
+      </div>
       {stage === 'result' && result && (
-        <div className="card" style={{ borderColor: result.passed ? 'var(--good)' : 'var(--bad)', marginBottom: 14 }}>
-          <div className={`callout ${result.passed ? 'good' : 'bad'}`} style={{ fontSize: 34 }}>{result.passed ? 'Passed' : 'Not yet'}</div>
-          <div>{result.detail}</div>
+        <div className={`card result-card ${result.passed ? 'good' : 'bad'}`}>
+          <span className="ic">{result.passed ? <CheckCircle2 size={26} /> : <XCircle size={26} />}</span>
+          <div className="grow"><div className="big">{result.passed ? 'Passed' : 'Not yet'}</div><div className="small" style={{ marginTop: 4, color: 'var(--text-2)' }}>{result.detail}</div></div>
         </div>
       )}
-      <div className="card" style={{ marginBottom: 14 }}>
-        {lesson.explain.map((e, i) => <p key={i} style={{ margin: '6px 0' }}>{e}</p>)}
+      <div className="card prose" style={{ marginBottom: 14 }}>
+        {lesson.explain.map((e, i) => <p key={i}>{e}</p>)}
       </div>
-      {lesson.sections?.map((s) => (
-        <div key={s.h} className="card" style={{ marginBottom: 14 }}>
-          <div className="small" style={{ textTransform: 'uppercase', fontWeight: 900, letterSpacing: '.08em', color: 'var(--accent)', marginBottom: 6 }}>{s.h}</div>
-          <ul style={{ margin: 0, paddingLeft: 20 }}>{s.items.map((it, i) => <li key={i} style={{ margin: '5px 0' }}>{it}</li>)}</ul>
-        </div>
-      ))}
-      <div className="card" style={{ marginBottom: 14, background: '#101014' }}>
-        <div className="small muted" style={{ textTransform: 'uppercase', fontWeight: 800, letterSpacing: '.08em' }}>What good looks like</div>
+      {lesson.sections?.map((sec) => {
+        const [cls, Icon] = secStyle(sec.h);
+        return (
+          <div key={sec.h} className={`card sec ${cls}`}>
+            <div className="sec-h"><Icon size={15} /> {sec.h}</div>
+            <ul>{sec.items.map((it, i) => <li key={i}>{it}</li>)}</ul>
+          </div>
+        );
+      })}
+      <div className="card" style={{ marginBottom: 14, padding: 14 }}>
+        <div className="eyebrow" style={{ margin: '2px 4px 10px' }}>What good looks like</div>
         <Demo3D moves={lesson.demo} southpaw={settings.stance === 'southpaw'} />
       </div>
-      <div className="card tight" style={{ marginBottom: 14 }}><b>Pass:</b> {lesson.pass}</div>
-      {lesson.honesty && <div className="card tight small muted" style={{ marginBottom: 14 }}>📷 {lesson.honesty}</div>}
-      {lesson.practice.type === 'none'
-        ? <button className="btn primary big block" onClick={() => complete(true, 'Marked as done.')}>Mark as done</button>
-        : lesson.practice.type === 'quiz'
-          ? <button className="btn primary big block" onClick={() => setStage('quiz')}>{stage === 'result' ? 'Quiz again' : 'Take the quiz'}</button>
-          : <button className="btn primary big block" onClick={() => { startedAt.current = Date.now(); setStage('practice'); }}>{stage === 'result' ? 'Practice again' : 'Start practice'}</button>}
-      <button className="btn ghost block" style={{ marginTop: 8 }} onClick={back}>Back to lessons</button>
+      <div className="card tight pass-card" style={{ marginBottom: 14 }}>
+        <span className="ic"><Target size={18} /></span>
+        <div><div className="eyebrow">To pass</div><div style={{ marginTop: 2, fontWeight: 600 }}>{lesson.pass}</div></div>
+      </div>
+      {lesson.honesty && <div className="card tight note-card" style={{ marginBottom: 14 }}><Camera size={18} className="ic" /><div>{lesson.honesty}</div></div>}
+      {lesson.sources?.length ? (
+        <div className="card sources" style={{ marginBottom: 14 }}>
+          <div className="eyebrow" style={{ marginBottom: 12 }}>Sources</div>
+          <ol>
+            {lesson.sources.map((ci, i) => {
+              const src = SOURCES[ci.s];
+              return (
+                <li key={i}>
+                  <a href={src.url} target="_blank" rel="noopener noreferrer">{src.title}<ExternalLink size={13} /></a>
+                  <div className="by">{src.by} · {src.year} · {src.kind}{ci.at ? <> · <span className="at">{ci.at}</span></> : null}</div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      ) : null}
+      <div className="sticky-cta">{cta}</div>
     </Page>
   );
 }

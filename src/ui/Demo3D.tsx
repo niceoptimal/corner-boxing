@@ -1,3 +1,4 @@
+import { Pause, Play } from 'lucide-react';
 // 3D lesson demo: a low-poly fighter performs the moves, with slow motion and freeze-frame
 // highlights (pause, glow the body parts that matter, show the coaching point). Drag to rotate.
 import { useEffect, useRef, useState } from 'react';
@@ -100,7 +101,7 @@ export function Demo3D({ moves, southpaw = false, height = 360 }: { moves: DemoM
         <div className="small muted" style={{ position: 'absolute', right: 10, top: 12, fontSize: 11 }}>drag to rotate</div>
       </div>
       <div className="row wrap" style={{ gap: 8, marginTop: 10, justifyContent: 'center' }}>
-        <button className="btn" onClick={() => setPlaying((p) => !p)} style={{ minWidth: 70 }}>{playing ? '❚❚' : '▶'}</button>
+        <button className="btn" onClick={() => setPlaying((p) => !p)} style={{ minWidth: 70 }}>{playing ? <Pause size={18} /> : <Play size={18} />}</button>
         {[1, 0.5, 0.25].map((s) => (
           <button key={s} className={`btn ${speed === s ? 'primary' : ''}`} onClick={() => setSpeed(s)}>{s === 1 ? '1×' : s === 0.5 ? '½×' : '¼×'}</button>
         ))}

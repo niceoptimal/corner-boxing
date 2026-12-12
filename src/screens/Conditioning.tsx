@@ -1,3 +1,4 @@
+import { Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { useStore } from '../app/store';
 import { EXERCISES, type ExerciseId } from '../engine/repCounters';
@@ -29,7 +30,7 @@ export function Conditioning() {
               <div className="row"><button className={`toggle ${on ? 'on' : ''}`} onClick={() => toggle(id)} aria-label={e.name} /><b className="grow">{e.name}</b><span className="chip">{e.view} view</span></div>
               {on && (<>
                 <div style={{ marginTop: 10 }}><Seg value={targets[id]} options={opts.map((n) => ({ v: n, l: id === 'plank' ? `${n}s` : String(n) }))} onChange={(v) => setTargets({ ...targets, [id]: v })} /></div>
-                <div className="small muted" style={{ marginTop: 8 }}>📱 {e.placement}</div>
+                <div className="small muted row" style={{ marginTop: 8, gap: 6 }}><Smartphone size={14} /> {e.placement}</div>
               </>)}
             </div>
           );

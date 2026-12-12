@@ -1,3 +1,4 @@
+import { Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { db, type RecordingRecord } from '../data/db';
 import { BONES } from '../engine/landmarks';
@@ -23,7 +24,7 @@ export function Recordings() {
         {usage && <div className="bar" style={{ marginTop: 8 }}><i style={{ width: `${Math.min(100, (usage.used / Math.max(1, usage.quota)) * 100)}%` }} /></div>}
         <div className="small muted" style={{ marginTop: 6 }}>Recordings stay on this phone. Turn on “Record” before a pad, shadow or workout session.</div>
       </div>
-      {!list.length && <Empty icon="🎥" title="No recordings">Switch on “Record” before a session to review it here with your skeleton and flagged moments.</Empty>}
+      {!list.length && <Empty icon={<Video size={30} />} title="No recordings">Switch on “Record” before a session to review it here with your skeleton and flagged moments.</Empty>}
       {list.map((r) => (
         <div key={r.id} className="card tight row" style={{ marginBottom: 8 }}>
           <button className="grow" style={{ background: 'none', border: 0, textAlign: 'left', cursor: 'pointer' }} onClick={async () => setOpen((await db.recordings.get(r.id!))!)}>

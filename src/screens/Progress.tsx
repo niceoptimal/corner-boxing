@@ -1,3 +1,4 @@
+import { Activity } from 'lucide-react';
 import { useStore } from '../app/store';
 import { avgGuardReturn, cleanPct, totalPunches } from '../engine/metrics';
 import { PUNCH_NAME } from '../engine/punchDetector';
@@ -13,7 +14,7 @@ const COLORS = ['#ffd400', '#22e07a', '#4db8ff', '#ff6bd6', '#ff9f1a', '#b38cff'
 export function Progress() {
   const { go } = useStore();
   const d = useCoachData();
-  if (d.loaded && !d.sessions.length) return <Page title="Progress"><Empty icon="📈" title="No sessions yet">Finish a workout and your history, charts and weak points show up here.<div style={{ marginTop: 16 }}><button className="btn primary" onClick={() => go({ name: 'today' })}>Start today’s workout</button></div></Empty></Page>;
+  if (d.loaded && !d.sessions.length) return <Page title="Progress"><Empty icon={<Activity size={30} />} title="No sessions yet">Finish a workout and your history, charts and weak points show up here.<div style={{ marginTop: 16 }}><button className="btn primary" onClick={() => go({ name: 'today' })}>Start today’s workout</button></div></Empty></Page>;
   const s = d.sessions;
   const st = streak(s.map((x) => x.date));
   const pr = personalRecords(s);
