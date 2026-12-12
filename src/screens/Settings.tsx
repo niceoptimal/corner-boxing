@@ -17,6 +17,7 @@ export function Settings() {
         <div className="setting"><div className="label"><b>Stance</b><span>Lead hand / foot</span></div>
           <Seg value={s.stance} options={[{ v: 'orthodox', l: 'Orthodox' }, { v: 'southpaw', l: 'Southpaw' }]} onChange={(v) => { u({ stance: v }); if (calib && calib.stance !== v) show('Recalibrate for the new stance'); }} /></div>
         <div className="setting"><div className="label"><b>Calibration</b><span>{calib ? `Done ${new Date(calib.createdAt).toLocaleDateString()}` : 'Not calibrated'}</span></div><button className="btn" onClick={() => go({ name: 'calibrate' })}>Recalibrate</button></div>
+        <div className="setting"><div className="label"><b>Tracking check</b><span>18 called punches: see how well it reads you here</span></div><button className="btn" onClick={() => go({ name: 'trackcheck' })}>Run</button></div>
         <div className="setting"><div className="label"><b>Placement assessment</b><span>Sets level and skips lessons you own</span></div><button className="btn" onClick={() => go({ name: 'onboarding' })}>Run</button></div>
       </div>
       <h2>Coach</h2>

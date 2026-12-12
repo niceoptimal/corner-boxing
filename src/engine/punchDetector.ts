@@ -170,9 +170,14 @@ export class PunchDetector {
     if (calib) this.setCalibration(calib);
   }
 
+  /** Personal scale for the travel thresholds, from how far THIS person's calibration punches
+   * travelled (short, snappy punchers get lower bars; long rangy ones higher). 1 = default. */
+  scale = 1;
+
   setCalibration(calib: CalibrationProfile | null) {
     this.calib = calib;
     if (calib) this.stance = calib.stance;
+    this.scale = personalScale(calib);
     if (calib && Object.keys(calib.samples).length >= 2) {
       this.knn = new Knn(5);
       this.knn.fit(calib.samples);
@@ -263,7 +268,7 @@ export class PunchDetector {
       const prev = st.history[Math.max(0, st.history.length - 3)];
       const speed = prev && prev !== s ? reach(s, prev) / Math.max(1, s.t - prev.t) * 1000 : 0;
       // Must start from the guard: a hand that's already out can't "throw" a punch.
-      if (disp > START_DISP && speed > MIN_SPEED && ref.guardDist < gThr) {
+      if (disp > START_DISP * this.scale && speed > MIN_SPEED && ref.guardDist < gThr) {
         st.phase = 'active';
         st.start = ref;
         st.samples = st.history.filter((h) => h.t >= ref.t);
@@ -284,7 +289,7 @@ export class PunchDetector {
       const dipping = peak.rel.y > start.rel.y + 0.08 && s.rel.y < peak.rel.y - 0.02 && peak.elbowAngle - start.elbowAngle < 30;
       if ((disp < st.peakDisp * 0.8 && !dipping) || s.t - start.t > MAX_ACTIVE_MS) {
         const snapped = peak.elbowAngle - start.elbowAngle >= SNAP_ANGLE_GAIN;
-        if (st.peakDisp < (snapped ? MIN_PEAK_DISP_EXTENDED : MIN_PEAK_DISP) || peak.t - start.t > MAX_ACTIVE_MS) { this.endArm(st, s.t); return null; }
+        if (st.peakDisp < (snapped ? MIN_PEAK_DISP_EXTENDED : MIN_PEAK_DISP) * this.scale || peak.t - start.t > MAX_ACTIVE_MS) { this.endArm(st, s.t); return null; }
         st.phase = 'returning';
         // Impact: emit a provisional event right away so pads can react at the moment of contact.
         const imp = this.buildEvent(role, start, st.samples, st.peakIdx, null, false, s.t, ff, true);
@@ -334,7 +339,7 @@ export class PunchDetector {
     // A hand dropping down and away is not a punch.
     const rs = ruleScores(features);
     if (features[2] < -0.5 && rs.straight < 0.3 && rs.upper < 0.3 && rs.hook < 0.3) return null;
-    if (!realMovement(start, samples, peak, cls.base, reach(peak, start))) return null;
+    if (!realMovement(start, samples, peak, cls.base, reach(peak, start), this.scale)) return null;
     // Body shot: aimed down relative to the torso, or thrown level after dropping with the knees
     // (then the fist ends well below where the shoulders were when standing).
     const levelDrop = (peak.imgY - start.shImgY) / Math.max(0.02, start.torsoImg);
@@ -378,7 +383,8 @@ export class PunchDetector {
 /** Did the ARM really throw something — or did the body move (turn, step, bounce, slip) with
  * the hands in guard, or is it tracking jitter / an arm that was already out?
  * Everything here is measured in the torso's own frame, so body motion doesn't count. */
-export function realMovement(start: Sample, samples: Sample[], peak: Sample, base: PunchBase | 'unclear', peakReach: number): boolean {
+export function realMovement(start: Sample, samples: Sample[], peak: Sample, base: PunchBase | 'unclear', peakReach: number, scale = 1): boolean {
+  const ARM_CHANGE = MIN_ARM_CHANGE * scale, HOOK_TRAVEL = MIN_HOOK_TRAVEL * scale;
   // Time from when the hand actually started moving (the start sample can be a held guard frame).
   const moveStart = samples.find((s) => reach(s, start) > peakReach * 0.15) ?? start;
   const ms = Math.max(60, peak.t - moveStart.t);
@@ -386,7 +392,7 @@ export function realMovement(start: Sample, samples: Sample[], peak: Sample, bas
   const wristTravel = dist3(peak.rel, start.rel);
   const elbowTravel = dist3(peak.elbowRel, start.elbowRel);
   const shapeChange = 0.35 * Math.abs(peak.forearmUp - start.forearmUp) + 0.25 * Math.abs(peak.elbowAngle - start.elbowAngle) / 90;
-  if (wristTravel + 0.5 * elbowTravel + shapeChange < MIN_ARM_CHANGE) return false;
+  if (wristTravel + 0.5 * elbowTravel + shapeChange < ARM_CHANGE) return false;
   const angleGain = peak.elbowAngle - start.elbowAngle;
   const forward = start.rel.z - peak.rel.z;
   let lowest = start.rel.y;
@@ -399,14 +405,25 @@ export function realMovement(start: Sample, samples: Sample[], peak: Sample, bas
       || (angleGain >= SNAP_ANGLE_GAIN && forward >= 0.12);
   const turnOver = start.forearmUp - peak.forearmUp; // forearm swinging from upright to level
   if (base === 'leadHook' || base === 'rearHook')
-    return (wristTravel >= MIN_HOOK_TRAVEL && (elbowLift >= MIN_ELBOW_LIFT || angleGain >= MIN_ANGLE_GAIN))
+    return (wristTravel >= HOOK_TRAVEL && (elbowLift >= MIN_ELBOW_LIFT || angleGain >= MIN_ANGLE_GAIN))
       // elbow up to shoulder height and the forearm laid level: the hook's shape, whatever the depth
       || (wristTravel >= 0.2 && elbowLift >= 0.18 && turnOver >= 0.35);
-  if (base === 'leadUppercut' || base === 'rearUppercut') return rise >= MIN_RISE || (rise >= MIN_RISE * 0.6 && wristTravel >= MIN_HOOK_TRAVEL)
+  if (base === 'leadUppercut' || base === 'rearUppercut') return rise >= MIN_RISE || (rise >= MIN_RISE * 0.6 && wristTravel >= HOOK_TRAVEL)
       // fast uppercuts barely dip: the fist driving up and out to an upright forearm is enough
       || (peak.forearmUp >= 0.55 && wristTravel >= 0.25 && angleGain >= 18 && forward >= 0.15 && rise >= 0.08);
   // unclear type: still needs the elbow to really open or close with real travel
-  return angleGain >= MIN_ANGLE_GAIN && wristTravel + shapeChange >= MIN_ARM_CHANGE;
+  return angleGain >= MIN_ANGLE_GAIN && wristTravel + shapeChange >= ARM_CHANGE;
+}
+
+/** Median fist travel of the calibration punches vs a typical punch (0.54 shoulder widths),
+ * damped and clamped so one odd calibration can't make detection loose or deaf. */
+export function personalScale(calib: CalibrationProfile | null): number {
+  const t: number[] = [];
+  for (const rows of Object.values(calib?.samples ?? {})) for (const f of rows) t.push(Math.hypot(f[1], f[2], f[3]));
+  if (t.length < 8) return 1;
+  t.sort((a, b) => a - b);
+  const ratio = t[t.length >> 1] / 0.54;
+  return Math.min(1.1, Math.max(0.8, 1 + (ratio - 1) * 0.7));
 }
 
 /** Punch "reach" from the start point; upward travel counts extra so uppercuts peak at the top,

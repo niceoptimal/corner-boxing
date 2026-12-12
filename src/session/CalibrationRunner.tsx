@@ -19,15 +19,27 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
   const started = useRef(false);
   const finished = useRef(false);
   const lastUi = useRef(0);
+  // Spoken guidance for when you're too far away to read the screen.
+  const hint = useRef({ text: '', since: 0, saidAt: 0 });
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
     if (!started.current) { started.current = true; coach.say('Calibration. Put the phone two to three metres away and step back until you’re in from your head to your hips. Feet in view is a bonus, not a must.', 'essential'); }
     if (finished.current) return;
     if (cal.step === 'punches') {
-      for (const p of out.punches) if (cal.addPunch(p)) { coach.sfx.pop(); setFlash(performance.now()); }
+      for (const p of out.punches) if (cal.addPunch(p)) {
+        coach.sfx.pop(); setFlash(performance.now());
+        const n = cal.samples[cal.currentPunch ?? '']?.length ?? 0;
+        if (n > 0 && n < 5) coach.say(String(n), 'essential', 'normal');
+      }
     }
     const r = cal.update(out.t, out.frame, out.ff, out.quality);
-    if (r.say) coach.say(r.say, 'essential', 'urgent');
+    if (r.say) { coach.say(r.say, 'essential', 'urgent'); hint.current = { text: '', since: out.t, saidAt: out.t }; }
+    else if ((r.step === 'framing' || r.step === 'guard') && r.progress === 0) {
+      // A framing problem that lasts more than a moment gets said out loud, then repeated every 6 s.
+      const h = hint.current;
+      if (r.prompt !== h.text) { h.text = r.prompt; h.since = out.t; }
+      else if (out.t - h.since > 1200 && out.t - h.saidAt > 6000) { h.saidAt = out.t; coach.say(r.prompt.replace(/…/g, ''), 'essential'); }
+    }
     if (r.step === 'guard' && cal.partial === null && r.progress === 0 && ui.step !== 'guard') coach.sfx.beep();
     // Once the guard is recorded, use the personal thresholds for punch detection.
     if (cal.partial && !api.tracker.opts.calib) api.tracker.setCalibration(cal.partial);

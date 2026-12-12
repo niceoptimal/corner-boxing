@@ -361,3 +361,30 @@ input[type=range] { accent-color: var(--accent); width: 140px; }
 /* ---------- Installed iPhone app ---------- */
 html.native .topbar { padding-top: calc(var(--sat) + 4px); }
 html.native body { -webkit-text-size-adjust: 100%; }
+
+/* ---------- Tracking check ---------- */
+.check-mark { height: 64px; margin-top: 10px; display: grid; place-items: center; filter: drop-shadow(0 4px 20px rgba(0,0,0,.8)); }
+.check-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.check-row:last-of-type { border-bottom: 0; }
+.check-row .num { width: 26px; height: 26px; border-radius: 8px; background: var(--card-2); display: grid; place-items: center; font-family: var(--display); font-weight: 800; }
+.check-row .name { flex: 1; font-weight: 600; text-transform: capitalize; }
+.check-row .dots { display: flex; gap: 6px; }
+.check-row .dots i { width: 14px; height: 14px; border-radius: 50%; display: block; }
+.check-row .dots i.hit { background: var(--good); box-shadow: 0 0 10px rgba(46,230,138,.5); }
+.check-row .dots i.part { background: var(--warn); }
+.check-row .dots i.miss { background: var(--bad); opacity: .85; }
+
+/* ---------- Depth ---------- */
+/* A faint ambient glow behind the app and a lit top edge on every card, like light from above. */
+body { background:
+  radial-gradient(90% 45% at 85% -8%, rgba(255,212,0,.07), transparent 70%),
+  radial-gradient(70% 40% at -10% 30%, rgba(106,168,255,.045), transparent 70%),
+  var(--bg); background-attachment: fixed; }
+.card { background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,0) 42%), var(--card);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 1px 0 rgba(0,0,0,.4), 0 14px 34px -18px rgba(0,0,0,.85); }
+button.card, .card[role="button"], .tile, .feature { transition: transform .14s var(--ease), box-shadow .2s; }
+button.card:active, .tile:active, .feature:active { transform: scale(.975); }
+.hero { box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 -18px 40px -24px rgba(120,70,0,.45), 0 26px 60px -22px rgba(255,190,0,.55); }
+.btn.primary { box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 10px 26px -12px rgba(255,200,0,.6); }
+.btn:not(.primary):not(.ghost) { box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+.topbar { box-shadow: 0 1px 0 rgba(255,255,255,.04), 0 10px 24px -16px rgba(0,0,0,.9); }

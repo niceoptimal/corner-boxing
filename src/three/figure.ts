@@ -47,6 +47,22 @@ const SEGMENTS: [number, number, number][] = [
 ];
 const JOINTS = [LM.leftShoulder, LM.rightShoulder, LM.leftElbow, LM.rightElbow, LM.leftHip, LM.rightHip, LM.leftKnee, LM.rightKnee, LM.leftAnkle, LM.rightAnkle, LM.leftWrist, LM.rightWrist];
 
+/** Radial gradient texture (or a vertical fade for light shafts). */
+function radialTexture(stops: [number, string][], vertical = false): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const grad = vertical ? g.createLinearGradient(0, 0, 0, 128) : g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [o, col] of stops) grad.addColorStop(o, col);
+  g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function mulberry(seed: number) {
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
 export class Figure3D {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
@@ -74,8 +90,10 @@ export class Figure3D {
   private procedural: THREE.Object3D[] = [];
 
   constructor(public canvas: HTMLCanvasElement, opts: FigureOpts = {}) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !opts.lowPower, alpha: true, powerPreference: opts.lowPower ? 'default' : 'low-power' });
-    this.renderer.setPixelRatio(Math.min(opts.lowPower ? 1.25 : 2, window.devicePixelRatio || 1));
+    // Always smoothed edges and a sharp (2x) image; the pad screen steps down via setDetail() only
+    // if the phone can't keep up while tracking.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: opts.lowPower ? 'default' : 'low-power' });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = opts.lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -91,7 +109,8 @@ export class Figure3D {
     // lights
     // Studio-style lighting: warm key from front-right, cool fill, a gold rim from behind.
     this.renderer.toneMappingExposure = 1.2;
-    this.scene.add(new THREE.HemisphereLight(0xfff4e0, 0x2a2a33, 1.5));
+    const hemi = new THREE.HemisphereLight(0xfff4e0, 0x2a2a33, opts.ring ? 0.85 : 1.5);
+    this.scene.add(hemi);
     const key = new THREE.DirectionalLight(0xfff1e0, 2.8); key.position.set(1.2, 2.8, 3.2);
     key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
     Object.assign(key.shadow.camera, { left: -1.5, right: 1.5, top: 2.2, bottom: -0.2, near: 0.5, far: 8 });
@@ -204,13 +223,36 @@ export class Figure3D {
       rope(new THREE.Vector3(-X, y, ZB), new THREE.Vector3(-X, y, ZF), ropeCols[i]);
       rope(new THREE.Vector3(X, y, ZB), new THREE.Vector3(X, y, ZF), ropeCols[i]);
     });
-    // arena lights in the dark beyond the ropes
-    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff2cc });
-    for (let i = 0; i < 7; i++) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), bulbMat);
-      b.position.set(-4.5 + i * 1.5, 3.6 + (i % 2) * 0.3, -6.5);
+    // Overhead ring light: a hard spot from above that carves out the muscle, a pool of light
+    // on the canvas and a faint shaft through the haze.
+    const spot = new THREE.SpotLight(0xfff1dc, 38, 9, 0.5, 0.55, 1.6);
+    spot.position.set(0.25, 5.2, 0.9); spot.target.position.set(0, 0.9, 0);
+    // (no shadow map of its own: the key light already casts one, and the GPU is shared with tracking)
+    this.scene.add(spot, spot.target);
+    const glowTex = radialTexture([[0, 'rgba(255,240,210,1)'], [0.35, 'rgba(255,225,170,.35)'], [1, 'rgba(255,220,160,0)']]);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 4.2), new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending }));
+    pool.rotation.x = -Math.PI / 2; pool.position.set(0, 0.004, 0.2);
+    this.scene.add(pool);
+    const shaftTex = radialTexture([[0, 'rgba(255,240,215,.55)'], [1, 'rgba(255,240,215,0)']], true);
+    const shaft = new THREE.Mesh(new THREE.ConeGeometry(1.7, 5.2, 40, 1, true), new THREE.MeshBasicMaterial({ map: shaftTex, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    shaft.position.set(0, 2.6, 0.1);
+    this.scene.add(shaft);
+    // The arena beyond the ropes: out-of-focus crowd and arena lights (soft bokeh discs at depth).
+    const bokeh = radialTexture([[0, 'rgba(255,255,255,1)'], [0.55, 'rgba(255,255,255,.55)'], [1, 'rgba(255,255,255,0)']]);
+    const rnd = mulberry(7);
+    const cols = [0xffe2a8, 0xffd400, 0xfff4e0, 0x9fc4ff, 0xff7a59];
+    for (let i = 0; i < 70; i++) {
+      const m = new THREE.SpriteMaterial({ map: bokeh, color: cols[Math.floor(rnd() * cols.length)], transparent: true, opacity: 0.1 + rnd() * 0.35, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+      const b = new THREE.Sprite(m);
+      const z = -5 - rnd() * 6, x = (rnd() - 0.5) * 16, y = 0.6 + rnd() * 4.2;
+      b.position.set(x, y, z);
+      b.scale.setScalar(0.25 + rnd() * 0.7);
       this.scene.add(b);
     }
+    // a big soft glow high up behind him (the arena's lighting rig)
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc46b, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    halo.position.set(0, 3.4, -7); halo.scale.set(12, 6, 1);
+    this.scene.add(halo);
   }
 
   /** Screen position and radius (CSS px) of a hand's mitt (0 = figure's left hand). */
@@ -221,6 +263,15 @@ export class Figure3D {
     const a = p.clone().project(this.camera), b = p.clone().add(right).project(this.camera);
     const x = (a.x * 0.5 + 0.5) * w, y = (-a.y * 0.5 + 0.5) * h;
     return { x, y, r: Math.abs((b.x - a.x) * 0.5 * w) };
+  }
+
+  /** Render resolution multiplier (capped at the screen's). */
+  setDetail(pixelRatio: number) {
+    const pr = Math.min(pixelRatio, window.devicePixelRatio || 1);
+    if (Math.abs(this.renderer.getPixelRatio() - pr) < 0.01) return;
+    this.renderer.setPixelRatio(pr);
+    const s = this.renderer.getSize(new THREE.Vector2());
+    this.renderer.setSize(s.x, s.y, false);
   }
 
   resize(w: number, h: number) {

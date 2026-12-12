@@ -202,10 +202,23 @@ for side in ('Left', 'Right'):
     mod = ob.modifiers.new('Armature', 'ARMATURE')
     mod.object = rig
 
-# Downsize textures for the web.
+# Smooth the silhouette: one subdivision level on the body and kit (applied at export, before
+# skinning, so the smooth mesh deforms with the rig). Eyes, brows, lashes and hair stay as they are.
+for ob in bpy.data.objects:
+    if ob.type != 'MESH' or ob is basemesh:
+        continue
+    if any(k in ob.name.lower() for k in ('eye', 'brow', 'lash', 'hair', 'teeth', 'tongue')):
+        continue
+    sub = ob.modifiers.new('Smooth', 'SUBSURF')
+    sub.levels = 1
+    sub.render_levels = 1
+    sub.uv_smooth = 'PRESERVE_CORNERS'
+    ob.modifiers.move(len(ob.modifiers) - 1, 0)
+
+# Textures: 2048 keeps skin pores, lips and the face sharp on a 3x phone screen.
 for img in bpy.data.images:
-    if img.size[0] > 1024:
-        img.scale(1024, int(1024 * img.size[1] / img.size[0]))
+    if img.size[0] > 2048:
+        img.scale(2048, int(2048 * img.size[1] / img.size[0]))
 
 for o in bpy.data.objects:
     o.select_set(False)

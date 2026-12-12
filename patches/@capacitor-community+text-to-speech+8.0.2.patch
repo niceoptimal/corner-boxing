@@ -1,0 +1,32 @@
+diff --git a/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeech.swift b/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeech.swift
+index 7c19904..dc87c45 100644
+--- a/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeech.swift
++++ b/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeech.swift
+@@ -22,6 +22,12 @@ enum QUEUE_STRATEGY: Int {
+ 
+     public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+         self.resolveCurrentCall()
++        // Corner: give the user's music its volume back once nothing more is queued.
++        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
++            if !self.synthesizer.isSpeaking {
++                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
++            }
++        }
+     }
+ 
+     @objc public func speak(_ text: String, _ lang: String, _ rate: Float, _ pitch: Float, _ category: String, _ volume: Float, _ voice: Int, _ queueStrategy: Int, _ call: CAPPluginCall) throws {
+@@ -30,6 +36,14 @@ enum QUEUE_STRATEGY: Int {
+         }
+         self.calls.append(call)
+ 
++        // Corner: play through the main speaker even with the silent switch on, and duck (not stop)
++        // the user's music while the coach talks. "ambient" keeps the system default.
++        if category != "ambient" {
++            let session = AVAudioSession.sharedInstance()
++            try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
++            try? session.setActive(true)
++        }
++
+         let utterance = AVSpeechUtterance(string: text)
+         utterance.voice = AVSpeechSynthesisVoice(language: lang)
+         utterance.rate = adjustRate(rate)

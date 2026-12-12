@@ -4,6 +4,7 @@
 // the same poses that drive the engine tests drive the character.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { LM } from '../engine/landmarks';
 
 type V = THREE.Vector3;
@@ -21,7 +22,7 @@ interface Rest { bone: THREE.Object3D; restLocal: THREE.Quaternion; restWorld: T
 
 const cache = new Map<string, Promise<THREE.Group>>();
 function loadModel(url: string) {
-  if (!cache.has(url)) cache.set(url, new GLTFLoader().loadAsync(url).then((g) => g.scene as THREE.Group));
+  if (!cache.has(url)) cache.set(url, new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url).then((g) => g.scene as THREE.Group));
   return cache.get(url)!;
 }
 

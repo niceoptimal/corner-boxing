@@ -20,7 +20,8 @@ export type Route =
   | { name: 'progress' }
   | { name: 'recordings' }
   | { name: 'settings' }
-  | { name: 'numbers' };
+  | { name: 'numbers' }
+  | { name: 'trackcheck' };
 
 interface Store {
   ready: boolean;

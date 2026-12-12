@@ -1,6 +1,13 @@
 // Voice callouts via speechSynthesis. A tiny queue that never stacks up:
 // at most one utterance waiting; urgent lines cut in.
+// In the iPhone app the voice is iOS's own speech engine (AVSpeechSynthesizer): it plays through
+// the main speaker even on silent, loud enough to hear from 2-3 m, and ducks your music.
+import { isNative } from './native';
 export type Priority = 'urgent' | 'normal' | 'low';
+
+type Tts = typeof import('@capacitor-community/text-to-speech').TextToSpeech;
+let tts: Tts | null = null;
+if (isNative) import('@capacitor-community/text-to-speech').then((m) => { tts = m.TextToSpeech; }).catch(() => {});
 
 class Voice {
   enabled = true;
@@ -11,8 +18,10 @@ class Voice {
   private watchdog: number | undefined;
   private lastText = '';
   private lastAt = 0;
+  private seq = 0;
 
   constructor() {
+    if (isNative) return;
     if (typeof speechSynthesis === 'undefined') { this.enabled = false; return; }
     const pick = () => {
       const vs = speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('en'));
@@ -23,11 +32,11 @@ class Voice {
     speechSynthesis.addEventListener?.('voiceschanged', pick);
   }
 
-  get available() { return typeof speechSynthesis !== 'undefined'; }
+  get available() { return isNative || typeof speechSynthesis !== 'undefined'; }
 
   /** Must be called from a user gesture on iOS. */
   unlock() {
-    if (!this.available) return;
+    if (isNative || !this.available) return;
     const u = new SpeechSynthesisUtterance(' ');
     u.volume = 0;
     speechSynthesis.speak(u);
@@ -38,7 +47,7 @@ class Voice {
     const now = performance.now();
     if (text === this.lastText && now - this.lastAt < 1500) return; // de-dupe repeats
     if (pr === 'urgent') {
-      speechSynthesis.cancel();
+      this.hush();
       this.speaking = false;
       this.pending = null;
       this.speakNow(text);
@@ -49,10 +58,25 @@ class Voice {
     this.pending = { text, pr }; // replaces anything older
   }
 
-  cancel() { if (this.available) speechSynthesis.cancel(); this.pending = null; this.speaking = false; }
+  cancel() { this.hush(); this.pending = null; this.speaking = false; }
+
+  private hush() {
+    if (isNative) tts?.stop().catch(() => {});
+    else if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+  }
 
   private speakNow(text: string) {
     this.lastText = text; this.lastAt = performance.now();
+    if (isNative) {
+      this.speaking = true;
+      const id = ++this.seq;
+      const done = () => { if (id !== this.seq) return; clearTimeout(this.watchdog); if (!this.speaking) return; this.speaking = false; const next = this.pending; this.pending = null; if (next) this.speakNow(next.text); };
+      clearTimeout(this.watchdog);
+      this.watchdog = window.setTimeout(done, 1500 + text.length * 110);
+      if (!tts) { setTimeout(done, 50); return; }
+      tts.speak({ text, lang: 'en-US', rate: Math.min(1.15, this.rate), pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 }).then(done, done);
+      return;
+    }
     const u = new SpeechSynthesisUtterance(text);
     if (this.voice) u.voice = this.voice;
     u.lang = this.voice?.lang ?? 'en-US';

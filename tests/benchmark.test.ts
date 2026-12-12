@@ -4,6 +4,9 @@
 import { describe, expect, it } from 'vitest';
 import { HAND, KINDS, combo, negative, prng, randomCond, range, run, single } from './benchHelpers';
 import type { PunchKind } from '../src/engine/synthPose';
+import { punchSequence } from '../src/engine/synthPose';
+import { personalScale } from '../src/engine/punchDetector';
+import type { CalibrationProfile } from '../src/engine/types';
 
 describe('detection benchmark', () => {
   it('singles: counts, hands and types across random conditions', () => {
@@ -64,5 +67,29 @@ describe('detection benchmark', () => {
     }
     console.info(`NEGATIVES n=${n}  false punches ${((fp / n) * 100).toFixed(1)}%  ${names.map((x, i) => `${x}:${byKind[i]}`).join(' ')}`);
     expect(fp / n).toBeLessThanOrEqual(0.01);
+  });
+
+  it('calibration fits detection to a short, snappy puncher', () => {
+    // Calibrate on this person's own short punches (as the calibration flow records them).
+    const samples: Record<string, number[][]> = {};
+    for (const k of KINDS) for (let s = 1; s <= 5; s++)
+      for (const e of run(punchSequence(k, { seed: s, extent: 0.72 }))) (samples[k] ??= []).push(e.features);
+    const calib: CalibrationProfile = {
+      version: 1, createdAt: 0, stance: 'orthodox', shoulderWidth: 0.36, armLength: 0.54,
+      guardDistLead: 0.45, guardDistRear: 0.45, headNeutral: { x: 0, y: -0.5, z: -0.2 }, headHipNeutral: { x: 0, y: -1.7, z: -0.2 },
+      headPitch: 0, footRatio: 1.1, samples,
+    };
+    expect(personalScale(calib)).toBeLessThan(0.95);
+    const r = prng(9);
+    let without = 0, withCal = 0, n = 0;
+    for (let i = 0; i < 300; i++) {
+      const k = KINDS[i % 6], c = { ...randomCond(r), extent: range(r, 0.65, 0.78) };
+      const frames = single(k, c, i + 1);
+      n++;
+      if (run(frames).length === 1) without++;
+      if (run(frames, calib).length === 1) withCal++;
+    }
+    console.info(`SHORT PUNCHER n=${n}  counted without calibration ${((without / n) * 100).toFixed(1)}%  with ${((withCal / n) * 100).toFixed(1)}%  (scale ${personalScale(calib).toFixed(2)})`);
+    expect(withCal).toBeGreaterThanOrEqual(without);
   });
 });

@@ -5,7 +5,7 @@
 import { Tracker } from '../src/engine/tracker';
 import { LM } from '../src/engine/landmarks';
 import { guardPose, punchSequence, toFrame, type PunchKind } from '../src/engine/synthPose';
-import type { PoseFrame, PunchEvent, Vec3 } from '../src/engine/types';
+import type { CalibrationProfile, PoseFrame, PunchEvent, Vec3 } from '../src/engine/types';
 
 export const KINDS: PunchKind[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
 export const HAND: Record<PunchKind, 'lead' | 'rear'> = { jab: 'lead', cross: 'rear', leadHook: 'lead', rearHook: 'rear', leadUppercut: 'lead', rearUppercut: 'rear' };
@@ -54,8 +54,8 @@ export function view(frames: PoseFrame[], c: Cond, kind?: PunchKind, startIdx = 
   });
 }
 
-export function run(frames: PoseFrame[]) {
-  const tr = new Tracker({ stance: 'orthodox', calib: null });
+export function run(frames: PoseFrame[], calib: CalibrationProfile | null = null) {
+  const tr = new Tracker({ stance: 'orthodox', calib });
   const out: PunchEvent[] = [];
   for (const f of frames) out.push(...tr.process(f, f.t).punches);
   return out;

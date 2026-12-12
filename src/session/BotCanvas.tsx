@@ -14,10 +14,16 @@ export function BotCanvas({ scene }: { scene: React.MutableRefObject<BotScene> }
     try { fig = new Figure3D(gl.current!, { ring: true, kit: KITS.partner, lowPower: true }); } catch (e) { console.error('3D unavailable', e); }
     let id = 0;
     let lastW = 0, lastH = 0, last3d = 0;
+    // Adaptive detail: if frames keep running long (phone busy tracking), lower the 3D resolution a step.
+    const steps = [2, 1.6, 1.35];
+    let detail = 0, slowSince = 0, prevNow = 0;
     const loop = () => {
       const cv = ov.current, box = wrap.current;
       if (cv && box) {
         const now = performance.now();
+        const gap = prevNow ? now - prevNow : 16; prevNow = now;
+        if (gap > 26 && gap < 500) { if (!slowSince) slowSince = now; } else if (gap < 20) slowSince = 0;
+        if (slowSince && now - slowSince > 2500 && detail < steps.length - 1) { detail++; slowSince = 0; fig?.setDetail(steps[detail]); }
         const sc = scene.current;
         const W = box.clientWidth, H = box.clientHeight;
         const dpr = Math.min(2, window.devicePixelRatio || 1);

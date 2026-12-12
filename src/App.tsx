@@ -15,6 +15,7 @@ import { Recordings } from './screens/Recordings';
 import { Settings } from './screens/Settings';
 import { Onboarding } from './screens/Onboarding';
 import { Calibrate } from './screens/Calibrate';
+import { TrackCheck } from './screens/TrackCheck';
 
 function Router() {
   const { ready, route } = useStore();
@@ -31,6 +32,7 @@ function Router() {
     case 'lessons': return <Lessons />;
     case 'lesson': return <Lesson key={route.id} id={route.id} />;
     case 'numbers': return <Numbers />;
+    case 'trackcheck': return <TrackCheck />;
     case 'conditioning': return <Conditioning />;
     case 'progress': return <Progress />;
     case 'recordings': return <Recordings />;

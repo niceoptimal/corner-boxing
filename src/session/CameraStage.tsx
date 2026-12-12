@@ -31,6 +31,8 @@ interface Props {
   boxing?: boolean;
   thresholds?: Partial<Thresholds>;
   onOutput?: (out: TrackerOutput, api: StageApi) => void;
+  /** every raw (unsmoothed) pose frame, e.g. to save a recording for replay */
+  onRaw?: (frame: PoseFrame | null, t: number, fps: number) => void;
   onGassed?: () => void;
   onPauseChange?: (paused: boolean) => void;
   /** extra drawing on the overlay canvas (pads etc.), in screen pixels */
@@ -121,6 +123,7 @@ export function CameraStage(p: Props) {
 
     let lastUi = 0;
     function onFrame(frame: PoseFrame | null, t: number, loop: PoseLoop) {
+      propsRef.current.onRaw?.(frame, t, loop.fps);
       const out = tracker.process(frame, t, loop.brightness);
       lastOut.current = out;
       if (out.punches.length) lastPunch.current = out.punches[out.punches.length - 1];
