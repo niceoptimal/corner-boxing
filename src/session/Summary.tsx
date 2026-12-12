@@ -25,7 +25,7 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
           <div className="lesson-title" style={{ margin: '6px 0 12px' }}>{title}</div>
           <div className="row wrap" style={{ justifyContent: 'center', gap: 6 }}>
             <span className="chip"><Clock size={12} /> {fmtTime(durationSec)}</span>
-            {metrics.rounds > 0 && <span className="chip"><Repeat size={12} /> {metrics.rounds} rounds</span>}
+            {metrics.rounds > 0 && <span className="chip"><Repeat size={12} /> {metrics.rounds} round{metrics.rounds === 1 ? '' : 's'}</span>}
             {lvlUp !== null && <span className={`chip ${lvlUp > 0 ? 'good' : lvlUp < 0 ? 'bad' : ''}`}>{lvlUp > 0 ? <ArrowUpRight size={12} /> : lvlUp < 0 ? <ArrowDownRight size={12} /> : null} Level {levelBefore!.toFixed(1)} → {levelAfter!.toFixed(1)}</span>}
           </div>
         </div>
@@ -46,10 +46,10 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
               {types.map((k) => {
                 const c = cleanPct(metrics.punches[k]);
                 return (
-                  <div key={k} className="skill-row" style={{ gridTemplateColumns: '1fr 1.3fr 74px' }}>
-                    <span className="small" style={{ fontWeight: 600 }}>{PUNCH_NAME[k]}</span>
+                  <div key={k} className="skill-row" style={{ gridTemplateColumns: '112px 1fr 84px' }}>
+                    <span className="small" style={{ fontWeight: 600, whiteSpace: 'nowrap', textTransform: 'capitalize' }}>{PUNCH_NAME[k]}</span>
                     <div className="bar"><i style={{ width: `${(c ?? 0) * 100}%`, background: c === null ? 'var(--muted)' : c < 0.6 ? 'var(--bad)' : c < 0.75 ? 'var(--warn)' : 'var(--good)' }} /></div>
-                    <span className="num small" style={{ textAlign: 'right' }}><b>{pct(c)}</b> <span className="muted">· {metrics.punches[k].total}</span></span>
+                    <span className="num small" style={{ textAlign: 'right' }}>{c === null ? <span className="muted" title="Thrown, but not clear enough to grade">n/a</span> : <b>{pct(c)}</b>} <span className="muted">· {metrics.punches[k].total}</span></span>
                   </div>
                 );
               })}
@@ -57,8 +57,8 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
             </div>
             {best.length > 1 && (
               <div className="grid2" style={{ marginTop: 10 }}>
-                <div className="card tight"><div className="eyebrow" style={{ color: 'var(--good)' }}>Best</div><div style={{ fontWeight: 700, marginTop: 4 }}>{PUNCH_NAME[best[0]]}</div><div className="small muted">{pct(cleanPct(metrics.punches[best[0]]))} clean</div></div>
-                <div className="card tight"><div className="eyebrow" style={{ color: 'var(--warn)' }}>Needs work</div><div style={{ fontWeight: 700, marginTop: 4 }}>{PUNCH_NAME[best[best.length - 1]]}</div><div className="small muted">{pct(cleanPct(metrics.punches[best[best.length - 1]]))} clean</div></div>
+                <div className="card tight"><div className="eyebrow" style={{ color: 'var(--good)' }}>Best</div><div style={{ fontWeight: 700, marginTop: 4, textTransform: 'capitalize' }}>{PUNCH_NAME[best[0]]}</div><div className="small muted">{pct(cleanPct(metrics.punches[best[0]]))} clean</div></div>
+                <div className="card tight"><div className="eyebrow" style={{ color: 'var(--warn)' }}>Needs work</div><div style={{ fontWeight: 700, marginTop: 4, textTransform: 'capitalize' }}>{PUNCH_NAME[best[best.length - 1]]}</div><div className="small muted">{pct(cleanPct(metrics.punches[best[best.length - 1]]))} clean</div></div>
               </div>
             )}
           </>

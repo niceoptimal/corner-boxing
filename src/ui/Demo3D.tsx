@@ -25,7 +25,8 @@ const LABEL: Record<DemoMove, string> = {
   slipLeft: 'Slip left', slipRight: 'Slip right', roll: 'Roll', duck: 'Duck', pullBack: 'Pull back', pivot: 'Pivot', stepBack: 'Step back',
 };
 
-export function Demo3D({ moves, southpaw = false, height = 360 }: { moves: DemoMove[]; southpaw?: boolean; height?: number }) {
+/** `compact`: just the fighter on a transparent background, looping (for live screens like calibration). */
+export function Demo3D({ moves, southpaw = false, height = 360, compact = false }: { moves: DemoMove[]; southpaw?: boolean; height?: number; compact?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [speed, setSpeed] = useState(1);
   const [highlights, setHighlights] = useState(true);
@@ -34,12 +35,14 @@ export function Demo3D({ moves, southpaw = false, height = 360 }: { moves: DemoM
   const [moveLabel, setMoveLabel] = useState(LABEL[moves[0]]);
   const [failed, setFailed] = useState(false);
   const ctl = useRef({ speed, highlights, playing, az: 28, drag: null as null | { x: number; az: number }, skip: false });
-  ctl.current.speed = speed; ctl.current.highlights = highlights; ctl.current.playing = playing;
+  ctl.current.speed = speed; ctl.current.highlights = highlights && !compact; ctl.current.playing = playing;
 
   useEffect(() => {
     const cv = canvasRef.current!;
     let fig: Figure3D;
-    try { fig = new Figure3D(cv, { mirror: true }); } catch { setFailed(true); return; }
+    try { fig = new Figure3D(cv, { mirror: true, lowPower: compact }); } catch { setFailed(true); return; }
+    if (compact) fig.setDetail(1.5);
+    let lastDraw = 0;
     const seq = moves.map((m) => ({ m, keys: techniqueKeys(m, southpaw), notes: (DEMO_NOTES[m] ?? []).map((n): DemoNote => ({ ...n, joints: southpaw ? n.joints.map(mirrorIdx) : n.joints })) }));
     let mi = 0, local = 0, lastNow = performance.now(), pauseUntil = 0, pausedNote: DemoNote | null = null, lastU = 0;
     let raf = 0;
@@ -47,8 +50,8 @@ export function Demo3D({ moves, southpaw = false, height = 360 }: { moves: DemoM
       const dt = Math.min(100, now - lastNow); lastNow = now;
       const c = ctl.current;
       const W = cv.clientWidth, H = cv.clientHeight;
-      if (cv.width !== Math.round(W * Math.min(2, devicePixelRatio || 1))) fig.resize(W, H);
-      fig.setView(c.az, 3.3, 1.15, 0.92);
+      if (cv.width !== Math.round(W * Math.min(compact ? 1.5 : 2, devicePixelRatio || 1))) fig.resize(W, H);
+      if (compact) fig.setView(-24, 3.0, 1.3, 1.02); else fig.setView(c.az, 3.3, 1.15, 0.92);
       const cur = seq[mi];
       if (c.skip) { c.skip = false; pauseUntil = 0; }
       if (pausedNote && now >= pauseUntil) { pausedNote = null; setNote(null); }
@@ -68,7 +71,8 @@ export function Demo3D({ moves, southpaw = false, height = 360 }: { moves: DemoM
       const pose = poseAt(cur.keys, u);
       const hi = new Set<number>(pausedNote ? pausedNote.joints : []);
       fig.setPose(pose, { left: { kind: 'glove' }, right: { kind: 'glove' } }, hi);
-      fig.render();
+      // compact demos share the GPU with live tracking: ~30 fps is plenty
+      if (!compact || now - lastDraw > 32) { lastDraw = now; fig.render(); }
       if (local >= OUT + HOLD + BACK + REST) {
         local = 0; lastU = 0;
         mi = (mi + 1) % seq.length;
@@ -78,13 +82,15 @@ export function Demo3D({ moves, southpaw = false, height = 360 }: { moves: DemoM
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); fig.dispose(); };
-  }, [moves, southpaw]);
+  }, [moves, southpaw, compact]);
 
   if (failed) return <div className="small muted" style={{ padding: 20, textAlign: 'center' }}>3D isn’t available on this device.</div>;
 
   const onDown = (e: React.PointerEvent) => { ctl.current.drag = { x: e.clientX, az: ctl.current.az }; (e.target as HTMLElement).setPointerCapture(e.pointerId); };
   const onMove = (e: React.PointerEvent) => { const d = ctl.current.drag; if (d) ctl.current.az = Math.max(-170, Math.min(170, d.az - (e.clientX - d.x) * 0.5)); };
   const onUp = () => { ctl.current.drag = null; };
+
+  if (compact) return <canvas ref={canvasRef} style={{ width: '100%', height, display: 'block' }} />;
 
   return (
     <div>

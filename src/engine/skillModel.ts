@@ -61,12 +61,12 @@ export function updateSkills(model: SkillModel, m: SessionMetrics, date = Date.n
   return next;
 }
 
-const FLAW_TEXT: Partial<Record<FlawCode, (p: string) => string>> = {
-  otherHandDropped: (p) => `other hand drops on the ${p}`,
-  noReturn: (p) => `${p} doesn’t come back to the chin`,
-  slowReturn: (p) => `${p} is slow back to the chin`,
-  noRotation: (p) => `no shoulder turn on the ${p}`,
-  chinUp: (p) => `chin lifts on the ${p}`,
+const FLAW_TEXT: Partial<Record<FlawCode, string>> = {
+  otherHandDropped: 'other hand drops',
+  noReturn: 'doesn’t come back to guard',
+  slowReturn: 'slow back to guard',
+  noRotation: 'no shoulder turn',
+  chinUp: 'chin lifts',
 };
 
 export interface WeakPoint {
@@ -92,8 +92,8 @@ export function findWeakPoints(recent: SessionMetrics[], model: SkillModel, minA
     const rate = count / attempts;
     if (rate < 0.15) continue;
     const name = PUNCH_NAME[base];
-    const text = FLAW_TEXT[code]?.(name) ?? `${name}: ${code}`;
-    out.push({ id: key, label: `${capital(text)} in ${Math.round(rate * 100)}% of ${name}s`, rate, attempts, skill: base, code, base });
+    const text = FLAW_TEXT[code] ?? code;
+    out.push({ id: key, label: `${capital(name)}: ${text} (${Math.round(rate * 100)}% of the time)`, rate, attempts, skill: base, code, base });
   }
   if (agg.head.called >= 6) {
     const fail = 1 - agg.head.success / agg.head.called;

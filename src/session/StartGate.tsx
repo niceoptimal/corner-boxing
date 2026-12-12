@@ -1,12 +1,20 @@
 // "Tap to start": unlocks audio + speech (iOS requires a user gesture) and the wake lock.
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { unlockAudio } from '../lib/sfx';
 import { voice } from '../lib/speech';
 import { keepAwake } from '../lib/wakeLock';
 
+// Every tap unlocks audio/speech (iOS only allows that inside a gesture). If the user just tapped
+// to get here (a Start button), there's no need for a second "tap to start".
+let lastTap = 0;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerup', () => { lastTap = performance.now(); unlockAudio(); voice.unlock(); }, { capture: true, passive: true });
+}
+
 export function StartGate({ title, sub, children, onCancel }: { title: string; sub?: ReactNode; children: ReactNode; onCancel?: () => void }) {
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(() => performance.now() - lastTap < 1500);
+  useEffect(() => { if (started) keepAwake(true); }, [started]);
   if (started) return <>{children}</>;
   return (
     <div className="stage">

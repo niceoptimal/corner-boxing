@@ -2,7 +2,7 @@
 // extension, frame rates, noise, under-read depth and motion blur. Prints a report and
 // enforces minimum standards.
 import { describe, expect, it } from 'vitest';
-import { HAND, KINDS, combo, negative, prng, randomCond, range, run, single } from './benchHelpers';
+import { HAND, KINDS, combo, negative, prng, randomCond, range, run, single, occludeFarArm } from './benchHelpers';
 import type { PunchKind } from '../src/engine/synthPose';
 import { punchSequence } from '../src/engine/synthPose';
 import { personalScale } from '../src/engine/punchDetector';
@@ -37,6 +37,8 @@ describe('detection benchmark', () => {
     expect(exact / n).toBeGreaterThanOrEqual(0.92);
     expect(handOk / n).toBeGreaterThanOrEqual(0.92);
     expect(typeOk / n).toBeGreaterThanOrEqual(0.92);
+    // Punches confident enough to grade (uppercuts used to land as 'unclear' and were never coached).
+    expect(clean / n).toBeGreaterThanOrEqual(0.85);
   });
 
   it('combos: every punch counted, in order', () => {
@@ -91,5 +93,25 @@ describe('detection benchmark', () => {
     }
     console.info(`SHORT PUNCHER n=${n}  counted without calibration ${((without / n) * 100).toFixed(1)}%  with ${((withCal / n) * 100).toFixed(1)}%  (scale ${personalScale(calib).toFixed(2)})`);
     expect(withCal).toBeGreaterThanOrEqual(without);
+  });
+
+  it('side-on: punching while turned 45-90° from the phone, far arm hidden', { timeout: 120000 }, () => {
+    let n = 0, c = 0, t = 0, fp = 0, nn = 0;
+    for (const yawAbs of [45, 70, 90]) for (const sign of [1, -1]) {
+      const r = prng(yawAbs * 7 + (sign > 0 ? 1 : 2));
+      for (let i = 0; i < 120; i++) {
+        const k = KINDS[i % 6];
+        const ev = run(occludeFarArm(single(k, { ...randomCond(r), yaw: sign * (yawAbs + range(r, -6, 6)) }, i + 1), i));
+        n++;
+        if (ev.length === 1 && ev[0].hand === HAND[k]) { c++; if (ev[0].base === k) t++; }
+      }
+      for (let i = 0; i < 60; i++) {
+        fp += run(occludeFarArm(negative(i, { ...randomCond(r), yaw: sign * (yawAbs + range(r, -6, 6)) }, r), i)).length > 0 ? 1 : 0; nn++;
+      }
+    }
+    console.info(`SIDE-ON n=${n}  counted ${((c / n) * 100).toFixed(1)}%  right type ${((t / n) * 100).toFixed(1)}%  false punches ${((fp / nn) * 100).toFixed(1)}%`);
+    expect(c / n).toBeGreaterThanOrEqual(0.95);
+    expect(t / n).toBeGreaterThanOrEqual(0.93);
+    expect(fp / nn).toBeLessThanOrEqual(0.03);
   });
 });

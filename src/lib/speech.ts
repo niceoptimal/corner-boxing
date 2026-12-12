@@ -35,8 +35,10 @@ class Voice {
   get available() { return isNative || typeof speechSynthesis !== 'undefined'; }
 
   /** Must be called from a user gesture on iOS. */
+  private unlocked = false;
   unlock() {
-    if (isNative || !this.available) return;
+    if (isNative || !this.available || this.unlocked) return;
+    this.unlocked = true;
     const u = new SpeechSynthesisUtterance(' ');
     u.volume = 0;
     speechSynthesis.speak(u);

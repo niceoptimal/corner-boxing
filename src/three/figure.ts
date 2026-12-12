@@ -64,6 +64,7 @@ function mulberry(seed: number) {
 }
 
 export class Figure3D {
+  private loading = false;
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(32, 1, 0.05, 50);
@@ -179,12 +180,17 @@ export class Figure3D {
     }
     this.root.children.forEach((o) => { if (!this.hands.some((h) => h.glove === o || h.mitt === o)) this.procedural.push(o); });
     if (opts.human !== false) {
+      // Don't flash the simple stand-in while the real fighter loads; it only appears if loading fails.
+      this.loading = true;
+      for (const o of this.procedural) o.visible = false;
+      for (const h of this.hands) { h.glove.visible = false; h.mitt.visible = false; }
       HumanRig.create(`${import.meta.env.BASE_URL}models/boxer.glb`, opts.kit).then((rig) => {
         this.rig = rig;
+        this.loading = false;
         this.root.add(rig.object);
         for (const o of this.procedural) o.visible = false;
         opts.onReady?.();
-      }).catch((e) => console.warn('fighter model failed, using the simple figure', e));
+      }).catch((e) => { console.warn('fighter model failed, using the simple figure', e); this.loading = false; for (const o of this.procedural) o.visible = true; for (const h of this.hands) { h.glove.visible = true; h.mitt.visible = true; } });
     }
   }
 
@@ -312,7 +318,7 @@ export class Figure3D {
       const r = j === LM.leftShoulder || j === LM.rightShoulder ? 0.075 : j === LM.leftHip || j === LM.rightHip ? 0.08 : 0.055;
       o.mesh.scale.setScalar(hi(j) ? r * 1.5 : r);
       o.mesh.material = hi(j) ? this.hiMat : this.torsoMat;
-      o.mesh.visible = !this.rig && !(j === LM.leftWrist || j === LM.rightWrist);
+      o.mesh.visible = !this.rig && !this.loading && !(j === LM.leftWrist || j === LM.rightWrist);
     }
     // torso: box spanning shoulders → hips
     const ls = P(LM.leftShoulder), rs = P(LM.rightShoulder), lh = P(LM.leftHip), rh = P(LM.rightHip);
@@ -372,8 +378,8 @@ export class Figure3D {
       const at = W.clone().add(dir.clone().multiplyScalar(this.rig ? 0.075 : 0.05));
       const rigGloves = !!this.rig?.hasGloves;
       this.rig?.setGlove(name === 'left' ? 'L' : 'R', st.kind === 'glove', st.color ?? 0xc8102e, hi(w) ? 1 : 0);
-      h.glove.visible = st.kind === 'glove' && !rigGloves;
-      h.mitt.visible = st.kind === 'mitt';
+      h.glove.visible = !this.loading && st.kind === 'glove' && !rigGloves;
+      h.mitt.visible = !this.loading && st.kind === 'mitt';
       if (st.kind === 'glove') {
         h.glove.position.copy(at);
         h.glove.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);

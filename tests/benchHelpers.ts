@@ -38,14 +38,18 @@ export function randomCond(r: () => number): Cond {
 export function view(frames: PoseFrame[], c: Cond, kind?: PunchKind, startIdx = 0): PoseFrame[] {
   const g = toFrame(guardPose(), 0);
   const ya = (c.yaw * Math.PI) / 180, pa = (c.pitch * Math.PI) / 180;
+  const cam = (q: Vec3): Vec3 => {
+    let p = { x: q.x * c.scale, y: q.y * c.scale, z: q.z * c.scale };
+    p = { x: p.x * Math.cos(ya) - p.z * Math.sin(ya), y: p.y, z: p.x * Math.sin(ya) + p.z * Math.cos(ya) };
+    return { x: p.x, y: p.y * Math.cos(pa) - p.z * Math.sin(pa), z: p.y * Math.sin(pa) + p.z * Math.cos(pa) };
+  };
   return frames.map((f, fi) => {
     const out = structuredClone(f);
     for (let i = 0; i < 33; i++) {
-      let p: Vec3 = { ...out.world[i] };
-      if (kind && ARM(kind).includes(i)) p.z = g.world[i].z + (p.z - g.world[i].z) * c.depth;
-      p = { x: p.x * c.scale, y: p.y * c.scale, z: p.z * c.scale };
-      p = { x: p.x * Math.cos(ya) - p.z * Math.sin(ya), y: p.y, z: p.x * Math.sin(ya) + p.z * Math.cos(ya) };
-      p = { x: p.x, y: p.y * Math.cos(pa) - p.z * Math.sin(pa), z: p.y * Math.sin(pa) + p.z * Math.cos(pa) };
+      let p = cam(out.world[i]);
+      // The camera under-reads depth along ITS viewing axis (not the body's forward axis): a punch
+      // thrown side-on to the phone travels across the image and is read well.
+      if (kind && ARM(kind).includes(i)) { const gz = cam(g.world[i]).z; p = { ...p, z: gz + (p.z - gz) * c.depth }; }
       const vis = c.blur && kind && ARM(kind).includes(i) && fi >= startIdx + 2 && fi <= startIdx + 2 + Math.round(c.fps * 0.2) ? 0.35 : out.world[i].visibility;
       out.world[i] = { ...p, visibility: vis };
       out.image[i] = { x: 0.5 + p.x * 0.6, y: 0.45 + p.y * 0.45, z: p.z, visibility: vis };
@@ -115,4 +119,16 @@ export function negative(i: number, c: Cond, r: () => number): PoseFrame[] {
   for (let k = 1; k <= Math.max(2, backMs / dt); k++) push(blendP(target, g, k / Math.max(2, backMs / dt)));
   for (let k = 0; k < fps * 0.7; k++) push(g);
   return view(frames, { ...c, blur: false });
+}
+
+/** Side-on to the camera: the far arm hides behind the body (low visibility, noisy depth). */
+export function occludeFarArm(frames: PoseFrame[], seed: number): PoseFrame[] {
+  const r = prng(seed);
+  return frames.map((f) => {
+    const farLeft = f.world[LM.leftShoulder].z > f.world[LM.rightShoulder].z;
+    const ids = farLeft ? [LM.leftWrist, LM.leftElbow] : [LM.rightWrist, LM.rightElbow];
+    const o = structuredClone(f);
+    for (const i of ids) { o.world[i].visibility = 0.3; o.image[i].visibility = 0.3; o.world[i].z += (r() - 0.5) * 0.06; }
+    return o;
+  });
 }

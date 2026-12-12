@@ -84,3 +84,12 @@ describe('framing without feet', () => {
     expect(q.fullBodyOk).toBe(false);
   });
 });
+
+describe('side-on to the camera', () => {
+  it('still counts you as in frame while the far arm is hidden and the punching arm blurs', async () => {
+    const { assessFrame } = await import('../src/engine/frameQuality');
+    const f = toFrame(guardPose(), 0);
+    for (const i of [LM.rightWrist, LM.rightElbow, LM.leftWrist, LM.leftElbow]) f.image[i] = { ...f.image[i], visibility: 0.3 };
+    expect(assessFrame(f.image, false).upperBodyOk).toBe(true);
+  });
+});

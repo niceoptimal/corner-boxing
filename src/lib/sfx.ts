@@ -19,8 +19,8 @@ function ac(): AudioContext | null {
 /** Call inside a user gesture (iOS). */
 export async function unlockAudio() {
   const c = ac();
-  if (!c) return;
-  if (c.state !== 'running') await c.resume().catch(() => {});
+  if (!c || c.state === 'running') return;
+  await c.resume().catch(() => {});
   const b = c.createBuffer(1, 1, 22050);
   const s = c.createBufferSource(); s.buffer = b; s.connect(c.destination); s.start(0);
 }

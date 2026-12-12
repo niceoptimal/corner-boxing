@@ -100,6 +100,9 @@ export function Lesson({ id }: { id: string }) {
           <div className="grow"><div className="big">{result.passed ? 'Passed' : 'Not yet'}</div><div className="small" style={{ marginTop: 4, color: 'var(--text-2)' }}>{result.detail}</div></div>
         </div>
       )}
+      <div className="card lesson-demo" style={{ marginBottom: 14, padding: 10 }}>
+        <Demo3D moves={lesson.demo} southpaw={settings.stance === 'southpaw'} height={330} />
+      </div>
       <div className="card prose" style={{ marginBottom: 14 }}>
         {lesson.explain.map((e, i) => <p key={i}>{e}</p>)}
       </div>
@@ -112,10 +115,6 @@ export function Lesson({ id }: { id: string }) {
           </div>
         );
       })}
-      <div className="card" style={{ marginBottom: 14, padding: 14 }}>
-        <div className="eyebrow" style={{ margin: '2px 4px 10px' }}>What good looks like</div>
-        <Demo3D moves={lesson.demo} southpaw={settings.stance === 'southpaw'} />
-      </div>
       <div className="card tight pass-card" style={{ marginBottom: 14 }}>
         <span className="ic"><Target size={18} /></span>
         <div><div className="eyebrow">To pass</div><div style={{ marginTop: 2, fontWeight: 600 }}>{lesson.pass}</div></div>

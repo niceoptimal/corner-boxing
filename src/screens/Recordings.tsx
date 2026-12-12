@@ -20,7 +20,8 @@ export function Recordings() {
   return (
     <Page title="Recordings">
       <div className="card tight" style={{ marginBottom: 12 }}>
-        <div className="row"><b className="grow">Storage</b><span className="small">{mb(total)} in recordings{usage ? ` · ${mb(usage.used)} of ${mb(usage.quota)} used` : ''}</span></div>
+        <div className="row" style={{ alignItems: 'baseline', gap: 10 }}><b className="grow">Storage</b><span className="small" style={{ whiteSpace: 'nowrap' }}>{mb(total)} in recordings</span></div>
+        {usage && <div className="small muted" style={{ marginTop: 2 }}>{mb(usage.used)} of {mb(usage.quota)} available space used</div>}
         {usage && <div className="bar" style={{ marginTop: 8 }}><i style={{ width: `${Math.min(100, (usage.used / Math.max(1, usage.quota)) * 100)}%` }} /></div>}
         <div className="small muted" style={{ marginTop: 6 }}>Recordings stay on this phone. Turn on “Record” before a pad, shadow or workout session.</div>
       </div>

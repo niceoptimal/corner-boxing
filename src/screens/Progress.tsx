@@ -71,7 +71,7 @@ export function Progress() {
                       : <span className="chip">New</span>}
                 </div>
               </div>
-              <div style={{ width: 110 }}><LineChart series={[{ name: id, color: h.resolved ? '#2ee68a' : '#ff4646', points: pts }]} height={70} yMax={100} axis={false} empty="" /></div>
+              {h.points.length > 1 && <div style={{ width: 110 }}><LineChart series={[{ name: id, color: h.resolved ? '#2ee68a' : '#ff4646', points: pts }]} height={70} yMax={100} axis={false} empty="" /></div>}
             </div>
           );
         })}
@@ -90,7 +90,7 @@ export function Progress() {
           return (
             <div key={k} className="skill-row">
               <span className="small">{SKILL_LABEL[k]}</span>
-              <div className="bar"><i style={{ width: `${has ? r : 0}%`, background: r < 60 ? 'var(--bad)' : r < 75 ? 'var(--warn)' : 'var(--good)' }} /></div>
+              <div className="bar"><i style={{ width: `${has ? r : 0}%`, background: r < 45 ? 'var(--bad)' : r < 68 ? 'var(--warn)' : 'var(--good)' }} /></div>
               <span className="num small" style={{ textAlign: 'right', fontWeight: 700 }}>{has ? Math.round(r) : '—'}</span>
             </div>
           );

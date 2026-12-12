@@ -3,10 +3,11 @@ import { useStore } from '../app/store';
 import { params } from '../engine/adaptive';
 import { WorkoutRunner } from '../session/WorkoutRunner';
 import { Page, Seg, Toggle } from '../ui/components';
+import { Demo3D } from '../ui/Demo3D';
 import { useCoachData } from './useCoachData';
 
 export function Shadow() {
-  const { back } = useStore();
+  const { back, settings } = useStore();
   const data = useCoachData();
   const p = params(data.difficulty.level);
   const [rounds, setRounds] = useState(3);
@@ -17,6 +18,7 @@ export function Shadow() {
   if (running) return <WorkoutRunner blocks={[{ kind: 'shadow', title: 'Shadowboxing', rounds, roundSec: rs, restSec: p.restSec }]} level={data.difficulty.level} title="Shadowboxing" type="shadow" weakPoints={data.weak} record={record} onExit={back} />;
   return (
     <Page title="Shadowboxing">
+      <div className="mode-hero"><Demo3D compact moves={['jab', 'cross', 'slipLeft', 'leadHook', 'rearUppercut', 'roll']} southpaw={settings.stance === 'southpaw'} height={240} /></div>
       <p>Free rounds. Live punch count and guard warnings, occasional calls from the coach, and a report after every round.</p>
       <div className="card">
         <div className="setting"><div className="label"><b>Rounds</b></div><Seg value={rounds} options={[1, 2, 3, 4, 6].map((n) => ({ v: n, l: String(n) }))} onChange={setRounds} /></div>

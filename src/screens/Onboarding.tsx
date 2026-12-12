@@ -12,6 +12,8 @@ import { Coach } from '../session/coach';
 import type { SessionCtx } from '../session/common';
 import { Seg } from '../ui/components';
 import { distance } from '../data/settings';
+import { Demo3D } from '../ui/Demo3D';
+import { Hand, Smartphone, Volume2, Lock } from 'lucide-react';
 
 export function Onboarding() {
   const { settings, updateSettings, saveCalib, go, calib } = useStore();
@@ -51,17 +53,22 @@ export function Onboarding() {
     <div className="page">
       <div className="page-inner stack" style={{ gap: 16, paddingTop: 20 }}>
         {step === 'welcome' && (<>
-          <div style={{ fontFamily: 'var(--display)', fontWeight: 900, fontStyle: 'italic', fontSize: 52, lineHeight: 0.9, letterSpacing: '-0.04em' }}>CORNER<span style={{ color: 'var(--accent)' }}>.</span></div>
-          <p style={{ fontSize: 18 }}>Your camera coach. It watches your punches, guard and head movement, makes you redo the sloppy ones, and builds every session around your weak points.</p>
-          <div className="card stack">
-            <b>Before we start</b>
-            <div className="small">• Gloves on is fine — tracking uses wrists and elbows only.</div>
-            <div className="small">• Prop the phone {distance(2.5, settings.units)} away, screen facing you. Head to hips in view is enough; feet too is best.</div>
-            <div className="small">• Sound on. The coach talks; timing cues are beeps.</div>
-            <div className="small">• Everything stays on this phone. No account, no uploads.</div>
+          <div className="welcome-hero">
+            <Demo3D compact moves={['jab', 'cross', 'leadHook', 'rearUppercut']} southpaw={settings.stance === 'southpaw'} height={300} />
+            <div className="welcome-title">
+              <div className="wordmark-xl">CORNER<span>.</span></div>
+              <div className="welcome-tag">A boxing coach that watches you.</div>
+            </div>
+          </div>
+          <p style={{ fontSize: 17, lineHeight: 1.45, color: 'var(--text-2, #d6d6dc)' }}>Your phone’s camera reads every punch, your guard and your head movement. Throw it sloppy and you’ll throw it again. Every session builds around your weak points.</p>
+          <div className="card welcome-list">
+            <div className="wl"><span className="ic"><Smartphone size={18} /></span><div><b>Prop the phone {distance(2.5, settings.units)} away</b><span>Screen facing you. Head to hips in view is enough.</span></div></div>
+            <div className="wl"><span className="ic"><Volume2 size={18} /></span><div><b>Sound on</b><span>The coach calls everything out loud, so you never have to read the screen.</span></div></div>
+            <div className="wl"><span className="ic"><Hand size={18} /></span><div><b>Gloves on is fine</b><span>Tracking uses your wrists and elbows.</span></div></div>
+            <div className="wl"><span className="ic"><Lock size={18} /></span><div><b>Private</b><span>Everything stays on this phone. No account, no uploads.</span></div></div>
           </div>
           <div className="card">
-            <div className="setting"><div className="label"><b>Stance</b></div>
+            <div className="setting"><div className="label"><b>Your stance</b><span>{settings.stance === 'orthodox' ? 'Left foot forward, power from the right hand' : 'Right foot forward, power from the left hand'}</span></div>
               <Seg value={settings.stance} options={[{ v: 'orthodox', l: 'Orthodox' }, { v: 'southpaw', l: 'Southpaw' }]} onChange={(v) => updateSettings({ stance: v })} /></div>
           </div>
           <button className="btn primary big block" onClick={() => setStep(calib && calib.stance === settings.stance ? 'assess' : 'calibrate')}>{calib && calib.stance === settings.stance ? 'Start placement' : 'Calibrate (2 min)'}</button>

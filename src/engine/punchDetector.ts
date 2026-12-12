@@ -117,7 +117,9 @@ export function ruleScores(f: number[]): RuleScores {
     sig((elbowY - 0.12) / 0.1) * // elbow stays low
     sig((0.5 - Math.abs(inward)) / 0.12 + 0.5) *
     (0.35 + 0.65 * sig((fUp - 0.35) / 0.12)); // forearm finishes upright
-  return { straight, hook, upper };
+  // Five soft factors multiply down: a textbook uppercut only reaches ~0.25 raw. Rescale so a clear
+  // uppercut reads as strongly as a clear hook (otherwise uppercuts land as 'unclear' and never get graded).
+  return { straight, hook, upper: Math.min(1, upper * 1.75) };
 }
 
 export function labelFor(kind: keyof RuleScores, role: HandRole): PunchBase {

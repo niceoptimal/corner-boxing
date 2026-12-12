@@ -8,7 +8,7 @@ import type { CalibrationProfile } from '../engine/types';
 import { CameraStage, type StageApi } from './CameraStage';
 import { Coach } from './coach';
 import { Ring } from '../ui/components';
-import { StickFigure } from '../ui/StickFigure';
+import { Demo3D } from '../ui/Demo3D';
 
 export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: CalibrationProfile) => void; onCancel: () => void }) {
   const { settings } = useStore();
@@ -72,7 +72,7 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
           {ui.step === 'punches' && punch && (<>
             <div className="callout accent">{PUNCH_NUMBER[punch]} · {PUNCH_NAME[punch]}</div>
             <div className="huge xl" style={{ color: performance.now() - flash < 300 ? 'var(--good)' : undefined }}>{ui.punchCount ?? 0}<span style={{ opacity: .4 }}>/{PUNCHES_PER_TYPE}</span></div>
-            <div style={{ background: 'rgba(0,0,0,.5)', borderRadius: 16, padding: 6, marginTop: 8 }}><StickFigure moves={[punch]} southpaw={settings.stance === 'southpaw'} size={140} /></div>
+            <div className="calib-demo"><Demo3D compact moves={[punch]} southpaw={settings.stance === 'southpaw'} height={190} /></div>
           </>)}
           {ui.step === 'done' && <div className="callout good">Calibrated!</div>}
         </div>

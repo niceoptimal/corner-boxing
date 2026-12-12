@@ -45,7 +45,9 @@ export function assessFrame(image: Landmark[] | null, needFullBody: boolean, bri
   // Head and shoulders must be in; the arms blur and leave the frame mid-punch, so most of the
   // rest is enough. Feet are never needed for boxing.
   const core = [LM.nose, LM.leftShoulder, LM.rightShoulder].every((k) => inFrame(image[k]));
-  const upperBodyOk = core && upperIn >= keys.length - 3;
+  // Arms never decide presence: side-on to the camera the far arm hides behind the body, and the
+  // punching arm blurs mid-punch; counting them dropped tracking exactly while punching.
+  const upperBodyOk = core && upperIn >= 4;
   const torsoOk = upperBodyOk && inFrame(image[LM.leftHip]) && inFrame(image[LM.rightHip]);
   const fullBodyOk = upperBodyOk && feetIn === 2;
 
