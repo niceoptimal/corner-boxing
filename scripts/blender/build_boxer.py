@@ -22,10 +22,25 @@ for o in list(bpy.data.objects):
 
 info = HumanService._create_default_human_info_dict()
 info['phenotype'].update({
-    'gender': 1.0, 'age': 0.45, 'muscle': 0.88, 'weight': 0.45,
+    'gender': 1.0, 'age': 0.5, 'muscle': 1.0, 'weight': 0.6,
     'proportions': 0.9, 'height': 0.58,
     'race': {'african': 0.55, 'caucasian': 0.3, 'asian': 0.15},
 })
+# A fighter's build: big shoulders, chest, lats, arms and neck, lean waist.
+BUILD = [
+    ('torso-muscle-pectoral-incr', 0.8), ('torso-muscle-dorsi-incr', 0.9),
+    ('torso-scale-horiz-incr', 0.25), ('torso-vshape-incr', 0.7),
+    ('neck-scale-depth-incr', 0.5), ('neck-scale-horiz-incr', 0.45), ('measure-neck-circ-incr', 0.6),
+    ('stomach-pregnant-decr', 0.5), ('stomach-tone-incr', 0.8),
+]
+for side in ('l', 'r'):
+    BUILD += [
+        (side + '-upperarm-muscle-incr', 0.9), (side + '-upperarm-shoulder-muscle-incr', 1.0),
+        (side + '-upperarm-scale-horiz-incr', 0.3), (side + '-upperarm-scale-depth-incr', 0.3),
+        (side + '-lowerarm-muscle-incr', 0.7), (side + '-lowerarm-scale-horiz-incr', 0.2),
+        (side + '-upperleg-muscle-incr', 0.6), (side + '-lowerleg-muscle-incr', 0.6),
+    ]
+info['targets'] = [{'target': t, 'value': v} for t, v in BUILD]
 info['rig'] = 'mixamo'
 info['skin_mhmat'] = A('skins', SKIN, SKIN + '.mhmat')
 info['skin_material_type'] = 'GAMEENGINE'

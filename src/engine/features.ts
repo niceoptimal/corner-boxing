@@ -19,6 +19,9 @@ export interface ArmFeatures {
   rel: Vec3;
   /** elbow in the torso frame; y relative to this arm's own shoulder (+ = below it) */
   elbowRel: Vec3;
+  /** how upright the forearm is in the torso frame: 1 = fist straight above the elbow,
+   * 0 = level, −1 = hanging. Uppercuts finish upright, hooks level. */
+  forearmUp: number;
   /** wrist height in the image (isotropic units, + = lower) — for body-shot level changes */
   imgY: number;
   /** wrist in the IMAGE, relative to the image shoulder mid, in image torso lengths (x = image right, y = down) */
@@ -123,7 +126,8 @@ export function computeFeatures(
     const side = sideOf(role, stance);
     const ix = armIdx(side);
     const shoulder = w[ix.shoulder], elbow = w[ix.elbow], wrist = w[ix.wrist];
-    const eT = toTorso(elbow, tf, sw), sT = toTorso(shoulder, tf, sw);
+    const eT = toTorso(elbow, tf, sw), sT = toTorso(shoulder, tf, sw), wT = toTorso(wrist, tf, sw);
+    const fl = Math.max(1e-3, Math.hypot(wT.x - eT.x, wT.y - eT.y, wT.z - eT.z));
     return {
       wrist, elbow, shoulder,
       elbowAngle: angle(shoulder, elbow, wrist),
@@ -131,6 +135,7 @@ export function computeFeatures(
       guardDist: dist(wrist, mouth) / sw,
       rel: toTorso(wrist, tf, sw),
       elbowRel: { x: eT.x, y: eT.y - sT.y, z: eT.z },
+      forearmUp: (eT.y - wT.y) / fl,
       imgY: P(ix.wrist).y,
       img: { x: (P(ix.wrist).x - sMidI.x) / torsoImg, y: (P(ix.wrist).y - sMidI.y) / torsoImg },
       visible: vis(im[ix.wrist]) > ARM_VIS && vis(im[ix.elbow]) > ARM_VIS,

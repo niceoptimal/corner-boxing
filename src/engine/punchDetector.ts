@@ -11,6 +11,7 @@ interface Sample {
   rel: { x: number; y: number; z: number };
   elbowRel: { x: number; y: number; z: number };
   elbowAngle: number;
+  forearmUp: number;
   ext: number;
   guardDist: number;
   otherGuardDist: number;
@@ -37,14 +38,14 @@ interface ArmState {
 
 export const PUNCH_LABELS: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
 
-const START_DISP = 0.35; // sw: wrist displacement from guard to call it a punch start
-const MIN_PEAK_DISP = 0.42; // sw
+const START_DISP = 0.28; // sw: wrist displacement from guard to call it a punch start
+const MIN_PEAK_DISP = 0.28; // sw (hooks and uppercuts are short-range)
 // ...or less travel when the elbow clearly snapped straight (the camera under-reads depth for
 // punches thrown straight at it, and low frame rates miss the true peak).
 const MIN_PEAK_DISP_EXTENDED = 0.3;
 const SNAP_ANGLE_GAIN = 50; // deg
-const MIN_SPEED = 2.2; // sw/s, sustained over ~2 frames
-const MIN_MEAN_SPEED = 1.6; // sw/s, start → peak
+const MIN_SPEED = 1.9; // sw/s, sustained over ~2 frames
+const MIN_MEAN_SPEED = 1.25; // sw/s, start → peak
 // Real-movement checks (a held arm + tracking jitter must never count as a punch):
 const MIN_ANGLE_GAIN = 25; // deg: straights must actually extend the elbow
 const MAX_ACTIVE_MS = 900; // start->peak
@@ -53,9 +54,9 @@ const BODY_TARGET_Y = 0.4; // wrist this far below shoulder line (sw, torso fram
 const BODY_LEVEL_DROP = 0.33; // or: fist this far below the STANDING shoulder line in the image (torso lengths)
 // Arm-vs-torso movement (torso frame, shoulder widths). Body turns/steps/bounces don't move the
 // arm in this frame, so these must be met by the arm itself:
-const MIN_ARM_CHANGE = 0.6; // wrist + half the elbow travel, start → peak
-const MIN_FORWARD = 0.45; // straights: fist travels out in front of the chest
-const MIN_HOOK_TRAVEL = 0.45; // hooks: fist travel
+const MIN_ARM_CHANGE = 0.36; // wrist + half the elbow travel + change of arm shape, start → peak
+const MIN_FORWARD = 0.3; // straights: fist travels out in front of the chest
+const MIN_HOOK_TRAVEL = 0.32; // hooks: fist travel
 const MIN_ELBOW_LIFT = 0.12; // hooks: elbow comes up toward shoulder height
 const MIN_RISE = 0.15; // uppercuts: rise from the lowest point
 
@@ -86,6 +87,8 @@ export function trajectoryFeatures(start: Sample, samples: Sample[], peak: Sampl
     peak.rel.y, // 6 wrist height vs shoulder line at peak (+ = below)
     maxOut, // 7 outward arc excursion
     rise, // 8 rise from the lowest point of the path to the peak
+    peak.forearmUp, // 9 forearm upright (uppercut) vs level (hook)
+    (peak.elbowAngle - start.elbowAngle) / 180, // 10 how much the elbow opened
   ];
 }
 
@@ -94,12 +97,17 @@ export interface RuleScores { straight: number; hook: number; upper: number }
 export function ruleScores(f: number[]): RuleScores {
   const angleDeg = f[0] * 180;
   const forward = f[1], up = f[2], inward = f[3], elbowY = f[4], ext = f[5], arc = f[7], rise = f[8];
+  const fUp = f[9] ?? 0.3;
+  const gain = (f[10] ?? 0.25) * 180; // elbow opening, deg (low frame rates and flattened depth
+  // under-read the final angle; a big opening still says "straight")
   // Extension ratio under-reads when depth is flattened; a near-straight elbow says the same thing.
-  const extended = Math.max(sig((ext - 0.72) / 0.06), sig((angleDeg - 155) / 6));
-  const straight = sig((angleDeg - 138) / 9) * extended * (0.6 + 0.4 * sig((forward - 0.2) / 0.1));
+  const extended = Math.max(sig((ext - 0.72) / 0.06), sig((angleDeg - 155) / 6), sig((gain - 55) / 8));
+  const opened = Math.max(sig((angleDeg - 138) / 9), sig((gain - 52) / 6) * sig((angleDeg - 105) / 8));
+  const straight = opened * extended * (0.6 + 0.4 * sig((forward - 0.2) / 0.1));
   const hook =
     gauss(angleDeg, 95, 22) *
-    sig((0.38 - elbowY) / 0.08) * // elbow up near shoulder height
+    sig((0.3 - elbowY) / 0.07) * // elbow up near shoulder height
+    sig((0.6 - fUp) / 0.12) * // forearm roughly level, not upright
     sig((Math.max(inward, arc) - 0.25) / 0.08) *
     sig((0.35 - up) / 0.1) *
     sig((0.28 - rise) / 0.07); // hooks travel level; a big rise from a dip is an uppercut
@@ -107,7 +115,8 @@ export function ruleScores(f: number[]): RuleScores {
     gauss(angleDeg, 85, 28) *
     sig((Math.max(up, rise) - 0.2) / 0.08) *
     sig((elbowY - 0.12) / 0.1) * // elbow stays low
-    sig((0.5 - Math.abs(inward)) / 0.12 + 0.5);
+    sig((0.5 - Math.abs(inward)) / 0.12 + 0.5) *
+    (0.35 + 0.65 * sig((fUp - 0.35) / 0.12)); // forearm finishes upright
   return { straight, hook, upper };
 }
 
@@ -174,7 +183,7 @@ export class PunchDetector {
     return { phase: 'guard', start: null, samples: [], peakIdx: 0, peakDisp: 0, refractoryUntil: 0, history: [], impact: null, impactDone: false };
   }
 
-  reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; }
+  reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; this.pending = []; }
 
   /** Is this arm mid-punch right now (so a guard check should ignore it)? */
   isActive(role: HandRole): boolean { return this.arms[role].phase !== 'guard'; }
@@ -184,14 +193,28 @@ export class PunchDetector {
     return base * this.thresholds.guardFactor + this.thresholds.guardSlack;
   }
 
-  /** Feed one frame; returns any punches that completed on this frame. */
+  /** finished punches held back until any earlier-landing punch on the other hand is done */
+  private pending: PunchEvent[] = [];
+
+  /** Feed one frame; returns punches that completed, in the order they LANDED (a hook can take
+   * longer to come home than the cross thrown after it). */
   update(ff: FrameFeatures): PunchEvent[] {
-    const out: PunchEvent[] = [];
     this.impacts = [];
     for (const role of ['lead', 'rear'] as HandRole[]) {
       const ev = this.updateArm(role, ff);
-      if (ev) out.push(ev);
+      if (ev) this.pending.push(ev);
     }
+    if (!this.pending.length) return [];
+    // Earliest landing time still in progress on either hand.
+    let open = Infinity;
+    for (const role of ['lead', 'rear'] as HandRole[]) {
+      const st = this.arms[role];
+      if (st.phase === 'active' && st.start) open = Math.min(open, st.start.t);
+      else if (st.phase === 'returning' && st.impact) open = Math.min(open, st.impact.tPeak);
+    }
+    this.pending.sort((a, b) => a.tPeak - b.tPeak);
+    const out: PunchEvent[] = [];
+    while (this.pending.length && (this.pending[0].tPeak < open || ff.t - this.pending[0].tEnd > 1500)) out.push(this.pending.shift()!);
     return out;
   }
 
@@ -202,6 +225,7 @@ export class PunchDetector {
       elbowRel: arm.elbowRel,
       imgY: arm.imgY, shImgY: ff.shoulderImgY, torsoImg: ff.torsoImg,
       elbowAngle: arm.elbowAngle,
+      forearmUp: arm.forearmUp,
       ext: arm.ext,
       guardDist: arm.guardDist,
       otherGuardDist: other.guardDist,
@@ -234,10 +258,10 @@ export class PunchDetector {
       if (s.t < st.refractoryUntil) return null;
       // Reference = most "guarded" sample in the recent window.
       const ref = st.history.reduce((a, b) => (b.guardDist < a.guardDist ? b : a), st.history[0]);
-      const disp = dist3(s.rel, ref.rel);
+      const disp = reach(s, ref);
       // Speed over ~2 frames (one jittery frame can't start a punch).
       const prev = st.history[Math.max(0, st.history.length - 3)];
-      const speed = prev && prev !== s ? dist3(s.rel, prev.rel) / Math.max(1, s.t - prev.t) * 1000 : 0;
+      const speed = prev && prev !== s ? reach(s, prev) / Math.max(1, s.t - prev.t) * 1000 : 0;
       // Must start from the guard: a hand that's already out can't "throw" a punch.
       if (disp > START_DISP && speed > MIN_SPEED && ref.guardDist < gThr) {
         st.phase = 'active';
@@ -361,7 +385,8 @@ export function realMovement(start: Sample, samples: Sample[], peak: Sample, bas
   if ((peakReach / ms) * 1000 < MIN_MEAN_SPEED) return false;
   const wristTravel = dist3(peak.rel, start.rel);
   const elbowTravel = dist3(peak.elbowRel, start.elbowRel);
-  if (wristTravel + 0.5 * elbowTravel < MIN_ARM_CHANGE) return false;
+  const shapeChange = 0.35 * Math.abs(peak.forearmUp - start.forearmUp) + 0.25 * Math.abs(peak.elbowAngle - start.elbowAngle) / 90;
+  if (wristTravel + 0.5 * elbowTravel + shapeChange < MIN_ARM_CHANGE) return false;
   const angleGain = peak.elbowAngle - start.elbowAngle;
   const forward = start.rel.z - peak.rel.z;
   let lowest = start.rel.y;
@@ -372,14 +397,25 @@ export function realMovement(start: Sample, samples: Sample[], peak: Sample, bas
     return (forward >= MIN_FORWARD && (angleGain >= MIN_ANGLE_GAIN || forward >= MIN_FORWARD * 2))
       // the elbow snapping straight can't come from body movement; depth is often under-read
       || (angleGain >= SNAP_ANGLE_GAIN && forward >= 0.12);
-  if (base === 'leadHook' || base === 'rearHook') return wristTravel >= MIN_HOOK_TRAVEL && (elbowLift >= MIN_ELBOW_LIFT || angleGain >= MIN_ANGLE_GAIN);
-  if (base === 'leadUppercut' || base === 'rearUppercut') return rise >= MIN_RISE || (rise >= MIN_RISE * 0.6 && wristTravel >= MIN_HOOK_TRAVEL);
-  return angleGain >= MIN_ANGLE_GAIN && wristTravel >= MIN_ARM_CHANGE;
+  const turnOver = start.forearmUp - peak.forearmUp; // forearm swinging from upright to level
+  if (base === 'leadHook' || base === 'rearHook')
+    return (wristTravel >= MIN_HOOK_TRAVEL && (elbowLift >= MIN_ELBOW_LIFT || angleGain >= MIN_ANGLE_GAIN))
+      // elbow up to shoulder height and the forearm laid level: the hook's shape, whatever the depth
+      || (wristTravel >= 0.2 && elbowLift >= 0.18 && turnOver >= 0.35);
+  if (base === 'leadUppercut' || base === 'rearUppercut') return rise >= MIN_RISE || (rise >= MIN_RISE * 0.6 && wristTravel >= MIN_HOOK_TRAVEL)
+      // fast uppercuts barely dip: the fist driving up and out to an upright forearm is enough
+      || (peak.forearmUp >= 0.55 && wristTravel >= 0.25 && angleGain >= 18 && forward >= 0.15 && rise >= 0.08);
+  // unclear type: still needs the elbow to really open or close with real travel
+  return angleGain >= MIN_ANGLE_GAIN && wristTravel + shapeChange >= MIN_ARM_CHANGE;
 }
 
-/** Punch "reach" from the start point; upward travel counts extra so uppercuts peak at the top, not the dip. */
+/** Punch "reach" from the start point; upward travel counts extra so uppercuts peak at the top,
+ * not the dip. The arm's change of shape counts too (elbow opening/closing, forearm swinging from
+ * upright to level): it doesn't depend on the depth the camera under-reads, and moving the body
+ * with the hands in guard doesn't change it. */
 function reach(s: Sample, start: Sample) {
-  return dist3(s.rel, start.rel) + 0.6 * Math.max(0, start.rel.y - s.rel.y);
+  return dist3(s.rel, start.rel) + 0.6 * Math.max(0, start.rel.y - s.rel.y)
+    + 0.35 * Math.abs(s.forearmUp - start.forearmUp) + 0.25 * Math.abs(s.elbowAngle - start.elbowAngle) / 90;
 }
 
 function dist3(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) {

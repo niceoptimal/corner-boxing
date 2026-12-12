@@ -122,10 +122,16 @@ function mirrorIndex(i: number): number {
 export function punchSequence(kind: PunchKind, o: SeqOpts & {
   t0?: number; outMs?: number; holdMs?: number; backMs?: number; body?: boolean;
   dropOtherHand?: boolean; noReturn?: boolean;
+  /** how far the punch goes, 1 = full extension */
+  extent?: number;
+  /** guard frames before / after the punch */
+  pre?: number; post?: number;
 } = {}): PoseFrame[] {
   const fps = o.fps ?? 30, dt = 1000 / fps;
   const rand = prng(o.seed ?? 1);
-  const g = guardPose(), tgt = punchTarget(kind, o.body);
+  const g = guardPose();
+  let tgt = punchTarget(kind, o.body);
+  if (o.extent !== undefined && o.extent !== 1) tgt = blend(g, tgt, o.extent);
   if (o.dropOtherHand) {
     const otherLead = kind === 'cross' || kind === 'rearHook' || kind === 'rearUppercut';
     const wi = otherLead ? LM.leftWrist : LM.rightWrist, ei = otherLead ? LM.leftElbow : LM.rightElbow;
@@ -138,7 +144,7 @@ export function punchSequence(kind: PunchKind, o: SeqOpts & {
   const frames: PoseFrame[] = [];
   let t = o.t0 ?? 0;
   const push = (p: Pose) => { frames.push(toFrame(p, t, rand, o.noise ?? 0.004, o.southpaw)); t += dt; };
-  for (let i = 0; i < 15; i++) push(g);
+  for (let i = 0; i < (o.pre ?? 15); i++) push(g);
   const n1 = Math.max(2, Math.round(outMs / dt));
   for (let i = 1; i <= n1; i++) {
     const s = smooth(i / n1);
@@ -153,7 +159,7 @@ export function punchSequence(kind: PunchKind, o: SeqOpts & {
   }
   const n2 = Math.max(2, Math.round(backMs / dt));
   for (let i = 1; i <= n2; i++) push(blend(tgt, g, smooth(i / n2)));
-  for (let i = 0; i < 20; i++) push(g);
+  for (let i = 0; i < (o.post ?? 20); i++) push(g);
   return frames;
 }
 

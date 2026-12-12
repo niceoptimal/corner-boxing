@@ -86,7 +86,18 @@ export class HumanRig {
         mat.alphaTest = cutout ? 0.45 : 0;
         if (!cutout) mat.alphaMap = null;
         if (cutout) { mat.side = THREE.DoubleSide; m.castShadow = false; }
-        if (/body/.test(n)) { mat.roughness = 0.62; mat.metalness = 0; }
+        if (/body|male_muscle/.test(n) && !/short|boot|glove|waist|trim/.test(n)) {
+          // Skin with a light sheen of sweat: the highlights roll over the muscle and give the
+          // body its shape under the ring lights.
+          const skin = new THREE.MeshPhysicalMaterial({
+            map: mat.map, normalMap: mat.normalMap, color: mat.color, roughness: 0.5, metalness: 0,
+            clearcoat: 0.28, clearcoatRoughness: 0.42, sheen: 0.25, sheenRoughness: 0.6, sheenColor: new THREE.Color(0x6b3a22),
+            specularIntensity: 0.55,
+          });
+          skin.name = mat.name;
+          m.material = skin;
+          return;
+        }
         if (/short0|hair/.test(n)) mat.color.setHex(0x2b2b2b);
         // kit colours
         if (mat.name === 'shorts') { m.material = mat.clone(); (m.material as THREE.MeshStandardMaterial).color.setHex(kit.shorts); }
