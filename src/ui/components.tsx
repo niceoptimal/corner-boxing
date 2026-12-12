@@ -1,11 +1,29 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { useStore } from '../app/store';
 
+/** Swipe in from the left edge to go back, like a native iOS screen. */
+function useEdgeSwipe(onBack: () => void) {
+  const [dx, setDx] = useState(0);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const handlers = {
+    onTouchStart: (e: React.TouchEvent) => { const t = e.touches[0]; start.current = t.clientX < 24 ? { x: t.clientX, y: t.clientY } : null; },
+    onTouchMove: (e: React.TouchEvent) => {
+      if (!start.current) return;
+      const t = e.touches[0], x = t.clientX - start.current.x, y = Math.abs(t.clientY - start.current.y);
+      if (y > 40 && x < 30) { start.current = null; setDx(0); return; }
+      setDx(Math.max(0, x));
+    },
+    onTouchEnd: () => { if (start.current && dx > Math.min(120, innerWidth * 0.3)) onBack(); start.current = null; setDx(0); },
+  };
+  return { dx, handlers };
+}
+
 export function Page({ title, children, right, onBack }: { title: string; children: ReactNode; right?: ReactNode; onBack?: () => void }) {
   const { back } = useStore();
+  const swipe = useEdgeSwipe(onBack ?? back);
   return (
-    <div className="page">
+    <div className="page" {...swipe.handlers} style={swipe.dx ? { transform: `translateX(${swipe.dx * 0.6}px)`, opacity: 1 - Math.min(0.4, swipe.dx / 600) } : undefined}>
       <div className="page-inner">
         <div className="topbar">
           <button className="back" aria-label="Back" onClick={onBack ?? back}><ChevronLeft size={22} strokeWidth={2.25} /></button>

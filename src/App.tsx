@@ -1,4 +1,5 @@
-import { Component, type ReactNode } from 'react';
+import { Component, useEffect, type ReactNode } from 'react';
+import { hideSplash } from './lib/native';
 import { StoreProvider, useStore } from './app/store';
 import { Home } from './screens/Home';
 import { Today } from './screens/Today';
@@ -17,6 +18,7 @@ import { Calibrate } from './screens/Calibrate';
 
 function Router() {
   const { ready, route } = useStore();
+  useEffect(() => { if (ready) requestAnimationFrame(() => hideSplash()); }, [ready]);
   if (!ready) return <div className="overlay-screen solid"><div className="callout accent">Corner</div></div>;
   switch (route.name) {
     case 'home': return <Home />;

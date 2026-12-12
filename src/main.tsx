@@ -1,6 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';
+import { initNative } from './lib/native';
+
+initNative();
 
 // iOS: block pinch-zoom and the double-tap zoom gesture in standalone mode.
 document.addEventListener('gesturestart', (e) => e.preventDefault());

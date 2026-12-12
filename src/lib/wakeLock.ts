@@ -12,9 +12,12 @@ async function acquire() {
 
 document.addEventListener('visibilitychange', () => { if (wanted && document.visibilityState === 'visible') acquire(); });
 
+import { isNative, nativeKeepAwake } from './native';
+
 export async function keepAwake(on: boolean) {
   wanted = on;
+  if (isNative && (await nativeKeepAwake(on))) return;
   if (on) await acquire();
   else { await sentinel?.release().catch(() => {}); sentinel = null; }
 }
-export const wakeLockSupported = () => 'wakeLock' in navigator;
+export const wakeLockSupported = () => isNative || 'wakeLock' in navigator;

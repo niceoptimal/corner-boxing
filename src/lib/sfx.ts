@@ -1,3 +1,4 @@
+import { haptic } from './native';
 // Web Audio sound effects: ticks, beeps, bell, pad pops. Speech is too laggy for timing cues.
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -53,6 +54,7 @@ export const sfx = {
   beat: (accent = false) => tone(accent ? 1500 : 1000, 0.03, 'sine', accent ? 0.22 : 0.12),
   /** Boxing bell: inharmonic partials with a long decay, struck `times` times. */
   bell: (times = 1) => {
+    haptic.thump();
     for (let i = 0; i < times; i++) for (const [f, g] of [[620, 0.5], [1240, 0.25], [1680, 0.18], [2470, 0.1], [3130, 0.06]] as const)
       tone(f, 1.6, 'sine', g, i * 0.35);
   },

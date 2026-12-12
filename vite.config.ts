@@ -7,13 +7,14 @@ import { VitePWA } from 'vite-plugin-pwa';
 const REPO_BASE = '/corner-boxing/';
 
 // `--mode http` = plain-HTTP localhost dev (desktop testing). Default dev = HTTPS for the phone.
+// `--mode native` = the iPhone app build (Capacitor serves it from the app bundle at /, no service worker).
 export default defineConfig(({ command, mode, isPreview }) => ({
-  base: command === 'build' || isPreview ? REPO_BASE : '/',
-  define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.1.0') },
+  base: mode === 'native' ? '/' : command === 'build' || isPreview ? REPO_BASE : '/',
+  define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.1.0'), __NATIVE__: JSON.stringify(mode === 'native') },
   plugins: [
     react(),
-    ...(mode === 'http' ? [] : [basicSsl()]),
-    VitePWA({
+    ...(mode === 'http' || mode === 'native' ? [] : [basicSsl()]),
+    ...(mode === 'native' ? [] : [VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       includeAssets: ['icons/*.png', 'icons/*.svg'],
@@ -40,7 +41,7 @@ export default defineConfig(({ command, mode, isPreview }) => ({
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
       },
-    }),
+    })]),
   ],
   build: { chunkSizeWarningLimit: 1500 },
   server: { host: true, port: 5173 },

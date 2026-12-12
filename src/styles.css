@@ -357,3 +357,7 @@ input[type=range] { accent-color: var(--accent); width: 140px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .combo-chips .c { border-radius: .2em; border-width: 3px; box-shadow: 0 10px 30px -10px rgba(0,0,0,.7); transition: background .15s, transform .15s; }
 .combo-chips .c.cur { transform: scale(1.06); box-shadow: 0 0 0 6px rgba(255,212,0,.18), 0 10px 30px -10px rgba(255,212,0,.6); }
+
+/* ---------- Installed iPhone app ---------- */
+html.native .topbar { padding-top: calc(var(--sat) + 4px); }
+html.native body { -webkit-text-size-adjust: 100%; }
