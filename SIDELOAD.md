@@ -16,7 +16,11 @@ The web version keeps working alongside the app.
 
 ---
 
-## Option A: SideStore (recommended, refreshes on the phone)
+> **December 2026:** LocalDevVPN, which SideStore needs, was removed from the App Store
+> (https://github.com/jkcoxson/LocalDevVPN). If you don't already have it, use
+> **Option B (Sideloadly)** below.
+
+## Option A: SideStore (refreshes on the phone, needs LocalDevVPN)
 
 You need the PC once, for setup. Steps follow the official SideStore docs:
 https://docs.sidestore.io/docs/installation/prerequisites and
@@ -76,7 +80,7 @@ Other errors: https://docs.sidestore.io/docs/troubleshooting/common-issues
 
 ---
 
-## Option B: Sideloadly (simpler, but you redo it every 7 days with the cable)
+## Option B: Sideloadly (works without LocalDevVPN; redo every 7 days from the PC)
 
 1. Install iTunes **and iCloud** from Apple's website (not the Microsoft Store), then
    Sideloadly: https://sideloadly.io
