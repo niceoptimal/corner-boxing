@@ -115,7 +115,7 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
             <div className="callout" style={{ fontSize: 'min(5vh, 6vw)', opacity: 0.85 }}>punches {lastPunch && <span style={{ color: 'var(--accent)' }}>· {lastPunch}</span>}</div>
           </>)}
           {phase === 'rest' && report && (
-            <div style={{ pointerEvents: 'auto', background: 'rgba(0,0,0,.85)', borderRadius: 20, padding: 18 }}>
+            <div className="glass-panel">
               <div className="huge l" style={{ color: 'var(--good)' }}>{fmtTime(c.remainingSec)}</div>
               <PunchReport m={report} title={`Round ${c.round} report`} />
             </div>

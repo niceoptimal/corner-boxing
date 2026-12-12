@@ -193,13 +193,13 @@ export function CameraStage(p: Props) {
       <video ref={videoRef} playsInline muted autoPlay />
       <canvas ref={canvasRef} className="overlay" />
       {status !== 'ready' && status !== 'error' && (
-        <div className="overlay-screen"><div className="callout accent">{status === 'starting' ? 'Starting camera…' : 'Loading tracking…'}</div><div className="muted">First launch can take a few seconds.</div></div>
+        <div className="overlay-screen"><div className="spinner" /><div className="callout accent" style={{ fontSize: 'min(6vh, 9vw)' }}>{status === 'starting' ? 'Starting camera' : 'Loading tracking'}</div><div className="muted">First launch can take a few seconds.</div></div>
       )}
       {status === 'error' && (
         <div className="overlay-screen solid">
           <div className="callout bad" style={{ fontSize: 40 }}>Can’t track</div>
           <p style={{ maxWidth: 520 }}>{error}</p>
-          <div className="row"><button className="btn" onClick={() => history.back()}>‹ Back</button><button className="btn primary" onClick={() => location.reload()}>Try again</button></div>
+          <div className="row"><button className="btn" onClick={() => history.back()}>Back</button><button className="btn primary" onClick={() => location.reload()}>Try again</button></div>
         </div>
       )}
       {status === 'ready' && p.children}

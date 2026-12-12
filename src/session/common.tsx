@@ -51,11 +51,12 @@ export function Recovery({ seconds, note, coach, onDone }: { seconds: number; no
   }, 200);
   return (
     <div className="overlay-screen solid">
-      <div className="callout bad" style={{ fontSize: 'min(8vh, 9vw)' }}>Recover</div>
+      <div className="eyebrow" style={{ color: 'var(--good)', fontSize: 13 }}>Recovery</div>
+      <div className="callout" style={{ fontSize: 'min(7vh, 10vw)', marginTop: -10 }}>Breathe</div>
       <Ring progress={left / seconds} color="var(--good)" size={Math.min(innerWidth, innerHeight) * 0.5} label={fmtTime(left)} sub="breathe" />
       <div style={{ fontSize: 'min(3.5vh, 5vw)', fontWeight: 800 }}>{note}</div>
-      <div className="muted">Logged honestly. Your streak is safe. Intensity eased for the rest of this session.</div>
-      <button className="btn" onClick={() => { done.current = true; onDone(); }}>Skip recovery</button>
+      <div className="muted" style={{ maxWidth: 420 }}>Logged honestly. Your streak is safe, and intensity is eased for the rest of this session.</div>
+      <button className="btn ghost" onClick={() => { done.current = true; onDone(); }}>Skip recovery</button>
     </div>
   );
 }

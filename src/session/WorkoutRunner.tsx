@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 // Runs a sequence of blocks (Today's Workout, or a single-mode session) with a shared
 // metrics collector and session-wide intensity (eased after "I'm gassed").
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -89,7 +90,7 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
       {body}
       <button className={confirmEnd ? 'btn danger' : 'icon-btn'} aria-label="End session"
         style={{ position: 'absolute', zIndex: 15, top: 'calc(var(--sat) + 10px)', left: '50%', transform: 'translateX(-50%)', background: confirmEnd ? 'rgba(40,0,0,.9)' : undefined }}
-        onClick={() => { if (confirmEnd) end(); else { setConfirmEnd(true); setTimeout(() => setConfirmEnd(false), 3000); } }}>{confirmEnd ? 'Tap again to end' : '✕'}</button>
+        onClick={() => { if (confirmEnd) end(); else { setConfirmEnd(true); setTimeout(() => setConfirmEnd(false), 3000); } }}>{confirmEnd ? 'Tap again to end' : <X size={22} />}</button>
     </StartGate>
   );
 }

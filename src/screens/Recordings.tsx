@@ -1,4 +1,4 @@
-import { Video } from 'lucide-react';
+import { ChevronLeft, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { db, type RecordingRecord } from '../data/db';
 import { BONES } from '../engine/landmarks';
@@ -78,7 +78,7 @@ function Player({ rec, onClose }: { rec: RecordingRecord; onClose: () => void })
       <canvas ref={c} className="overlay" style={{ pointerEvents: 'none' }} />
       {current.length > 0 && <div className="banner" style={{ fontSize: 28 }}>{current[0].label}</div>}
       <div className="hud" style={{ pointerEvents: 'none' }}>
-        <div className="hud-top"><button className="btn" onClick={onClose}>‹ Back</button><button className="btn" onClick={() => setSkeleton(!skeleton)}>{skeleton ? 'Hide' : 'Show'} skeleton</button></div>
+        <div className="hud-top"><button className="back" aria-label="Back" onClick={onClose}><ChevronLeft size={22} /></button><button className="btn" onClick={() => setSkeleton(!skeleton)}>{skeleton ? 'Hide' : 'Show'} skeleton</button></div>
         <div className="grow" />
         <div className="pill" style={{ pointerEvents: 'auto' }}>
           <div className="row"><button className="btn" onClick={() => (v.current?.paused ? v.current.play() : v.current?.pause())}>⏯</button><span className="num">{fmtTime(t / 1000)} / {fmtTime(dur / 1000)}</span></div>
