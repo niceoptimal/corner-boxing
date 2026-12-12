@@ -36,14 +36,27 @@ const TAU = Math.PI * 2;
 export const ACCENT = '#ffd400', GOOD = '#22e07a', BAD = '#ff3b3b';
 
 /** Where the mitt goes for a punch (bot coords: MediaPipe, bot's left = +x, toward you = −z).
- * `side` −1 = the bot's right hand (screen-left), which is where an orthodox user's jab lands. */
+ * `side` −1 = the bot's right hand (screen-left), +1 = his left hand (screen-right).
+ * Like a real pad holder: STRAIGHTS are caught diagonally — your jab goes into the mitt across
+ * from your lead hand, held near his centre line in front of his face (or belly for 1B/2B),
+ * angled toward your fist. HOOKS and UPPERCUTS are caught on the same side as the hand
+ * throwing them: your lead hook lands on the mitt by his right ear, facing in. */
 function mittSpot(base: PunchBase, body: boolean, leadSide: number): { p: Vec3; side: number; normal: Vec3 } {
   const lead = base === 'jab' || base === 'leadHook' || base === 'leadUppercut';
-  const s = lead ? leadSide : -leadSide;
-  if (body) return { p: v(s * 0.15, -0.14, -0.33), side: s, normal: v(0, 0, -1) };
-  if (base === 'jab' || base === 'cross') return { p: v(s * 0.13, -0.6, -0.4), side: s, normal: v(0, 0, -1) };
-  if (base === 'leadHook' || base === 'rearHook') return { p: v(s * 0.33, -0.6, -0.24), side: s, normal: v(-s, 0, -0.45) };
-  return { p: v(s * 0.13, -0.38, -0.36), side: s, normal: v(0, 1, -0.45) };
+  const across = lead ? leadSide : -leadSide; // the mitt in front of the punching hand
+  if (base === 'jab' || base === 'cross') {
+    const s = -across; // diagonal
+    return body
+      ? { p: v(s * 0.07, -0.16, -0.34), side: s, normal: v(-s * 0.3, 0, -1) }
+      : { p: v(s * 0.07, -0.6, -0.4), side: s, normal: v(-s * 0.3, 0, -1) };
+  }
+  const s = across;
+  if (base === 'leadHook' || base === 'rearHook') {
+    return body
+      ? { p: v(s * 0.3, -0.15, -0.2), side: s, normal: v(-s, 0, -0.45) }
+      : { p: v(s * 0.33, -0.6, -0.24), side: s, normal: v(-s, 0, -0.45) };
+  }
+  return { p: v(s * 0.1, -0.38, -0.36), side: s, normal: v(0, 1, -0.45) };
 }
 
 /** Two-bone IK (target clamped to reach). `bend` hints which way the elbow points. */

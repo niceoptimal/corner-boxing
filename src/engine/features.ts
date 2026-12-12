@@ -11,8 +11,16 @@ export interface ArmFeatures {
   ext: number;
   /** wrist→mouth distance in shoulder widths */
   guardDist: number;
-  /** wrist relative to shoulder-mid, in shoulder widths (x toward the person's LEFT is +) */
+  /** wrist relative to shoulder-mid, in shoulder widths, in the TORSO's own frame:
+   * x = toward the person's left shoulder, y = down the spine (+ = toward the hips),
+   * z = out of the back (− = in front of the chest). Turning, leaning, bouncing or stepping
+   * with the hands in guard leaves this (almost) unchanged — only the arm moving relative to
+   * the body changes it. */
   rel: Vec3;
+  /** elbow in the torso frame; y relative to this arm's own shoulder (+ = below it) */
+  elbowRel: Vec3;
+  /** wrist height in the image (isotropic units, + = lower) — for body-shot level changes */
+  imgY: number;
   /** wrist in the IMAGE, relative to the image shoulder mid, in image torso lengths (x = image right, y = down) */
   img: { x: number; y: number };
   visible: boolean;
@@ -47,9 +55,33 @@ export interface FrameFeatures {
   feetVisible: boolean;
   /** image torso length (shoulder mid → hip mid) in isotropic image units (fraction of image height) */
   torsoImg: number;
+  /** shoulder-mid height in the image (isotropic units) */
+  shoulderImgY: number;
 }
 
 const VIS = 0.5;
+
+const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
+const norm = (a: Vec3): Vec3 => { const l = Math.hypot(a.x, a.y, a.z) || 1; return { x: a.x / l, y: a.y / l, z: a.z / l }; };
+const cross = (a: Vec3, b: Vec3): Vec3 => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+
+/** Torso frame from world landmarks: left (shoulder line), up (spine), forward (chest). */
+export function torsoFrame(ls: Vec3, rs: Vec3, lh: Vec3, rh: Vec3, hipsVisible: boolean) {
+  const left = norm(sub(ls, rs));
+  const sMid = mid(ls, rs), hMid = mid(lh, rh);
+  // spine direction; if the hips are badly tracked, lean on world up instead
+  let up = hipsVisible ? norm(sub(sMid, hMid)) : { x: 0, y: -1, z: 0 };
+
+  const k = dot(up, left);
+  up = norm({ x: up.x - left.x * k, y: up.y - left.y * k, z: up.z - left.z * k });
+  const fwd = cross(left, up);
+  return { left, up, fwd, origin: sMid };
+}
+
+function toTorso(p: Vec3, f: ReturnType<typeof torsoFrame>, sw: number): Vec3 {
+  const d = sub(p, f.origin);
+  return { x: dot(d, f.left) / sw, y: -dot(d, f.up) / sw, z: -dot(d, f.fwd) / sw };
+}
 
 function toBody(v: Vec3, origin: Vec3, sw: number, leftSign: number): Vec3 {
   const d = sub(v, origin);
@@ -83,16 +115,21 @@ export function computeFeatures(
   const swI = Math.hypot(P(LM.leftShoulder).x - P(LM.rightShoulder).x, P(LM.leftShoulder).y - P(LM.rightShoulder).y);
   const torsoImg = Math.max(Math.hypot(sMidI.x - hMidI.x, sMidI.y - hMidI.y), swI * 1.1, 0.02);
 
+  const hipsVisible = vis(im[LM.leftHip]) > VIS && vis(im[LM.rightHip]) > VIS;
+  const tf = torsoFrame(ls, rs, lh, rh, hipsVisible);
   const arm = (role: HandRole): ArmFeatures => {
     const side = sideOf(role, stance);
     const ix = armIdx(side);
     const shoulder = w[ix.shoulder], elbow = w[ix.elbow], wrist = w[ix.wrist];
+    const eT = toTorso(elbow, tf, sw), sT = toTorso(shoulder, tf, sw);
     return {
       wrist, elbow, shoulder,
       elbowAngle: angle(shoulder, elbow, wrist),
       ext: dist(shoulder, wrist) / armLength,
       guardDist: dist(wrist, mouth) / sw,
-      rel: toBody(wrist, shoulderMid, sw, leftSign),
+      rel: toTorso(wrist, tf, sw),
+      elbowRel: { x: eT.x, y: eT.y - sT.y, z: eT.z },
+      imgY: P(ix.wrist).y,
       img: { x: (P(ix.wrist).x - sMidI.x) / torsoImg, y: (P(ix.wrist).y - sMidI.y) / torsoImg },
       visible: vis(im[ix.wrist]) > VIS && vis(im[ix.elbow]) > VIS,
     };
@@ -139,6 +176,7 @@ export function computeFeatures(
     weightLateral,
     feetVisible,
     torsoImg,
+    shoulderImgY: sMidI.y,
   };
 }
 
