@@ -60,6 +60,8 @@ export interface FrameFeatures {
 }
 
 const VIS = 0.5;
+/** Fast-moving arms lose visibility (motion blur); they're still worth reading. */
+const ARM_VIS = 0.25;
 
 const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
 const norm = (a: Vec3): Vec3 => { const l = Math.hypot(a.x, a.y, a.z) || 1; return { x: a.x / l, y: a.y / l, z: a.z / l }; };
@@ -131,7 +133,7 @@ export function computeFeatures(
       elbowRel: { x: eT.x, y: eT.y - sT.y, z: eT.z },
       imgY: P(ix.wrist).y,
       img: { x: (P(ix.wrist).x - sMidI.x) / torsoImg, y: (P(ix.wrist).y - sMidI.y) / torsoImg },
-      visible: vis(im[ix.wrist]) > VIS && vis(im[ix.elbow]) > VIS,
+      visible: vis(im[ix.wrist]) > ARM_VIS && vis(im[ix.elbow]) > ARM_VIS,
     };
   };
 

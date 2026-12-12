@@ -86,24 +86,30 @@ export class PoseLoop {
 
   private schedule() {
     if (!this.running) return;
-    const v = this.video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
-    if (v.requestVideoFrameCallback) this.rvfcId = v.requestVideoFrameCallback(() => this.tick());
+    const v = this.video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, meta: { captureTime?: number }) => void) => number };
+    if (v.requestVideoFrameCallback) this.rvfcId = v.requestVideoFrameCallback((_n, meta) => this.tick(meta?.captureTime));
     else this.rafId = requestAnimationFrame(() => this.tick());
   }
 
-  private tick() {
+  private lastStamp = 0;
+
+  private tick(captureTime?: number) {
     if (!this.running) return;
     const v = this.video;
-    const now = performance.now();
+    const wall = performance.now();
+    // When the frame was captured (if the browser says), so timing isn't skewed by processing lag.
+    const cap = captureTime && captureTime > wall - 250 && captureTime <= wall ? captureTime : wall;
+    const now = Math.max(cap, this.lastStamp + 1); // MediaPipe needs strictly increasing stamps
+    this.lastStamp = now;
     if (v.readyState >= 2 && v.currentTime !== this.lastVideoTime && v.videoWidth > 0) {
       this.lastVideoTime = v.currentTime;
       let frame: PoseFrame | null = null;
       try { frame = detect(this.lm, v, now); } catch (e) { console.warn('detect failed', e); }
-      if (now - this.lumaT > 1000) { this.lumaT = now; this.brightness = this.measureLuma(); }
+      if (wall - this.lumaT > 1000) { this.lumaT = wall; this.brightness = this.measureLuma(); }
       this.onFrame(frame, now);
       this.frames++;
     }
-    if (now - this.fpsT >= 1000) { this.fps = (this.frames * 1000) / (now - this.fpsT); this.frames = 0; this.fpsT = now; }
+    if (wall - this.fpsT >= 1000) { this.fps = (this.frames * 1000) / (wall - this.fpsT); this.frames = 0; this.fpsT = wall; }
     this.schedule();
   }
 

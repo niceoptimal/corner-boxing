@@ -284,9 +284,9 @@ input[type=range] { accent-color: var(--accent); width: 140px; }
 .timer-preview .big { font-family: var(--display); font-weight: 900; font-style: italic; font-size: 72px; line-height: 1; margin: 6px 0 14px; }
 .pips { display: flex; gap: 3px; margin-bottom: 12px; }
 .pip-group { display: contents; }
-.pip { height: 8px; border-radius: 4px; display: block; flex-basis: 0; }
-.pip.work { background: var(--accent); }
-.pip.rest { background: var(--good); opacity: .55; }
+.tpip { height: 8px; border-radius: 4px; display: block; flex-basis: 0; }
+.tpip.work { background: var(--accent); }
+.tpip.rest { background: var(--good); opacity: .55; }
 .field { padding: 6px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
 .field .eyebrow { margin-bottom: 8px; }
 .timer-stage { transition: background .6s; background: radial-gradient(120% 80% at 50% 40%, #1c1a0a, #050506 70%); }

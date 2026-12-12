@@ -28,7 +28,7 @@ export function Timer() {
         <div className="big num">{fmtTime(total)}</div>
         <div className="pips">
           {Array.from({ length: cfg.rounds }, (_, i) => (
-            <span key={i} className="pip-group"><i className="pip work" style={{ flexGrow: cfg.roundSec }} />{i < cfg.rounds - 1 && <i className="pip rest" style={{ flexGrow: cfg.restSec }} />}</span>
+            <span key={i} className="pip-group"><i className="tpip work" style={{ flexGrow: cfg.roundSec }} />{i < cfg.rounds - 1 && <i className="tpip rest" style={{ flexGrow: cfg.restSec }} />}</span>
           ))}
         </div>
         <div className="small muted">{cfg.rounds} × {cfg.roundSec / 60} min rounds · {cfg.restSec} s rest</div>

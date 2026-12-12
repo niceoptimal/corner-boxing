@@ -56,7 +56,7 @@ export function Onboarding() {
           <div className="card stack">
             <b>Before we start</b>
             <div className="small">• Gloves on is fine — tracking uses wrists and elbows only.</div>
-            <div className="small">• Prop the phone {distance(2.5, settings.units)} away, screen facing you, full body in view.</div>
+            <div className="small">• Prop the phone {distance(2.5, settings.units)} away, screen facing you. Head to hips in view is enough; feet too is best.</div>
             <div className="small">• Sound on. The coach talks; timing cues are beeps.</div>
             <div className="small">• Everything stays on this phone. No account, no uploads.</div>
           </div>

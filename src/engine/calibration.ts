@@ -52,14 +52,15 @@ export class CalibrationSession {
   update(t: number, frame: PoseFrame | null, ff: FrameFeatures | null, q: QualityResult): CalibUi {
     switch (this.step) {
       case 'framing': {
-        if (q.fullBodyOk) {
+        // Head to hips is enough; feet only help the stance checks, so they're never required.
+        if (q.torsoOk) {
           if (!this.since) this.since = t;
           const p = (t - this.since) / FRAMING_HOLD_MS;
           if (p >= 1) { this.step = 'guard'; this.since = 0; return { step: 'guard', prompt: 'Take your guard and hold still', progress: 0, say: 'Good. Now take your guard and hold still.' }; }
           return { step: 'framing', prompt: 'Hold there…', progress: p };
         }
         this.since = 0;
-        return { step: 'framing', prompt: q.message ?? 'Step back until your full body fits', progress: q.framing * 0.9 };
+        return { step: 'framing', prompt: q.message ?? 'Step back until you’re in, head to hips', progress: q.framing * 0.9 };
       }
       case 'guard': {
         const still = ff && frame && q.upperBodyOk && ff.lead.guardDist < 1.1 && ff.rear.guardDist < 1.1;

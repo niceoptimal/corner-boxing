@@ -11,9 +11,9 @@ export function BotCanvas({ scene }: { scene: React.MutableRefObject<BotScene> }
   const ov = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let fig: Figure3D | null = null;
-    try { fig = new Figure3D(gl.current!, { ring: true, kit: KITS.partner }); } catch (e) { console.error('3D unavailable', e); }
+    try { fig = new Figure3D(gl.current!, { ring: true, kit: KITS.partner, lowPower: true }); } catch (e) { console.error('3D unavailable', e); }
     let id = 0;
-    let lastW = 0, lastH = 0;
+    let lastW = 0, lastH = 0, last3d = 0;
     const loop = () => {
       const cv = ov.current, box = wrap.current;
       if (cv && box) {
@@ -31,7 +31,8 @@ export function BotCanvas({ scene }: { scene: React.MutableRefObject<BotScene> }
         }
         try {
           const f = botFrame(sc, now);
-          if (fig) { fig.setPose(f.pose, f.hands); fig.render(); }
+          // The 3D view at ~30 fps leaves the GPU free for pose tracking (the priority).
+          if (fig && now - last3d > 30) { last3d = now; fig.setPose(f.pose, f.hands); fig.render(); }
           const ctx = cv.getContext('2d')!;
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           drawOverlay(ctx, W, H, sc, now, f, (side) => fig ? fig.handScreen(side > 0 ? 0 : 1, W, H) : { x: W / 2 + side * W * 0.15, y: H * 0.4, r: 30 });

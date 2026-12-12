@@ -38,7 +38,11 @@ interface ArmState {
 export const PUNCH_LABELS: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
 
 const START_DISP = 0.35; // sw: wrist displacement from guard to call it a punch start
-const MIN_PEAK_DISP = 0.5; // sw
+const MIN_PEAK_DISP = 0.42; // sw
+// ...or less travel when the elbow clearly snapped straight (the camera under-reads depth for
+// punches thrown straight at it, and low frame rates miss the true peak).
+const MIN_PEAK_DISP_EXTENDED = 0.3;
+const SNAP_ANGLE_GAIN = 50; // deg
 const MIN_SPEED = 2.2; // sw/s, sustained over ~2 frames
 const MIN_MEAN_SPEED = 1.6; // sw/s, start → peak
 // Real-movement checks (a held arm + tracking jitter must never count as a punch):
@@ -90,7 +94,9 @@ export interface RuleScores { straight: number; hook: number; upper: number }
 export function ruleScores(f: number[]): RuleScores {
   const angleDeg = f[0] * 180;
   const forward = f[1], up = f[2], inward = f[3], elbowY = f[4], ext = f[5], arc = f[7], rise = f[8];
-  const straight = sig((angleDeg - 138) / 9) * sig((ext - 0.72) / 0.06) * (0.6 + 0.4 * sig((forward - 0.2) / 0.1));
+  // Extension ratio under-reads when depth is flattened; a near-straight elbow says the same thing.
+  const extended = Math.max(sig((ext - 0.72) / 0.06), sig((angleDeg - 155) / 6));
+  const straight = sig((angleDeg - 138) / 9) * extended * (0.6 + 0.4 * sig((forward - 0.2) / 0.1));
   const hook =
     gauss(angleDeg, 95, 22) *
     sig((0.38 - elbowY) / 0.08) * // elbow up near shoulder height
@@ -250,8 +256,11 @@ export class PunchDetector {
       if (disp >= st.peakDisp) { st.peakDisp = disp; st.peakIdx = st.samples.length - 1; }
       const peak = st.samples[st.peakIdx];
       // Peak passed once displacement drops clearly below the max.
-      if (disp < st.peakDisp * 0.8 || s.t - start.t > MAX_ACTIVE_MS) {
-        if (st.peakDisp < MIN_PEAK_DISP || peak.t - start.t > MAX_ACTIVE_MS) { this.endArm(st, s.t); return null; }
+      // An uppercut dips first: a drop in reach while the hand is still below its start isn't the peak.
+      const dipping = peak.rel.y > start.rel.y + 0.08 && s.rel.y < peak.rel.y - 0.02 && peak.elbowAngle - start.elbowAngle < 30;
+      if ((disp < st.peakDisp * 0.8 && !dipping) || s.t - start.t > MAX_ACTIVE_MS) {
+        const snapped = peak.elbowAngle - start.elbowAngle >= SNAP_ANGLE_GAIN;
+        if (st.peakDisp < (snapped ? MIN_PEAK_DISP_EXTENDED : MIN_PEAK_DISP) || peak.t - start.t > MAX_ACTIVE_MS) { this.endArm(st, s.t); return null; }
         st.phase = 'returning';
         // Impact: emit a provisional event right away so pads can react at the moment of contact.
         const imp = this.buildEvent(role, start, st.samples, st.peakIdx, null, false, s.t, ff, true);
@@ -359,9 +368,12 @@ export function realMovement(start: Sample, samples: Sample[], peak: Sample, bas
   for (const s of samples) { if (s.t > peak.t) break; lowest = Math.max(lowest, s.rel.y); }
   const rise = lowest - peak.rel.y;
   const elbowLift = start.elbowRel.y - peak.elbowRel.y;
-  if (base === 'jab' || base === 'cross') return forward >= MIN_FORWARD && (angleGain >= MIN_ANGLE_GAIN || forward >= MIN_FORWARD * 2);
+  if (base === 'jab' || base === 'cross')
+    return (forward >= MIN_FORWARD && (angleGain >= MIN_ANGLE_GAIN || forward >= MIN_FORWARD * 2))
+      // the elbow snapping straight can't come from body movement; depth is often under-read
+      || (angleGain >= SNAP_ANGLE_GAIN && forward >= 0.12);
   if (base === 'leadHook' || base === 'rearHook') return wristTravel >= MIN_HOOK_TRAVEL && (elbowLift >= MIN_ELBOW_LIFT || angleGain >= MIN_ANGLE_GAIN);
-  if (base === 'leadUppercut' || base === 'rearUppercut') return rise >= MIN_RISE;
+  if (base === 'leadUppercut' || base === 'rearUppercut') return rise >= MIN_RISE || (rise >= MIN_RISE * 0.6 && wristTravel >= MIN_HOOK_TRAVEL);
   return angleGain >= MIN_ANGLE_GAIN && wristTravel >= MIN_ARM_CHANGE;
 }
 

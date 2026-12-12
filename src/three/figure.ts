@@ -26,6 +26,8 @@ export interface FigureOpts {
   kit?: Kit;
   /** stand the figure in a boxing ring (ropes, posts, canvas) instead of on a plain disc */
   ring?: boolean;
+  /** shares the GPU with live pose tracking: render at lower resolution with cheaper shadows */
+  lowPower?: boolean;
   onReady?: () => void;
   bodyColor?: number;
   accent?: number;
@@ -72,11 +74,11 @@ export class Figure3D {
   private procedural: THREE.Object3D[] = [];
 
   constructor(public canvas: HTMLCanvasElement, opts: FigureOpts = {}) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !opts.lowPower, alpha: true, powerPreference: opts.lowPower ? 'default' : 'low-power' });
+    this.renderer.setPixelRatio(Math.min(opts.lowPower ? 1.25 : 2, window.devicePixelRatio || 1));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = opts.lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.mirror = !!opts.mirror;
     const side = THREE.FrontSide;

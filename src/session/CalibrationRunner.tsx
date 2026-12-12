@@ -14,14 +14,14 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
   const { settings } = useStore();
   const coach = useRef(new Coach(settings.verbosity)).current;
   const cal = useRef(new CalibrationSession(settings.stance)).current;
-  const [ui, setUi] = useState<CalibUi>({ step: 'framing', prompt: 'Step back until your full body fits', progress: 0 });
+  const [ui, setUi] = useState<CalibUi>({ step: 'framing', prompt: 'Step back until you’re in, head to hips', progress: 0 });
   const [flash, setFlash] = useState(0);
   const started = useRef(false);
   const finished = useRef(false);
   const lastUi = useRef(0);
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
-    if (!started.current) { started.current = true; coach.say('Calibration. Put the phone two to three metres away and step back until your whole body fits.', 'essential'); }
+    if (!started.current) { started.current = true; coach.say('Calibration. Put the phone two to three metres away and step back until you’re in from your head to your hips. Feet in view is a bonus, not a must.', 'essential'); }
     if (finished.current) return;
     if (cal.step === 'punches') {
       for (const p of out.punches) if (cal.addPunch(p)) { coach.sfx.pop(); setFlash(performance.now()); }
@@ -42,7 +42,7 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
 
   const punch = ui.punch;
   return (
-    <CameraStage boxing needFullBody={ui.step !== 'punches'} gassedButton={false} onOutput={onOutput} messages={ui.step !== 'framing'}>
+    <CameraStage boxing gassedButton={false} onOutput={onOutput} messages={ui.step !== 'framing'}>
       <div className="hud">
         <div className="hud-top">
           <button className="btn ghost" onClick={onCancel}>‹ Cancel</button>

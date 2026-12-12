@@ -8,6 +8,8 @@ export interface QualityResult {
   /** 0..1 how much of the body is in frame (for the framing indicator) */
   framing: number;
   upperBodyOk: boolean;
+  /** head to hips in shot: enough for boxing and calibration (feet are a bonus) */
+  torsoOk: boolean;
   fullBodyOk: boolean;
 }
 
@@ -32,7 +34,7 @@ export function assessFrame(image: Landmark[] | null, needFullBody: boolean, bri
   const lowLight = brightness !== undefined && brightness < 45;
   if (!image || image.length < 33) {
     const issue: TrackingIssue = lowLight ? 'lowLight' : 'noPerson';
-    return { issue, message: MESSAGES[issue], framing: 0, upperBodyOk: false, fullBodyOk: false };
+    return { issue, message: MESSAGES[issue], framing: 0, upperBodyOk: false, torsoOk: false, fullBodyOk: false };
   }
   const keys: number[] = [LM.nose, LM.leftShoulder, LM.rightShoulder, LM.leftElbow, LM.rightElbow, LM.leftWrist, LM.rightWrist, LM.leftHip, LM.rightHip];
   const feet: number[] = [LM.leftAnkle, LM.rightAnkle];
@@ -40,7 +42,11 @@ export function assessFrame(image: Landmark[] | null, needFullBody: boolean, bri
   const feetIn = feet.filter((k) => inFrame(image[k], 0.005)).length;
   const meanVis = keys.reduce((s, k) => s + vis(image[k]), 0) / keys.length;
   const framing = (upperIn + feetIn) / (keys.length + feet.length);
-  const upperBodyOk = upperIn >= keys.length - 1;
+  // Head and shoulders must be in; the arms blur and leave the frame mid-punch, so most of the
+  // rest is enough. Feet are never needed for boxing.
+  const core = [LM.nose, LM.leftShoulder, LM.rightShoulder].every((k) => inFrame(image[k]));
+  const upperBodyOk = core && upperIn >= keys.length - 3;
+  const torsoOk = upperBodyOk && inFrame(image[LM.leftHip]) && inFrame(image[LM.rightHip]);
   const fullBodyOk = upperBodyOk && feetIn === 2;
 
   const sw = Math.abs(image[LM.leftShoulder].x - image[LM.rightShoulder].x);
@@ -51,7 +57,7 @@ export function assessFrame(image: Landmark[] | null, needFullBody: boolean, bri
     const nose = image[LM.nose];
     issue = nose && (nose.y < 0.03 || image[LM.leftHip].y > 0.98) ? 'tooClose' : 'partlyOut';
   } else if (needFullBody && !fullBodyOk) issue = 'moveBack';
-  return { issue, message: MESSAGES[issue], framing, upperBodyOk, fullBodyOk };
+  return { issue, message: MESSAGES[issue], framing, upperBodyOk, torsoOk, fullBodyOk };
 }
 
 /** Both wrists clearly above the head (works with gloves: wrists + elbows only). */

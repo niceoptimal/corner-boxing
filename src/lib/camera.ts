@@ -22,7 +22,7 @@ export async function acquireCamera(): Promise<MediaStream> {
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } },
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
       });
     } catch (e) {
       const name = (e as DOMException)?.name;
