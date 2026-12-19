@@ -81,9 +81,9 @@ export function ReadRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: ReadCon
       const ok = a.grade !== 'tagged' && a.grade !== 'bit';
       if (!a.feint) ctx.metrics.addHeadCall(ok);
       streak.current = ok ? streak.current + 1 : 0;
-      if (a.grade === 'perfect' || a.grade === 'dodged') { r.dodged++; t.ok++; coach.sfx.whoosh(); coach.sfx.good(); banner(a.move === 'duck' || a.move === 'roll' ? 'UNDER IT!' : a.move === 'pullBack' ? 'MISSED YOU!' : 'SLIPPED!', '#22e07a'); }
+      if (a.grade === 'perfect' || a.grade === 'dodged') { r.dodged++; t.ok++; coach.sfx.whoosh(); coach.sfx.good(); banner(a.move === 'duck' || a.move === 'roll' ? 'UNDER IT!' : a.move === 'pullBack' ? 'SAFE!' : 'SLIPPED!', '#22e07a'); }
       else if (a.grade === 'tagged') { r.tagged++; coach.sfx.thud(); scene.current.taggedAt = now; banner('TAGGED', '#ff3b3b'); coach.say(a.move && a.attack.includes('Hook') ? 'That was a hook. Go under it.' : TELL_TEXT[a.tell].spoken, 'essential'); }
-      else if (a.grade === 'held') { r.held++; t.ok++; coach.sfx.good(); banner('DIDN’T BITE', '#22e07a'); }
+      else if (a.grade === 'held') { r.held++; t.ok++; coach.sfx.good(); banner('NO BITE!', '#22e07a'); }
       else if (a.grade === 'bit') { r.bit++; coach.sfx.bad(); banner('FEINT!', '#ffd400'); coach.say('Feint. The hips didn’t commit.', 'normal'); }
       if (streak.current === 4) coach.say(vary('read', ['Good eyes.', 'You’re reading him.']), 'normal');
       force((n) => n + 1);

@@ -1,5 +1,5 @@
 // Calibration: framing check → guard hold (3 s) → 5 of each punch → personal profile + kNN samples.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { CalibrationSession, PUNCHES_PER_TYPE, type CalibUi } from '../engine/calibration';
 import { PUNCH_NAME, PUNCH_NUMBER } from '../engine/punchDetector';
@@ -84,12 +84,14 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
       finished.current = true;
       say.sfx.bell(1);
       const prof = cal.result();
-      later(() => (prof ? onDone(prof) : onCancel()), 1800);
+      later(() => (prof ? onDone(prof) : onCancel()), 2600);
     }
     if (out.t - lastUi.current > 100 || r.say || finished.current) { lastUi.current = out.t; setUi(r); }
   };
 
   const punch = ui.punch;
+  // Must stay the same array between renders: a new one makes the demo rebuild its whole 3D scene.
+  const moves = useMemo(() => (punch ? [punch] : []), [punch]);
   const size = Math.min(innerWidth * 0.78, innerHeight * 0.5);
   return (
     <CameraStage boxing gassedButton={false} onOutput={onOutput} messages={ui.step !== 'framing'}>
@@ -110,7 +112,7 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
           {ui.step === 'punches' && punch && (<>
             <div className="s-big" style={{ color: 'var(--accent)', fontSize: 'min(16vw, 18vh)' }}>{PUNCH_NUMBER[punch]} · {PUNCH_NAME[punch]}</div>
             <div className="s-num" style={{ margin: '14px 0' }}><span key={`${punch}${ui.punchCount}`} className="bump">{ui.punchCount ?? 0}</span><small>/{PUNCHES_PER_TYPE}</small></div>
-            <div className="calib-demo"><Demo3D compact moves={[punch]} southpaw={settings.stance === 'southpaw'} height={190} /></div>
+            <div className="calib-demo"><Demo3D compact moves={moves} southpaw={settings.stance === 'southpaw'} height={190} /></div>
           </>)}
           {ui.step === 'done' && <div className="s-big" style={{ color: 'var(--good)' }}>Calibrated!</div>}
         </div>

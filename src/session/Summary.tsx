@@ -33,7 +33,7 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
           <div className="row wrap" style={{ justifyContent: 'center', gap: 6 }}>
             <span className="chip"><Clock size={12} /> {fmtTime(durationSec)}</span>
             {metrics.rounds > 0 && <span className="chip"><Repeat size={12} /> {metrics.rounds} round{metrics.rounds === 1 ? '' : 's'}</span>}
-            {lvlUp !== null && <span className={`chip ${lvlUp > 0 ? 'good' : ''}`}>{lvlUp > 0 ? <ArrowUpRight size={12} /> : lvlUp < 0 ? <ArrowDownRight size={12} /> : null} Level {levelBefore!.toFixed(1)} → {levelAfter!.toFixed(1)}</span>}
+            {lvlUp !== null && <span className={`chip ${lvlUp > 0 ? 'good' : ''}`}>{lvlUp > 0 ? <ArrowUpRight size={12} /> : lvlUp < 0 ? <ArrowDownRight size={12} /> : null} Level {lvlUp ? `${levelBefore!.toFixed(1)} → ` : ''}{levelAfter!.toFixed(1)}</span>}
           </div>
           {good && <p style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 600 }}>{good}</p>}
           {!saved && <p className="small muted" style={{ margin: '12px 0 0' }}>Too short to save, so your history and level stay as they were.</p>}

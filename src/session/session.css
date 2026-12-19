@@ -57,13 +57,14 @@
 .s-end.sure { background: #5a0d0d; color: #fff; border-color: var(--bad); white-space: nowrap; }
 
 .s-focus { border-color: rgba(255,212,0,.35); background: linear-gradient(150deg, rgba(255,212,0,.14), var(--card) 60%); margin-top: 14px; }
-.s-focus h3 { font-family: var(--display); font-weight: 900; font-style: italic; text-transform: uppercase; font-size: 32px; line-height: .95; margin: 6px 0 8px; }
-.s-focus p { margin: 0; color: var(--text-2); line-height: 1.45; }
+.card.s-focus h3 { font-family: var(--display); font-weight: 900; font-style: italic; text-transform: uppercase; font-size: 32px; line-height: .95; margin: 6px 0 8px; }
+.card.s-focus p { margin: 0; color: var(--text-2); line-height: 1.45; }
 
 @media (orientation: landscape) {
   .s-clock { font-size: min(13vw, 27vh); }
-  .s-low { left: calc(var(--sal) + 150px); right: calc(var(--sar) + 120px); bottom: calc(var(--sab) + 12px); gap: 4px; }
-  .s-call { --fs: min(21vh, calc(62vw / var(--w))); flex-wrap: nowrap; }
+  .s-low { left: calc(var(--sal) + 150px); right: calc(var(--sar) + 22vh + 84px); bottom: calc(var(--sab) + 12px); gap: 4px; }
+  .s-end { left: auto; right: calc(var(--sar) + 22vh + 30px); transform: none; }
+  .s-call { --fs: min(21vh, calc(58vw / var(--w))); flex-wrap: nowrap; }
   .s-fb { font-size: min(8vw, 15vh); }
   .s-panel { flex-direction: row; width: min(760px, 100%); gap: 22px; }
   .s-panel .s-count { min-width: 2.2em; font-size: 30vh; }
@@ -78,6 +79,6 @@
 .s-ringbox .s-count { font-size: min(30vw, 22vh); color: #fff; }
 .s-panel .s-report .s-note { font-size: min(4.6vw, 4.4vh); }
 @media (orientation: landscape) {
-  .s-low-full { left: calc(var(--sal) + 20px); right: calc(var(--sar) + 120px); bottom: calc(var(--sab) + 18px); }
+  .s-low-full { left: calc(var(--sal) + 20px); right: calc(var(--sar) + 22vh + 84px); bottom: calc(var(--sab) + 18px); }
   .s-low-full .s-num { font-size: 42vh; }
 }

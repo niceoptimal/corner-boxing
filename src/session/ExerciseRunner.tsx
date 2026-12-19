@@ -78,7 +78,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
     if (idx + 1 >= items.length) {
       done.current = true;
       coach.sfx.bell(1);
-      coach.say(`${title} done.`, 'essential');
+      if (!ctx.last) coach.say(`${title} done.`, 'essential');
       onDone({ gassed: anyGassed.current });
       return;
     }
@@ -170,7 +170,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
               <Live className="s-count" get={() => Math.max(1, Math.ceil(setupLeft.current))} />
               <div className="s-report">
                 <div className="s-sub" style={{ color: 'var(--accent)' }}>{target}{hold ? ' seconds' : ''} {info.name}</div>
-                <p className="s-note" style={{ margin: '8px auto' }}>{info.placement.replace(/(\d(?:\.\d)?(?:–\d)?) m/g, (_, d: string) => (d.includes('–') ? `${d} m` : distance(+d, settings.units)))}</p>
+                <p className="s-note" style={{ margin: '8px auto' }}>{info.placement.replace(/(\d(?:\.\d)?(?:–\d)?) m/g, (_, d: string) => (d.includes('–') ? `${d}\u00a0m` : distance(+d, settings.units).replace(' ', '\u00a0')))}</p>
                 <p className="muted small">{info.honesty}</p>
                 <button className="btn primary" onClick={startWork}>Start now</button>
               </div>

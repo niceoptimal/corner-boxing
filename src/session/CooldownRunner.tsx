@@ -28,7 +28,7 @@ export function CooldownRunner({ ctx, stretches, onDone }: { ctx: SessionCtx; st
   }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
   const advance = () => {
     if (done.current) return;
-    if (i + 1 >= stretches.length) { done.current = true; coach.say('All done. Great session.', 'essential', 'urgent'); onDone(); return; }
+    if (i + 1 >= stretches.length) { done.current = true; if (!ctx.last) coach.say('All done. Great session.', 'essential', 'urgent'); onDone(); return; }
     left.current = stretches[i + 1].seconds;
     setI(i + 1);
   };

@@ -24,6 +24,8 @@ export interface SessionCtx {
   setIntensity: (v: number) => void;
   level: number;
   record: boolean;
+  /** last block: the session's own closing line follows, so don't add another */
+  last?: boolean;
 }
 
 export interface BlockResult { gassed: boolean; aborted?: boolean }

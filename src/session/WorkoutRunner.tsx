@@ -41,7 +41,7 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   const coach = coachRef.current;
   const startedAt = useRef(0);
   const ended = useRef(false);
-  const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record }), [metrics, coach, intensity, level, record]);
+  const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record, last: idx === blocks.length - 1 }), [metrics, coach, intensity, level, record, idx, blocks.length]);
   const onStart = useCallback(() => { startedAt.current ||= Date.now(); }, []);
 
   const save = async () => {

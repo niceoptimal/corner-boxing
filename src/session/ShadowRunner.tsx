@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { params } from '../engine/adaptive';
-import { callText, ComboPicker, rng } from '../engine/combos';
+import { callText, ComboPicker, displayToken, rng } from '../engine/combos';
 import { RoundClock, type ClockEvent } from '../engine/roundClock';
 import { totalPunches } from '../engine/metrics';
 import type { TrackerOutput } from '../engine/tracker';
@@ -121,7 +121,7 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
       if (r < 0.5 || settings.verbosity === 'minimal') {
         const c = picker.next(p.comboLevel, {}, ctx.level >= 4);
         coach.say(callText(c, settings.callStyle, settings.stance), 'essential');
-        showFb(callText(c, 'numbers', settings.stance).replace(/!$/, ''), 'accent', 2600);
+        showFb(c.map(displayToken).join('-'), 'accent', 2600);
       } else if (r < 0.7 && weakPoints.length) coach.say(remind(weakPoints[Math.floor(rand() * Math.min(3, weakPoints.length))]), 'normal');
       else coach.say(vary('tip', TIPS, rand), 'normal');
     }

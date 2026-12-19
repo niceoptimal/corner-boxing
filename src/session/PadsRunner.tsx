@@ -93,7 +93,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     if (finished.current) return;
     finished.current = true;
     setCombo(null); scene.current.resting = true;
-    coach.say(r.gassed ? 'That’s enough pads. Good effort.' : 'Pads done. Good work.', 'essential');
+    if (!ctx.last && !cfg.combos) coach.say(r.gassed ? 'That’s enough pads. Good effort.' : 'Pads done. Good work.', 'essential');
     onDone(r);
   };
 
@@ -188,8 +188,8 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
       apiRef.current?.flag(`tagged (${a.attack})`);
     } else if (a.grade === 'perfect' || a.grade === 'dodged') {
       coach.sfx.whoosh(); coach.sfx.good();
-      banner(a.move === 'duck' || a.move === 'roll' ? 'UNDER IT!' : a.move === 'pullBack' ? 'MISSED YOU!' : 'SLIPPED!', '#22e07a');
-    } else if (a.grade === 'held') banner('DIDN’T BITE', '#22e07a');
+      banner(a.move === 'duck' || a.move === 'roll' ? 'UNDER IT!' : a.move === 'pullBack' ? 'SAFE!' : 'SLIPPED!', '#22e07a');
+    } else if (a.grade === 'held') banner('NO BITE!', '#22e07a');
     else if (a.grade === 'bit') { coach.sfx.bad(); banner('FEINT!', '#ffd400'); }
     redraw();
   };
