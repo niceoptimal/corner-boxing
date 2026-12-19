@@ -127,8 +127,8 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   const hook = !!attack && attack.attack.includes('Hook');
   const tellP = attack ? clamp01((now - attack.tellAt) / Math.max(1, attack.at - attack.tellAt)) : 0;
   const amp = attack ? sc.tellAmp * Math.sin(Math.min(1, tellP * 1.15) * Math.PI * 0.5) : 0;
-  // the springs trail by about 30 ms, so the swing is aimed that much early and lands on time
-  const strike = attack && !attack.feint ? clamp01((now + 30 - (attack.at - 230)) / 230) : 0;
+  // the springs trail by about 65 ms, so the swing is aimed that much early and lands on time
+  const strike = attack && !attack.feint ? clamp01((now + 65 - (attack.at - 230)) / 230) : 0;
   const after = attack && now > attack.at ? clamp01((now - attack.at) / 340) : 0;
   const dodged = !!attack && (attack.grade === 'perfect' || attack.grade === 'dodged');
   const thrown = strike > 0 ? ease(strike) * (1 - ease(after)) : 0;
@@ -271,12 +271,15 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
     const g = of(-s); // the other mitt stays home and covers his chin
     if (!mitts.some((m) => m.side === -s)) g.p = lerp3(g.p, rel(v(-s * 0.13, -0.52, -0.24)), amp * (1 - after));
   }
+  // the springs run relative to the hips, so his hands travel with him when he steps
+  const hip = v(rx, st.drop.x, rz), off = v(-rx, -st.drop.x, -rz);
   aim.forEach((h, i) => {
+    h.p = add(h.p, off);
     if (fresh) { st!.hand[i].set(h.p); st!.normal[i].set(h.n); }
     else { st!.hand[i].step(h.p, h.w, h.z, dt); st!.normal[i].step(h.n, Math.min(h.w, 26), 0.9, dt); }
     h.style.normal = st!.normal[i].get();
   });
-  b.lw = st.hand[0].get(); b.rw = st.hand[1].get();
+  b.lw = add(hip, st.hand[0].get()); b.rw = add(hip, st.hand[1].get());
   const up = (s: number) => (hook && atk === s ? Math.max(thrown, tell === 'elbow' ? amp * (1 - after) : 0) : 0);
   b.lBend = lerp3(v(0.45, 1, 0.3), v(1, -0.4, 0.3), up(1)); b.rBend = lerp3(v(-0.45, 1, 0.3), v(-1, -0.4, 0.3), up(-1));
 

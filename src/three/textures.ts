@@ -19,7 +19,7 @@ const css = (h: number) => `#${h.toString(16).padStart(6, '0')}`;
 export interface KitColors { shorts: number; trim: number; boots: number; bootTrim: number; sole: number; lace: number; glove: number; gloveTrim: number; mittBack: number; mittTrim: number; strap: number; text: number; band: number }
 /** Order of the palette cells baked into the model's UVs (scripts/blender/build_boxer.py: PAL). */
 const CELLS: (keyof KitColors)[] = ['shorts', 'trim', 'boots', 'bootTrim', 'sole', 'lace', 'glove', 'gloveTrim', 'mittBack', 'mittTrim', 'strap'];
-const ROUGH: Record<string, number> = { shorts: 0.46, trim: 0.5, boots: 0.42, bootTrim: 0.55, sole: 0.8, lace: 0.85, glove: 0.3, gloveTrim: 0.36, mittBack: 0.42, mittTrim: 0.4, strap: 0.6 };
+const ROUGH: Record<string, number> = { shorts: 0.66, trim: 0.62, boots: 0.5, bootTrim: 0.55, sole: 0.8, lace: 0.85, glove: 0.3, gloveTrim: 0.36, mittBack: 0.42, mittTrim: 0.4, strap: 0.6 };
 
 /** Kit atlas: waistband lettering in the top half, 16 colour cells in the bottom half. */
 export function kitTexture(k: KitColors): THREE.CanvasTexture {

@@ -115,8 +115,8 @@ export function build(b: Body): Pose {
   for (const [k, o] of Object.entries(FACE)) p[+k] = add(headC, yaw(o, headYaw));
   // guard positions relative to the face: wrists below chin height, so the knuckles sit at eye level (lead) and cheekbone (rear)
   const nose = p[LM.nose];
-  const leadGuard = add(nose, yaw(v(0.07, 0.105, -0.15), headYaw));
-  const rearGuard = add(nose, yaw(v(-0.085, 0.125, -0.035), headYaw));
+  const leadGuard = add(nose, yaw(v(0.095, 0.135, -0.15), headYaw));
+  const rearGuard = add(nose, yaw(v(-0.1, 0.145, -0.04), headYaw));
   const lw = b.lw ?? leadGuard, rw = b.rw ?? rearGuard;
   const la = ik(p[LM.leftShoulder], lw, UPPER, FORE, b.lBend ?? v(0.35, 1, 0.1));
   const ra = ik(p[LM.rightShoulder], rw, UPPER, FORE, b.rBend ?? v(-0.35, 1, 0.1));
@@ -263,9 +263,9 @@ function keysOf(move: DemoMove): Key[] {
     case 'leadUppercut': return leadUppercut();
     case 'rearUppercut': return rearUppercut();
     case 'slipLeft': // to the lead side, outside a cross: knees bend, weight onto the lead leg
-      return there(with_((b) => { b.drop = 0.085; b.lean = v(0.14, 0.02, -0.05); b.tilt = 0.08; b.chest = -20; b.hips = -30; b.root = v(0.035, 0, -0.03); b.rearHeel = 0.07; }));
+      return there(with_((b) => { b.drop = 0.1; b.lean = v(0.17, 0.03, -0.05); b.tilt = 0.08; b.chest = -20; b.hips = -30; b.root = v(0.035, 0, -0.03); b.rearHeel = 0.07; }));
     case 'slipRight': // to the rear side, outside a jab: turn the lead shoulder in, weight back
-      return there(with_((b) => { b.drop = 0.085; b.lean = v(-0.14, 0.02, -0.03); b.tilt = -0.07; b.chest = -58; b.hips = -46; b.root = v(-0.035, 0, 0.03); b.rearHeel = 0.02; }));
+      return there(with_((b) => { b.drop = 0.1; b.lean = v(-0.17, 0.03, -0.03); b.tilt = -0.07; b.chest = -58; b.hips = -46; b.root = v(-0.035, 0, 0.03); b.rearHeel = 0.02; }));
     case 'duck':
       return there(with_((b) => { b.drop = 0.23; b.lean = v(0, 0, -0.07); b.tuck = 0.035; b.rearHeel = 0.08; }));
     case 'roll': // a U: down on the lead side, under the hook, up on the rear side

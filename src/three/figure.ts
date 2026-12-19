@@ -99,7 +99,7 @@ export class Figure3D {
     this.setView(0, 3.3, 1.3, 0.95); // he looks at the camera, so it needs a place before the first pose
     this.env = studioEnvironment(r);
     this.scene.environment = this.env.texture;
-    this.scene.environmentIntensity = 0.34;
+    this.scene.environmentIntensity = 0.42;
 
     const own = <T extends { dispose(): void }>(o: T) => { this.owned.push(o); return o; };
     const dir = (c: number, i: number, x: number, y: number, z: number) => {
@@ -111,7 +111,7 @@ export class Figure3D {
     key.shadow.mapSize.set(S, S);
     Object.assign(key.shadow.camera, { left: -1.15, right: 1.15, top: 1.25, bottom: -1.25, near: 2, far: 8.5 });
     key.shadow.bias = -0.0006; key.shadow.normalBias = 0.012; key.shadow.radius = 2.5;
-    dir(0xb9cdf5, 0.62, 3.4, 1.5, 2.4);          // weak cool fill
+    dir(0xc6d4f2, 0.95, 3.2, 1.3, 2.8);          // weak cool fill (about 5:1), low enough to open up the neck
     dir(0xffc878, 4.2, 2.6, 2.5, -2.8);          // warm rim
     dir(0x8fb4ff, 3.4, -2.7, 2.1, -2.8);         // cool rim
     this.scene.add(this.lights);
