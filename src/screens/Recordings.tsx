@@ -117,7 +117,7 @@ function Player({ rec, onClose, onDelete }: { rec: RecordingRecord; onClose: () 
       {url && <video ref={v} src={url} playsInline preload="auto" onClick={toggle} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} onError={() => setBad(true)} />}
       <canvas ref={c} className="overlay" />
       {bad && <div className="overlay-screen"><b>This video can’t be played here</b><span className="muted">The file may be damaged. You can still share it and open it somewhere else.</span></div>}
-      {current && !bad && <div className="player-flag" role="status"><Flag size={16} /> {current.label}</div>}
+      {current && !bad && <div className="player-flag" role="status"><Flag size={16} /> {current.label.charAt(0).toUpperCase() + current.label.slice(1)}</div>}
       <div className="player-top">
         <button className="icon-btn" aria-label="Back to recordings" onClick={onClose}><ChevronLeft size={22} /></button>
         <div className="grow player-title"><b className="clip">{rec.title}</b><span className="small">{fmtDate(rec.date)}</span></div>
