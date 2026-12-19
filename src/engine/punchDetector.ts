@@ -59,6 +59,8 @@ interface ArmState {
   /** strokes may only start after this (the last punch's landing) */
   notBefore: number;
   live: Live | null;
+  /** a stroke that was still speeding up in the last frame. At 15 fps that frame can be the landing. */
+  hot: { start: Sample; peak: Sample; reach: number } | null;
 }
 
 export const PUNCH_LABELS: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
@@ -249,7 +251,7 @@ export class PunchDetector {
     } else this.knn = null;
   }
 
-  private fresh(): ArmState { return { history: [], notBefore: -Infinity, live: null }; }
+  private fresh(): ArmState { return { history: [], notBefore: -Infinity, live: null, hot: null }; }
 
   reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; this.pending = []; this.lastT = -Infinity; }
 
@@ -292,7 +294,7 @@ export class PunchDetector {
   private interrupt(role: HandRole) {
     const st = this.arms[role];
     if (st.live) this.finish(st, st.live.path[st.live.path.length - 1], null, true);
-    st.history = []; st.notBefore = -Infinity;
+    st.history = []; st.notBefore = -Infinity; st.hot = null;
   }
 
   private push(role: HandRole, ff: FrameFeatures): Sample | null {
@@ -366,6 +368,8 @@ export class PunchDetector {
   private stroke(role: HandRole, st: ArmState, s: Sample, ff: FrameFeatures): Live | null {
     const h = st.history, n = h.length;
     if (n < 3) return null;
+    const hot = st.hot;
+    st.hot = null;
     // Where did this stroke set off from? Walk back to the furthest point...
     let far = 0, fi = -1, top = s.speed;
     for (let i = n - 2; i >= 0 && h[i].t >= st.notBefore; i--) {
@@ -375,11 +379,17 @@ export class PunchDetector {
     if (fi < 0) return null;
     // ...then forward to the last moment the hand was still sitting there.
     while (fi < n - 2 && reach(s, h[fi + 1]) > far * 0.94) fi++;
+    // The hand was flying out a frame ago and is already on its way back: the turning point was the
+    // landing. (Looking back from here would only find the way home.)
+    if (hot && hot.start.t >= st.notBefore && reach(s, hot.start) < hot.reach * 0.97) {
+      const i = h.indexOf(hot.start);
+      if (i >= 0) fi = i;
+    }
     const start = h[fi];
     let peak = s, peakReach = 0;
     for (let i = fi + 1; i < n; i++) { top = Math.max(top, h[i].speed); const r = reach(h[i], start); if (r >= peakReach) { peakReach = r; peak = h[i]; } }
     if (top < GATES.peakSpeed || peakReach < GATES.reach * this.scale) return null;
-    if (s.speed > top * GATES.brake && peak === s) return null; // still accelerating
+    if (s.speed > top * GATES.brake && peak === s) { st.hot = { start, peak: s, reach: peakReach }; return null; } // still accelerating
     if (s.t - peak.t > PEAK_WINDOW) return null;
     const path = h.slice(fi);
     const f = strokeFeatures(start, path, peak, s, role);
