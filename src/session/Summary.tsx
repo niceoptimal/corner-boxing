@@ -36,7 +36,7 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
             {lvlUp !== null && <span className={`chip ${lvlUp > 0 ? 'good' : ''}`}>{lvlUp > 0 ? <ArrowUpRight size={12} /> : lvlUp < 0 ? <ArrowDownRight size={12} /> : null} Level {lvlUp ? `${levelBefore!.toFixed(1)} → ` : ''}{levelAfter!.toFixed(1)}</span>}
           </div>
           {good && <p style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 600 }}>{good}</p>}
-          {!saved && <p className="small muted" style={{ margin: '12px 0 0' }}>Too short to save, so your history and level stay as they were.</p>}
+          {!saved && <p className="small muted" style={{ margin: '12px 0 0' }}>Not enough recorded to save, so your history and level stay as they were.</p>}
         </div>
 
         {!empty && (

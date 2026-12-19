@@ -39,7 +39,7 @@ export function CooldownRunner({ ctx, stretches, onDone }: { ctx: SessionCtx; st
     const n = Math.ceil(left.current);
     if (n !== was && n === Math.round(s.seconds / 2) && /switch|both sides/i.test(s.cue)) { coach.sfx.beep(); coach.say('Switch sides.', 'essential', 'urgent'); }
     const b = side();
-    if (b !== lastSide.current) { lastSide.current = b; setSideUi(b); if (b >= 0) coach.say(`${BOX[b]}.`, 'essential', 'urgent'); }
+    if (b !== lastSide.current && !(b >= 0 && left.current < 3.2)) { lastSide.current = b; setSideUi(b); if (b >= 0) coach.say(`${BOX[b]}.`, 'essential', 'urgent'); }
     if (left.current <= 0) advance();
   });
   if (!s) return null;
