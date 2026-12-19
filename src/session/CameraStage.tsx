@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../app/store';
 import { Tracker, type TrackerOutput } from '../engine/tracker';
-import { BONES, LM, angle } from '../engine/landmarks';
+import { BONES, angle } from '../engine/landmarks';
 import type { BodyPart } from '../engine/formChecks';
-import type { Landmark, PoseFrame, PunchEvent, Thresholds } from '../engine/types';
-import { acquireCamera, cameraErrorMessage, releaseCamera, type CameraError } from '../lib/camera';
-import { getPoseLandmarker, PoseLoop } from '../lib/pose';
+import type { PoseFrame, PunchEvent, Thresholds } from '../engine/types';
+import { acquireCamera, cameraErrorMessage, releaseCamera, reviveCamera, type CameraError } from '../lib/camera';
+import { getPoseEngine, PoseLoop } from '../lib/pose';
+import { PosePredictor } from '../lib/posePredict';
+import { liveMetrics, metricsLine } from '../lib/trackingMetrics';
 import { SessionRecorder } from '../lib/recorder';
 import { SimLoop, simEnabled } from '../lib/simCamera';
 import { keepAwake } from '../lib/wakeLock';
@@ -49,6 +51,12 @@ interface Props {
   background?: ReactNode;
 }
 
+/** What the overlay and the stage need from a pose source (the real loop or the simulator). */
+type Loop = Pick<PoseLoop, 'fps' | 'brightness' | 'videoStamp' | 'start' | 'stop'>;
+interface Ui { msg: string | null; gassed: number; resume: number; away: number; paused: boolean }
+/** progress rings only need 2% steps: fewer pointless re-renders */
+const step = (x: number) => Math.round(x * 50) / 50;
+
 const PART_BONES: Record<BodyPart, number[]> = {
   leadArm: [], rearArm: [], head: [0, 7, 8], legs: [23, 24, 25, 26, 27, 28, 29, 30, 31, 32], torso: [11, 12, 23, 24],
 };
@@ -59,7 +67,15 @@ export function CameraStage(p: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<'starting' | 'loading' | 'ready' | 'error'>('starting');
   const [error, setError] = useState<string>('');
-  const [ui, setUi] = useState({ msg: null as string | null, gassed: 0, resume: 0, away: 0, paused: false, fps: 0 });
+  const [ui, setUi] = useState<Ui>({ msg: null, gassed: 0, resume: 0, away: 0, paused: false });
+  const uiNow = useRef(ui);
+  const showUi = (n: Ui) => {
+    const o = uiNow.current;
+    if (o.msg === n.msg && o.gassed === n.gassed && o.resume === n.resume && o.away === n.away && o.paused === n.paused) return;
+    uiNow.current = n;
+    setUi(n);
+  };
+  const [reconnecting, setReconnecting] = useState(false);
   const [debugText, setDebugText] = useState('');
   const propsRef = useRef(p);
   propsRef.current = p;
@@ -70,7 +86,9 @@ export function CameraStage(p: Props) {
   const lastOut = useRef<TrackerOutput | null>(null);
   const lastPunch = useRef<PunchEvent | null>(null);
   const fixture = useRef<{ until: number; frames: PoseFrame[] } | null>(null);
-  const loopRef = useRef<PoseLoop | null>(null);
+  const loopRef = useRef<Loop | null>(null);
+  const predictor = useRef(new PosePredictor()).current;
+  const badMask = useRef(0);
   const apiRef = useRef<StageApi | null>(null);
 
   useEffect(() => { tracker.opts.needFullBody = !!p.needFullBody; tracker.opts.boxing = p.boxing !== false; }, [p.needFullBody, p.boxing, tracker]);
@@ -78,39 +96,47 @@ export function CameraStage(p: Props) {
 
   useEffect(() => {
     let cancelled = false;
+    let holding = false;
+    let noVideo = 0, reviving = false;
     let stream: MediaStream | null = null;
     const api: StageApi = {
       tracker,
       get recorder() { return recorderRef.current; },
       flag: (label) => recorderRef.current?.flag(label),
-      setPaused: (paused) => { tracker.gestures.setPaused(paused); setUi((u) => ({ ...u, paused })); propsRef.current.onPauseChange?.(paused); },
+      setPaused: (paused) => { tracker.gestures.setPaused(paused); showUi({ ...uiNow.current, paused }); propsRef.current.onPauseChange?.(paused); },
     };
     apiRef.current = api;
     if (p.apiRef) p.apiRef.current = api;
 
     (async () => {
       if (simEnabled()) {
-        const sim = new SimLoop((frame, t) => onFrame(frame, t, sim as unknown as PoseLoop));
-        loopRef.current = sim as unknown as PoseLoop;
+        const sim = new SimLoop((frame, t) => onFrame(frame, t, sim));
+        loopRef.current = sim;
         sim.start();
         setStatus('ready');
         return;
       }
       try {
         keepAwake(true);
+        // Load tracking while the camera opens, not after it.
+        const engineP = getPoseEngine(settings.model);
+        engineP.catch(() => {});
         stream = await acquireCamera();
-        if (cancelled) return;
+        if (cancelled) { releaseCamera(); return; }
+        holding = true;
         const v = videoRef.current!;
         v.srcObject = stream;
+        watch(stream);
         await v.play().catch(() => {});
         setStatus('loading');
-        const { lm, delegate } = await getPoseLandmarker(settings.model);
+        const engine = await engineP;
         if (cancelled) return;
-        (window as unknown as { __delegate: string }).__delegate = delegate;
         if (propsRef.current.record && typeof MediaRecorder !== 'undefined') {
           try { const r = new SessionRecorder(); r.start(stream); recorderRef.current = r; } catch (e) { console.warn(e); }
         }
-        const loop = new PoseLoop(v, lm, (frame, t) => onFrame(frame, t, loop));
+        const loop = new PoseLoop(v, engine, (frame, t) => onFrame(frame, t, loop));
+        loop.onNoVideo = () => { noVideo++; revive(noVideo > 1); };
+        loop.onFatal = (e) => { setStatus('error'); setError(`Tracking stopped: ${(e as Error)?.message ?? e}`); };
         loopRef.current = loop;
         loop.start();
         setStatus('ready');
@@ -121,8 +147,29 @@ export function CameraStage(p: Props) {
       }
     })();
 
+    // --- camera recovery: track ended, app back from the background, or frames just stop ---
+    function watch(s: MediaStream) { for (const tr of s.getVideoTracks()) tr.addEventListener('ended', () => revive(false)); }
+    async function revive(force: boolean) {
+      const v = videoRef.current;
+      if (cancelled || reviving || !holding || !v || document.hidden) return;
+      reviving = true;
+      try {
+        const s = await reviveCamera(force);
+        if (cancelled) return;
+        if (s !== stream) { stream = s; v.srcObject = s; watch(s); }
+        await v.play().catch(() => {});
+      } catch (e) {
+        if (!cancelled && e === 'denied') { setStatus('error'); setError(cameraErrorMessage(e)); }
+        else if (!cancelled) setReconnecting(true); // the loop asks again every few seconds
+      } finally { reviving = false; }
+    }
+    const onVisible = () => { if (!document.hidden) revive(false); };
+    document.addEventListener('visibilitychange', onVisible);
+
     let lastUi = 0;
-    function onFrame(frame: PoseFrame | null, t: number, loop: PoseLoop) {
+    function onFrame(frame: PoseFrame | null, t: number, loop: Loop) {
+      if (cancelled) return;
+      if (noVideo) { noVideo = 0; setReconnecting(false); }
       propsRef.current.onRaw?.(frame, t, loop.fps);
       const out = tracker.process(frame, t, loop.brightness);
       lastOut.current = out;
@@ -142,17 +189,19 @@ export function CameraStage(p: Props) {
       }
       if (out.guardDropped) recorderRef.current?.flag('guard dropped');
       try { propsRef.current.onOutput?.(out, api); } catch (e) { console.error(e); }
-      drawOverlay(frame, out);
+      predictor.push(frame?.image ?? null, t, performance.now());
+      badMask.current = formMask(out, settings.stance === 'orthodox');
       if (t - lastUi > 100) {
         lastUi = t;
         const show = propsRef.current.messages !== false && out.quality.issue !== 'ok';
-        setUi({ msg: show ? out.quality.message : null, gassed: out.gesture.gassedProgress, resume: out.gesture.resumeProgress, away: out.gesture.awayProgress, paused: out.gesture.paused, fps: loop.fps });
-        if (settings.debug) setDebugText(debugReadout(frame, out, loop.fps, lastPunch.current));
+        showUi({ msg: show ? out.quality.message : null, gassed: step(out.gesture.gassedProgress), resume: step(out.gesture.resumeProgress), away: step(out.gesture.awayProgress), paused: out.gesture.paused });
+        if (settings.debug) setDebugText(debugReadout(frame, out, lastPunch.current));
       }
     }
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
       loopRef.current?.stop();
       const rec = recorderRef.current;
       recorderRef.current = null;
@@ -165,29 +214,66 @@ export function CameraStage(p: Props) {
           }
         });
       }
-      if (stream) releaseCamera();
+      if (holding) releaseCamera();
       keepAwake(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function drawOverlay(frame: PoseFrame | null, out: TrackerOutput) {
-    const cv = canvasRef.current, v = videoRef.current;
-    if (!cv || !v) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const W = cv.clientWidth, H = cv.clientHeight;
-    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  // The overlay runs at display rate: tracker results arrive less often and a little late, so
+  // between them the skeleton is carried along its motion to the moment the video is showing.
+  useEffect(() => {
+    const cv = canvasRef.current!, v = videoRef.current!;
     const ctx = cv.getContext('2d')!;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
-    const vw = v.videoWidth || 640, vh = v.videoHeight || 480;
-    const s = Math.max(W / vw, H / vh);
-    const ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+    let id = 0, W = 0, H = 0, dpr = 1, dirty = true, blank = true, drawnMask = -1;
+    const px = new Float32Array(66), drawn = new Float32Array(66);
+    let vw = 640, vh = 480, s = 1, ox = 0, oy = 0;
+    const measure = () => {
+      const w = cv.clientWidth, h = cv.clientHeight, d = Math.min(2, window.devicePixelRatio || 1);
+      if (w === W && h === H && d === dpr) return;
+      W = w; H = h; dpr = d;
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      dirty = true;
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(cv);
+    measure();
     // mirrored, object-fit: cover
     const project: Project = (x, y) => ({ x: ox + (1 - x) * vw * s, y: oy + y * vh * s });
-    if (settings.overlay && frame) drawSkeleton(ctx, frame.image, project, out, settings.stance === 'orthodox');
-    propsRef.current.draw?.(ctx, project, out, W, H);
-  }
+
+    const loop = () => {
+      id = requestAnimationFrame(loop);
+      const src = loopRef.current, custom = propsRef.current.draw;
+      if (!src || !W || (!settings.overlay && !custom)) return;
+      const now = performance.now();
+      if (v.videoWidth && (v.videoWidth !== vw || v.videoHeight !== vh)) { vw = v.videoWidth; vh = v.videoHeight; predictor.reset(); } // phone turned
+      s = Math.max(W / vw, H / vh); ox = (W - vw * s) / 2; oy = (H - vh * s) / 2;
+      const alpha = settings.overlay ? predictor.alpha(now) : 0;
+      const show = alpha > 0 && predictor.sample(src.videoStamp, now);
+      let moved = 0;
+      if (show) {
+        for (let i = 0; i < 66; i += 2) {
+          px[i] = ox + (1 - predictor.out[i]) * vw * s; px[i + 1] = oy + predictor.out[i + 1] * vh * s;
+          moved = Math.max(moved, Math.abs(px[i] - drawn[i]), Math.abs(px[i + 1] - drawn[i + 1]));
+        }
+      }
+      if (!custom && !dirty && (show ? !blank && moved < 0.25 && alpha === 1 && drawnMask === badMask.current : blank)) return;
+      dirty = false;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      blank = !show;
+      if (show) {
+        ctx.globalAlpha = alpha;
+        // thinner lines in the small picture-in-picture view
+        drawSkeleton(ctx, px, predictor.vis, badMask.current, Math.max(0.4, Math.min(1, Math.min(W, H) / 320)));
+        ctx.globalAlpha = 1;
+        drawn.set(px); drawnMask = alpha === 1 ? badMask.current : -1;
+      }
+      custom?.(ctx, project, lastOut.current, W, H);
+    };
+    id = requestAnimationFrame(loop);
+    return () => { cancelAnimationFrame(id); ro.disconnect(); };
+  }, [settings.overlay, predictor]);
 
   const showRing = ui.gassed > 0.05 || ui.resume > 0.05 || (ui.away > 0.2 && !ui.paused);
   return (
@@ -206,7 +292,7 @@ export function CameraStage(p: Props) {
         </div>
       )}
       {status === 'ready' && p.children}
-      {status === 'ready' && ui.msg && !ui.paused && <div className="banner">{ui.msg}</div>}
+      {status === 'ready' && (reconnecting || ui.msg) && !ui.paused && <div className="banner">{reconnecting ? 'Camera stopped. Reconnecting…' : ui.msg}</div>}
       {showRing && (
         <div className="ring-wrap">
           {ui.gassed > 0.05 ? <Ring progress={ui.gassed} color="var(--bad)" size={Math.min(innerWidth, innerHeight) * 0.55} label="GASSED?" sub="keep holding" />
@@ -236,42 +322,50 @@ export function CameraStage(p: Props) {
   );
 }
 
-function drawSkeleton(ctx: CanvasRenderingContext2D, lm: Landmark[], P: Project, out: TrackerOutput, orthodox: boolean) {
-  const bad = new Set<number>();
+/** Landmark → bit. There are 33 points and 32 bits; the last one borrows 10 (a mouth corner, never drawn). */
+const bit = (i: number) => 1 << (i === 32 ? 10 : i);
+/** One bit per landmark that belongs to something the form check is unhappy with. */
+function formMask(out: TrackerOutput, orthodox: boolean): number {
   const f = out.form;
-  if (f) {
-    const leadArm = orthodox ? [11, 13, 15] : [12, 14, 16];
-    const rearArm = orthodox ? [12, 14, 16] : [11, 13, 15];
-    if (!f.leadUp) leadArm.forEach((i) => bad.add(i));
-    if (!f.rearUp) rearArm.forEach((i) => bad.add(i));
-    for (const part of f.bad) PART_BONES[part].forEach((i) => bad.add(i));
-  }
-  const good = '#22e07a', wrong = '#ff3b3b';
-  ctx.lineCap = 'round';
-  for (const [a, b] of BONES) {
-    const A = lm[a], B = lm[b];
-    if ((A.visibility ?? 1) < 0.4 || (B.visibility ?? 1) < 0.4) continue;
-    const pa = P(A.x, A.y), pb = P(B.x, B.y);
-    const isBad = bad.has(a) && bad.has(b);
-    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 11;
-    ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
-    ctx.strokeStyle = isBad ? wrong : good; ctx.lineWidth = isBad ? 8 : 6;
-    ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
-  }
-  for (const i of [LM.leftWrist, LM.rightWrist]) {
-    const l = lm[i];
-    if ((l.visibility ?? 1) < 0.4) continue;
-    const q = P(l.x, l.y);
-    ctx.fillStyle = bad.has(i) ? wrong : '#ffd400';
-    ctx.beginPath(); ctx.arc(q.x, q.y, 13, 0, Math.PI * 2); ctx.fill();
-  }
-  const n = lm[LM.nose];
-  if ((n.visibility ?? 1) > 0.4) { const q = P(n.x, n.y); ctx.strokeStyle = bad.has(0) ? wrong : good; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(q.x, q.y, 22, 0, Math.PI * 2); ctx.stroke(); }
+  if (!f) return 0;
+  let m = 0;
+  if (!(orthodox ? f.leadUp : f.rearUp)) m |= (1 << 11) | (1 << 13) | (1 << 15);
+  if (!(orthodox ? f.rearUp : f.leadUp)) m |= (1 << 12) | (1 << 14) | (1 << 16);
+  for (const part of f.bad) for (const i of PART_BONES[part]) m |= bit(i);
+  return m;
 }
 
-function debugReadout(frame: PoseFrame | null, out: TrackerOutput, fps: number, last: PunchEvent | null): string {
+const SEEN = 0.4;
+/** `p` = x,y screen positions. Batched into three strokes for the whole body. */
+function drawSkeleton(ctx: CanvasRenderingContext2D, p: Float32Array, vis: Float32Array, bad: number, k: number) {
+  const good = '#22e07a', wrong = '#ff3b3b';
+  const isBad = (i: number) => (bad & bit(i)) !== 0;
+  const lines = (want: 0 | 1 | 2) => { // 2 = all
+    ctx.beginPath();
+    for (const [a, b] of BONES) {
+      if (vis[a] < SEEN || vis[b] < SEEN) continue;
+      if (want !== 2 && (isBad(a) && isBad(b) ? 1 : 0) !== want) continue;
+      ctx.moveTo(p[a * 2], p[a * 2 + 1]); ctx.lineTo(p[b * 2], p[b * 2 + 1]);
+    }
+    ctx.stroke();
+  };
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 11 * k; lines(2);
+  ctx.strokeStyle = good; ctx.lineWidth = 6 * k; lines(0);
+  if (bad) { ctx.strokeStyle = wrong; ctx.lineWidth = 8 * k; lines(1); }
+  for (let i = 15; i <= 16; i++) { // wrists
+    if (vis[i] < SEEN) continue;
+    ctx.fillStyle = isBad(i) ? wrong : '#ffd400';
+    ctx.beginPath(); ctx.arc(p[i * 2], p[i * 2 + 1], 13 * k, 0, Math.PI * 2); ctx.fill();
+  }
+  if (vis[0] > SEEN) { ctx.strokeStyle = isBad(0) ? wrong : good; ctx.lineWidth = 5 * k; ctx.beginPath(); ctx.arc(p[0], p[1], 22 * k, 0, Math.PI * 2); ctx.stroke(); }
+}
+
+function debugReadout(frame: PoseFrame | null, out: TrackerOutput, last: PunchEvent | null): string {
   const L: string[] = [];
-  L.push(`FPS ${fps.toFixed(1)}  delegate ${(window as unknown as { __delegate?: string }).__delegate ?? '?'}  quality ${out.quality.issue}  framing ${(out.quality.framing * 100).toFixed(0)}%`);
+  L.push(metricsLine());
+  if (liveMetrics.restarts || liveMetrics.lastProblem) L.push(`restarts ${liveMetrics.restarts}  ${liveMetrics.lastProblem.slice(0, 70)}`);
+  L.push(`via ${liveMetrics.transfer}  skipped ${liveMetrics.skipped}${liveMetrics.botFps ? `  3D ${liveMetrics.botFps.toFixed(0)} fps step ${liveMetrics.botLevel}` : ''}  quality ${out.quality.issue}  framing ${(out.quality.framing * 100).toFixed(0)}%`);
   if (frame) {
     const v = (i: number) => (frame.image[i].visibility ?? 0).toFixed(2);
     L.push(`vis nose ${v(0)} sh ${v(11)}/${v(12)} el ${v(13)}/${v(14)} wr ${v(15)}/${v(16)} hip ${v(23)}/${v(24)} ank ${v(27)}/${v(28)}`);

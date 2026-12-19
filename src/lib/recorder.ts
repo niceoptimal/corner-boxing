@@ -14,6 +14,8 @@ export class SessionRecorder {
   private rec: MediaRecorder | null = null;
   private chunks: Blob[] = [];
   private t0 = 0;
+  private endedAt = 0;
+  private lastPose = -1e9;
   poses: PoseSample[] = [];
   flags: Flag[] = [];
   mime = '';
@@ -26,6 +28,9 @@ export class SessionRecorder {
     this.rec = new MediaRecorder(stream, this.mime ? { mimeType: this.mime, videoBitsPerSecond: 1_200_000 } : undefined);
     this.mime = this.rec.mimeType || this.mime || 'video/mp4';
     this.chunks = []; this.poses = []; this.flags = [];
+    this.endedAt = 0; this.lastPose = -1e9;
+    // iOS ends the camera track on an interruption (call, app switch): what was filmed so far still counts.
+    this.rec.onstop = () => { this.endedAt = performance.now(); };
     this.rec.ondataavailable = (e) => { if (e.data.size) this.chunks.push(e.data); };
     this.rec.start(1000);
     this.t0 = performance.now();
@@ -33,6 +38,8 @@ export class SessionRecorder {
 
   addPose(image: Landmark[] | null, now: number) {
     if (!this.active) return;
+    if (now - this.lastPose < 24) return; // ~30 a second is plenty for playback, even if tracking runs at 60
+    this.lastPose = now;
     const t = Math.round(now - this.t0);
     if (!image) { this.poses.push({ t, p: [] }); return; }
     const p: number[] = [];
@@ -51,7 +58,7 @@ export class SessionRecorder {
   stop(): Promise<{ blob: Blob; durationMs: number; poses: PoseSample[]; flags: Flag[]; mime: string } | null> {
     const rec = this.rec;
     if (!rec) return Promise.resolve(null);
-    const durationMs = performance.now() - this.t0;
+    const durationMs = (this.endedAt || performance.now()) - this.t0;
     return new Promise((resolve) => {
       rec.onstop = () => {
         const blob = new Blob(this.chunks, { type: this.mime });
