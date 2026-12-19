@@ -66,8 +66,8 @@ class LandmarkSetFilter {
 const ARM_PAIRS: [number, number][] = [[LM.leftElbow, LM.rightElbow], [LM.leftWrist, LM.rightWrist], [LM.leftPinky, LM.rightPinky], [LM.leftIndex, LM.rightIndex], [LM.leftThumb, LM.rightThumb]];
 const LEFT_ARM = [LM.leftElbow, LM.leftWrist, LM.leftPinky, LM.leftIndex, LM.leftThumb];
 const RIGHT_ARM = [LM.rightElbow, LM.rightWrist, LM.rightPinky, LM.rightIndex, LM.rightThumb];
-/** Nobody's fist moves faster than this (m/s); a jump beyond it is a tracking error. */
-const MAX_WRIST_SPEED = 12;
+/** Amateur fists stay under this relative to the shoulder (m/s); a jump beyond it is a tracking error. */
+const MAX_WRIST_SPEED = 10;
 /** ...and not on jumps too small to matter. */
 const MIN_TELEPORT = 0.2;
 /** A "wrong" reading that persists this long is the truth. */
