@@ -51,6 +51,8 @@ export interface FrameFeatures {
   rear: ArmFeatures;
   /** foot width / shoulder width (lateral) */
   footRatio: number;
+  /** distance between the feet on the floor / shoulder width, whichever way the person faces */
+  footSpan: number;
   /** lead foot closer to the camera than rear foot (rough) */
   leadFootForward: boolean | null;
   /** hip mid lateral position between feet: 0 = over rear foot, 1 = over lead foot */
@@ -149,13 +151,20 @@ export function computeFeatures(
   const raIm = im[leadSide === 'left' ? LM.rightAnkle : LM.leftAnkle];
   const feetVisible = vis(laIm) > VIS && vis(raIm) > VIS && laIm.y < 1 && raIm.y < 1;
   const footRatio = Math.abs(la.x - ra.x) / sw;
+  const footSpan = Math.hypot(la.x - ra.x, la.z - ra.z) / sw;
   let leadFootForward: boolean | null = null;
   let weightLateral: number | null = null;
   if (feetVisible) {
-    // Closer to camera => smaller world z, and lower in the image when camera is above the feet.
-    const depthVote = ra.z - la.z; // >0 when lead is closer
+    // "Forward" is where the face points, not the camera: a boxer turned side-on still leads with
+    // the lead foot. Facing the camera, the lead foot is also lower in the image.
+    let fx = nose.x - earMid.x, fz = nose.z - earMid.z;
+    const fl = Math.hypot(fx, fz);
+    if (fl > 0.03) { fx /= fl; fz /= fl; } else { fx = 0; fz = -1; }
+    const depthVote = (la.x - ra.x) * fx + (la.z - ra.z) * fz; // >0 when lead is in front
     const imageVote = laIm.y - raIm.y; // >0 when lead is lower in image
-    leadFootForward = depthVote * 4 + imageVote * 10 > 0;
+    const vote = depthVote * 4 + imageVote * 10 * Math.max(0, -fz);
+    // Feet level: no opinion, rather than flickering between right and wrong.
+    leadFootForward = Math.abs(vote) < 0.2 ? null : vote > 0;
     const span = la.x - ra.x;
     if (Math.abs(span) > 0.05) weightLateral = (hipMid.x - ra.x) / span;
   }
@@ -179,6 +188,7 @@ export function computeFeatures(
     lead: arm('lead'),
     rear: arm('rear'),
     footRatio,
+    footSpan,
     leadFootForward,
     weightLateral,
     feetVisible,

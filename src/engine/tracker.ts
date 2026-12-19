@@ -1,7 +1,7 @@
 // Orchestrates all engine modules for one frame. Framework-free.
 import { BodyScale, computeFeatures, type FrameFeatures } from './features';
-import { assessFrame, handsAboveHead, type QualityResult } from './frameQuality';
-import { checkForm, type FormState } from './formChecks';
+import { assessFrame, handsAboveHead, QualityFilter, type QualityResult } from './frameQuality';
+import { checkForm, FormFilter, type FormState } from './formChecks';
 import { GestureTracker, type GestureEvent, type GestureState } from './gestures';
 import { HeadMovementDetector } from './headMovement';
 import { PunchDetector } from './punchDetector';
@@ -34,6 +34,8 @@ export interface TrackerOptions {
   boxing?: boolean;
 }
 
+const GUARD_DROP_MS = 400;
+
 export class Tracker {
   punch: PunchDetector;
   head: HeadMovementDetector;
@@ -41,7 +43,10 @@ export class Tracker {
   smoother = new PoseSmoother();
   thresholds: Thresholds;
   private body = new BodyScale();
+  private qualityFilter = new QualityFilter();
+  private formFilter = new FormFilter();
   private guardDownSince = 0;
+  private guardUpSince = 0;
   private guardDropFired = false;
 
   constructor(public opts: TrackerOptions) {
@@ -65,7 +70,7 @@ export class Tracker {
     // Smooth landmark jitter before anything reads it (the skeleton drawn also uses this).
     const frame = rawFrame ? this.smoother.apply(rawFrame) : null;
     if (!rawFrame) this.smoother.miss(t);
-    const quality = assessFrame(frame?.image ?? null, !!this.opts.needFullBody, brightness);
+    const quality = this.qualityFilter.update(assessFrame(frame?.image ?? null, !!this.opts.needFullBody, brightness), t);
     const present = quality.upperBodyOk;
     let ff: FrameFeatures | null = null, form: FormState | null = null;
     let punches: PunchEvent[] = [], impacts: PunchEvent[] = [], head: HeadMoveEvent | null = null, guardDropped = false;
@@ -75,18 +80,26 @@ export class Tracker {
       if (ff) {
         const boxing = this.opts.boxing !== false;
         if (boxing) { punches = this.punch.update(ff); impacts = this.punch.impacts; }
-        form = checkForm(ff, this.opts.calib, this.thresholds, {
+        form = this.formFilter.update(checkForm(ff, this.opts.calib, this.thresholds, {
           punching: { lead: this.punch.isActive('lead'), rear: this.punch.isActive('rear') },
-        });
+        }), t);
         // Throwing a cross moves the head too: don't call that a slip.
         if (boxing) head = this.head.update(frame, ff.headHip.z, { suppress: this.punch.isActive('lead') || this.punch.isActive('rear') });
+        // One steady stretch of hands down = one drop. Brief flickers neither start nor end it.
         if (boxing && !form.guardUp) {
+          this.guardUpSince = 0;
           if (!this.guardDownSince) this.guardDownSince = t;
-          if (!this.guardDropFired && t - this.guardDownSince > 400) { guardDropped = true; this.guardDropFired = true; }
-        } else { this.guardDownSince = 0; this.guardDropFired = false; }
+          if (!this.guardDropFired && t - this.guardDownSince > GUARD_DROP_MS) { guardDropped = true; this.guardDropFired = true; }
+        } else {
+          if (!this.guardUpSince) this.guardUpSince = t;
+          if (!boxing || t - this.guardUpSince > (this.guardDropFired ? 300 : 80)) { this.guardDownSince = 0; this.guardDropFired = false; }
+        }
       }
     }
-    const g = this.gestures.update({ t, present, handsUp: handsAboveHead(frame?.image ?? null), guardUp: !!form?.guardUp });
+    // On the floor or side-on (push-ups, planks) the face and far shoulder are often hidden;
+    // that used to auto-pause the set.
+    const there = present || (this.opts.boxing === false && quality.personOk);
+    const g = this.gestures.update({ t, present: there, handsUp: handsAboveHead(frame?.image ?? null), guardUp: !!form?.guardUp });
     return { t, frame, quality, ff, form, punches, impacts, head, gestures: g.events, gesture: g.state, guardDropped };
   }
 }

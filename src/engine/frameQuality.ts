@@ -11,6 +11,8 @@ export interface QualityResult {
   /** head to hips in shot: enough for boxing and calibration (feet are a bonus) */
   torsoOk: boolean;
   fullBodyOk: boolean;
+  /** someone is there, in any position (on the floor, side-on, face hidden) */
+  personOk: boolean;
 }
 
 const inFrame = (l: Landmark | undefined, m = 0.01) =>
@@ -34,7 +36,7 @@ export function assessFrame(image: Landmark[] | null, needFullBody: boolean, bri
   const lowLight = brightness !== undefined && brightness < 45;
   if (!image || image.length < 33) {
     const issue: TrackingIssue = lowLight ? 'lowLight' : 'noPerson';
-    return { issue, message: MESSAGES[issue], framing: 0, upperBodyOk: false, torsoOk: false, fullBodyOk: false };
+    return { issue, message: MESSAGES[issue], framing: 0, upperBodyOk: false, torsoOk: false, fullBodyOk: false, personOk: false };
   }
   const keys: number[] = [LM.nose, LM.leftShoulder, LM.rightShoulder, LM.leftElbow, LM.rightElbow, LM.leftWrist, LM.rightWrist, LM.leftHip, LM.rightHip];
   const feet: number[] = [LM.leftAnkle, LM.rightAnkle];
@@ -49,17 +51,24 @@ export function assessFrame(image: Landmark[] | null, needFullBody: boolean, bri
   // punching arm blurs mid-punch; counting them dropped tracking exactly while punching.
   const upperBodyOk = core && upperIn >= 4;
   const torsoOk = upperBodyOk && inFrame(image[LM.leftHip]) && inFrame(image[LM.rightHip]);
-  const fullBodyOk = upperBodyOk && feetIn === 2;
+  // Side-on, the far foot hides behind the near one: one clear foot and the other inside the picture will do.
+  const feetInside = feet.every((k) => image[k].y < 0.995 && image[k].x > 0.005 && image[k].x < 0.995);
+  const fullBodyOk = upperBodyOk && (feetIn === 2 || (feetIn === 1 && feetInside));
+  const personOk = [[LM.leftShoulder, LM.leftHip], [LM.rightShoulder, LM.rightHip]].some((p) => p.every((k) => vis(image[k]) > 0.4 && image[k].x > 0 && image[k].x < 1 && image[k].y > 0 && image[k].y < 1));
 
   const sw = Math.abs(image[LM.leftShoulder].x - image[LM.rightShoulder].x);
   let issue: TrackingIssue = 'ok';
-  if (meanVis < 0.45 || lowLight) issue = 'lowLight';
+  // Landmarks outside the picture are always "invisible": that's framing, not light. And if the
+  // camera says the room is bright, don't ask for more light.
+  const outside = keys.filter((k) => image[k].x < 0 || image[k].x > 1 || image[k].y < 0 || image[k].y > 1).length;
+  const dim = meanVis < 0.45 && outside < 3 && (brightness === undefined || brightness < 90);
+  if (dim || lowLight) issue = 'lowLight';
   else if (sw > 0.5 || upperIn < 5) issue = upperIn < 3 ? 'noPerson' : sw > 0.5 ? 'tooClose' : 'partlyOut';
   else if (!upperBodyOk) {
     const nose = image[LM.nose];
     issue = nose && (nose.y < 0.03 || image[LM.leftHip].y > 0.98) ? 'tooClose' : 'partlyOut';
   } else if (needFullBody && !fullBodyOk) issue = 'moveBack';
-  return { issue, message: MESSAGES[issue], framing, upperBodyOk, torsoOk, fullBodyOk };
+  return { issue, message: MESSAGES[issue], framing, upperBodyOk, torsoOk, fullBodyOk, personOk };
 }
 
 /** Both wrists clearly above the head (works with gloves: wrists + elbows only). */
@@ -74,4 +83,21 @@ export function handsAboveHead(image: Landmark[] | null): boolean {
     lw.y < top - headSize * 0.4 && rw.y < top - headSize * 0.4 &&
     le.y < sh && re.y < sh
   );
+}
+
+/** Keeps the message on screen readable: a problem has to last before it's shown and has to be
+ * gone for a moment before it disappears. The booleans stay live; only issue/message are held. */
+export class QualityFilter {
+  private shown: TrackingIssue = 'ok';
+  private candidate: TrackingIssue = 'ok';
+  private since = -Infinity;
+  private started = false;
+  static readonly SHOW_MS: Record<TrackingIssue, number> = { noPerson: 500, tooClose: 500, moveBack: 600, partlyOut: 600, lowLight: 1200, ok: 350 };
+  reset() { this.started = false; }
+  update(q: QualityResult, t: number): QualityResult {
+    if (!this.started) { this.started = true; this.shown = this.candidate = q.issue; this.since = t; return q; }
+    if (q.issue !== this.candidate) { this.candidate = q.issue; this.since = t; }
+    if (this.candidate !== this.shown && t - this.since >= QualityFilter.SHOW_MS[this.candidate]) this.shown = this.candidate;
+    return this.shown === q.issue ? q : { ...q, issue: this.shown, message: MESSAGES[this.shown] };
+  }
 }
