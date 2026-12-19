@@ -96,6 +96,7 @@ export class Figure3D {
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.12;
     this.mirror = !!opts.mirror;
+    this.setView(0, 3.3, 1.3, 0.95); // he looks at the camera, so it needs a place before the first pose
     this.env = studioEnvironment(r);
     this.scene.environment = this.env.texture;
     this.scene.environmentIntensity = 0.34;
@@ -200,7 +201,7 @@ export class Figure3D {
     if (m.watchViewer !== undefined) this.rig.gazeHead = m.watchViewer;
   }
 
-  setPose(p0: Pose, hands: { left: HandStyle; right: HandStyle } = GLOVES, highlight: Set<number> = NONE, _visorColor?: number, _chestGlow?: number) {
+  setPose(p0: Pose, hands: { left: HandStyle; right: HandStyle; mood?: { effort?: number; exertion?: number; watchViewer?: number } } = GLOVES, highlight: Set<number> = NONE, _visorColor?: number, _chestGlow?: number) {
     const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - this.lastPose) / 1000)) || 0.016;
     this.lastPose = now;
     const P = this.points, mir = this.mirror;
@@ -219,6 +220,7 @@ export class Figure3D {
       this.rig?.setHand(left ? 'L' : 'R', hp.mitt, st.color, Math.max(st.glow ?? 0, highlight.has(left !== mir ? LM.leftWrist : LM.rightWrist) ? 0.8 : 0));
     }
     if (this.rig) {
+      if (hands.mood) this.setMood(hands.mood);
       if (this.mirror) this.rig.gaze.set(0, 1.5, 6); else this.rig.gaze.copy(this.camera.position);
       this.rig.apply(P, this.handPose, dt);
       for (let i = 0; i < 2; i++) {
