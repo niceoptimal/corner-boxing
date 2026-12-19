@@ -119,7 +119,7 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>)
     <CameraStage boxing gassedButton={false} onOutput={onOutput} onRaw={onRaw}>
       <div className="hud">
         <div className="hud-top">
-          <button className="btn ghost" onClick={onCancel}>Stop</button>
+          <button className="btn small-btn" onClick={onCancel}>Stop</button>
           <div className="pill"><div className="lbl">Call</div><div className="big">{Math.max(0, ui.idx + 1)}/{cs?.length ?? 18}</div></div>
         </div>
         <div className="hud-mid">
@@ -129,6 +129,7 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>)
             <div className="eyebrow accent" style={{ fontSize: 14 }}>Throw</div>
             <div className={`callout ${ui.last === 'hit' ? 'good' : ui.last === 'wrong' || ui.last === 'miss' ? 'bad' : ''}`}>{PUNCH_NUMBER[cur.base]} · {PUNCH_NAME[cur.base]}</div>
             <div className="check-mark">{ui.last === 'hit' ? <Check size={56} /> : ui.last === 'wrong' ? <Minus size={56} /> : ui.last === 'miss' ? <X size={56} /> : null}</div>
+            <div className="check-say" role="status">{ui.last === 'wrong' ? 'Seen as another punch' : ui.last === 'miss' ? 'Not seen' : ''}</div>
           </>)}
         </div>
         <div className="hud-bot"><span className="muted small">Only your joint positions are kept, never video.</span></div>
@@ -138,12 +139,12 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>)
 }
 
 function CheckResult({ r, onAgain }: { r: Result; onAgain: () => void }) {
-  const { settings, calib } = useStore();
+  const { settings, calib, go } = useStore();
   const { score: s } = r;
   const n = s.calls.length;
   const grade = s.score >= 90 ? 'Reads you very well here' : s.score >= 75 ? 'Reads you well here' : s.score >= 55 ? 'Misses some of your punches' : 'Struggles to read you here';
   const tips: string[] = [];
-  if (!calib || calib.stance !== settings.stance) tips.push('You haven’t calibrated for this stance yet. Do that first, in Settings.');
+  if (!calib || calib.stance !== settings.stance) tips.push('You haven’t calibrated for this stance yet. Do that first.');
   if (r.fps && r.fps < 20) tips.push(`Tracking ran at ${r.fps.toFixed(0)} frames a second, which is slow. Close other apps${settings.model === 'full' ? ' and switch the tracking model to Fast in Settings' : ''}.`);
   const missed = PUNCH_LABELS.filter((p) => s.perType[p].counted < s.perType[p].calls);
   const mixed = PUNCH_LABELS.filter((p) => s.perType[p].counted > s.perType[p].hits);
@@ -161,7 +162,7 @@ function CheckResult({ r, onAgain }: { r: Result; onAgain: () => void }) {
       <div className="level-hero"><span className="n"><CountUp value={s.score} /></span><span className="muted">out of 100</span></div>
       <p className="lead center">{grade}.{diff !== null && <span className="muted"> {diff === 0 ? 'Same as last time.' : `${Math.abs(diff)} ${diff > 0 ? 'better' : 'worse'} than last time.`}</span>}</p>
       <div className="card kpis three"><Stat v={`${s.counted}/${n}`} k="Seen" /><Stat v={`${s.hits}/${n}`} k="Right punch" /><Stat v={s.falsePunches} k="Extra" /></div>
-      <section className="card sec plain"><h3 className="sec-h"><Lightbulb size={16} /> What to change</h3><ul>{tips.map((t, i) => <li key={i}>{t}</li>)}</ul></section>
+      <section className="card sec plain"><h3 className="sec-h"><Lightbulb size={16} /> What to change</h3><ul>{tips.map((t, i) => <li key={i}>{t}</li>)}</ul>{(!calib || calib.stance !== settings.stance) && <button className="btn block" style={{ marginTop: 14 }} onClick={() => go({ name: 'calibrate' })}>Calibrate now</button>}</section>
       <section className="card">
         <h3 className="sec-h">By punch</h3>
         {PUNCH_LABELS.map((p) => {

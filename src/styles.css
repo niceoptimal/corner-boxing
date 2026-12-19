@@ -334,7 +334,7 @@ button.card { display: block; width: 100%; text-align: left; }
 .round-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; } .round-dots i { width: 11px; height: 11px; border-radius: 50%; background: rgba(255,255,255,.2); } .round-dots i.done { background: var(--good); } .round-dots i.cur { background: var(--accent); box-shadow: 0 0 0 4px rgba(255,212,0,.22); }
 
 /* Progress */
-.week-total { font-family: var(--display); font-weight: 800; font-size: 32px; line-height: 1.1; margin-top: 2px; } .week-card .eyebrow, .tl-kind { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 14px; }
+.week-total { font-family: var(--display); font-weight: 800; font-size: 32px; line-height: 1.1; margin-top: 2px; white-space: nowrap; } .week-card > .row { flex-wrap: wrap; } .week-card .grow { min-width: max-content; } .week-card .eyebrow, .tl-kind { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 14px; }
 .week-bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; height: 96px; margin: 14px 0 12px; } .wb { display: flex; flex-direction: column; gap: 6px; align-items: center; font-size: 12.5px; color: var(--muted); } .wb.today { color: var(--text); font-weight: 700; }
 .wb-track { flex: 1; width: 100%; max-width: 34px; display: flex; align-items: flex-end; border-radius: 8px; background: var(--card-2); overflow: hidden; } .wb-track i { display: block; width: 100%; }
 .weak-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); } .weak-row:first-child { border-top: 0; padding-top: 0; } .weak-row b { font-weight: 600; }
@@ -360,6 +360,7 @@ button.card { display: block; width: 100%; text-align: left; }
 .check-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); } .check-row > .num { width: 28px; height: 28px; border-radius: 8px; background: var(--card-2); display: grid; place-items: center; font-family: var(--display); font-weight: 800; } .check-row .name { flex: 1; font-weight: 600; } .check-row .name::first-letter { text-transform: uppercase; }
 .check-row .dots { display: flex; gap: 6px; } .check-row .dots i { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; } .dots .hit { background: var(--good); color: var(--good-ink); } .dots .part { background: var(--warn); color: #231300; } .dots .miss { background: var(--card-3); color: var(--bad); }
 .check-mark { height: 64px; margin-top: 10px; display: grid; place-items: center; filter: drop-shadow(0 4px 20px rgba(0,0,0,.8)); }
+.check-say { min-height: 28px; font-weight: 700; font-size: 19px; text-shadow: 0 2px 12px #000; }
 .about { display: block; min-height: 44px; margin: 8px auto 0; padding: 0 20px; border: 0; background: none; color: var(--muted); font-size: 13px; }
 
 /* ========== 9 Charts ========== */
@@ -392,12 +393,12 @@ button.card { display: block; width: 100%; text-align: left; }
 .hud-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .hud-mid { flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; text-align: center; pointer-events: none; }
 .hud-bot { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
-.huge { font-family: var(--display); font-weight: 900; font-style: italic; letter-spacing: -.04em; line-height: .85; text-shadow: 0 4px 30px rgba(0,0,0,.8), 0 0 2px #000; font-variant-numeric: tabular-nums; }
+.huge { font-family: var(--display); font-weight: 900; font-style: italic; letter-spacing: -.005em; line-height: .85; text-shadow: 0 4px 30px rgba(0,0,0,.8), 0 0 2px #000; font-variant-numeric: tabular-nums; }
 .huge.xl { font-size: min(34vh, 30vw); }
 .huge.l { font-size: min(22vh, 20vw); }
 .huge.m { font-size: min(13vh, 12vw); }
 .huge.s { font-size: min(8vh, 8vw); }
-.callout { font-family: var(--display); font-weight: 900; font-style: italic; text-transform: uppercase; font-size: min(11vh, 10vw); line-height: .95; letter-spacing: -.02em; text-shadow: 0 4px 30px rgba(0,0,0,.9), 0 0 3px #000; }
+.callout { font-family: var(--display); font-weight: 900; font-style: italic; text-transform: uppercase; font-size: min(11vh, 10vw); line-height: .95; text-shadow: 0 4px 30px rgba(0,0,0,.9), 0 0 3px #000; }
 .callout.accent { color: var(--accent); }
 .callout.good { color: var(--good); }
 .callout.bad { color: var(--bad); }
@@ -416,6 +417,7 @@ button.card { display: block; width: 100%; text-align: left; }
 .overlay-screen.solid { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .tap-start { position: absolute; inset: 0; z-index: 20; background: radial-gradient(90% 60% at 50% 45%, rgba(255,212,0,.16), transparent 70%), var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; text-align: center; border: 0; color: var(--text); width: 100%; }
 .tap-start .go { width: min(46vh, 64vw); height: min(46vh, 64vw); border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-family: var(--display); font-weight: 900; font-style: italic; font-size: min(9vh, 12vw); line-height: .9; text-align: center; text-transform: uppercase; box-shadow: 0 0 0 16px rgba(255,212,0,.1), 0 0 0 34px rgba(255,212,0,.05); }
+.hud .btn:not(.primary):not(.danger) { background: rgba(20,20,24,.78); }
 .combo-chips { display: flex; gap: min(2vh, 2vw); justify-content: center; flex-wrap: wrap; }
 .combo-chips .c { font-family: var(--display); font-weight: 900; font-style: italic; font-size: min(12vh, 11vw); min-width: 1.2em; padding: 0 .15em; line-height: 1.05; border-radius: .2em; background: rgba(0,0,0,.6); color: #fff; border: 3px solid rgba(255,255,255,.15); box-shadow: 0 10px 30px -10px rgba(0,0,0,.7); transition: background-color .15s, transform .15s; }
 .combo-chips .c.cur { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); transform: scale(1.06); box-shadow: 0 0 0 6px rgba(255,212,0,.18), 0 10px 30px -10px rgba(255,212,0,.6); }
@@ -457,6 +459,7 @@ button.card { display: block; width: 100%; text-align: left; }
 .page:not(.ui) > .page-inner { animation: fade-up .32s var(--ease) both; }
 
 @media (orientation: landscape) and (max-height: 500px) {
+  .screen { background: var(--bg); }
   .callout { font-size: 13vh; }
   .topbar { min-height: 52px; padding-top: calc(var(--sat) + 4px); padding-bottom: 4px; }
   .sticky-cta { padding-top: 10px; } .btn.big { min-height: 48px; }
