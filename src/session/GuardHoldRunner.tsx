@@ -64,7 +64,7 @@ export function GuardHoldRunner({ ctx, seconds, label, onDone }: { ctx: SessionC
       if (say) { c.saidAt = out.t; coach.say(say, 'essential'); }
     } else if (text && out.t - c.since > 1200 && out.t - c.saidAt > 6000) { c.saidAt = out.t; coach.say(`${text.replace(/[.!]$/, '')}.`, 'essential'); }
   };
-  const size = Math.min(innerWidth * 0.84, innerHeight * 0.6);
+  const size = Math.min(innerWidth * 0.84, innerHeight * 0.48);
   return (
     <CameraStage boxing onOutput={onOutput} gassedButton={false} apiRef={apiRef} onPauseChange={(v) => { paused.current = v; if (!v) ready.hold(); }}>
       <div className="hud">

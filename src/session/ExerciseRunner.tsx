@@ -156,7 +156,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
     setGassed(`Stopped at ${at} ${info.name.toLowerCase()}`);
   };
 
-  const size = Math.min(innerWidth * 0.84, innerHeight * 0.6);
+  const size = Math.min(innerWidth * 0.84, innerHeight * 0.48);
   return (
     <CameraStage boxing={false} needFullBody onOutput={onOutput} onGassed={onGassed} onPauseChange={(v) => { paused.current = v; }} apiRef={apiRef}
       record={ctx.record ? { title: info.name } : null} messages={phase !== 'between'}>
