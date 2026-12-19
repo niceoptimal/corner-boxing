@@ -65,6 +65,8 @@ export interface MittCue {
   hitId?: number;
   offBy?: number;
   wrongHandAt?: number;
+  /** passed over because the next punch showed up first */
+  skipped?: boolean;
 }
 
 export interface AttackCue {
@@ -162,6 +164,14 @@ export class BotCombo {
   /** Provisional punch event (at impact). Returns the mitt it landed on, if any. */
   onImpact(ev: PunchEvent): MittCue | null {
     if (this.done) return null;
+    // Hooks can be reported later than the straight that followed them: give the skipped mitt its punch.
+    const late = this.cues.findIndex((c) => c.kind === 'mitt' && !!c.skipped && c.hand === ev.hand && Math.abs(ev.tPeak - c.at) < this.cfg.beatMs * 0.6);
+    if (late >= 0) {
+      const s = this.cues[late] as MittCue;
+      if (this.firstFlaw && this.firstFlaw === s.reason) this.firstFlaw = null;
+      s.skipped = false; s.grade = undefined; s.reason = undefined;
+      return this.land(s, late, ev, false);
+    }
     const idx = this.cues.findIndex((c) => !c.grade);
     if (idx < 0) return null;
     const c = this.cues[idx];
@@ -177,6 +187,7 @@ export class BotCombo {
         const mitts = this.cues.filter((x) => x.kind === 'mitt').length;
         const doubt = mitts >= 3 && !this.cues.some((x) => x.grade === 'unclear');
         this.resolve(c, doubt ? 'unclear' : 'miss', t, doubt ? `didn’t see the ${c.token.num}` : `missed the ${c.token.num}`);
+        c.skipped = true;
         return this.land(n, idx + 1, ev);
       }
       c.wrongHandAt = t;
@@ -186,7 +197,7 @@ export class BotCombo {
     return this.land(c, idx, ev);
   }
 
-  private land(c: MittCue, idx: number, ev: PunchEvent): MittCue {
+  private land(c: MittCue, idx: number, ev: PunchEvent, follow = true): MittCue {
     const t = ev.tPeak;
     const tok = c.token;
     const p = ev.probs?.[tok.base] ?? (ev.base === tok.base ? 1 : 0);
@@ -206,6 +217,7 @@ export class BotCombo {
       c.offBy = off;
     }
     c.hitId = ev.id;
+    if (!follow) return c;
     // The bot follows your start, then holds its rhythm.
     // Later on he still gives a little when you're behind, so small delays don't add up to a miss.
     const shift = !this.shifted ? t - c.at : Math.max(0, t - c.at) * 0.5;

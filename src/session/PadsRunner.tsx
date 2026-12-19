@@ -144,10 +144,10 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
 
   const call = (now: number) => {
     const lvl = ctx.level;
-    const c = { ...bcfg.current, beatMs: Math.round(bcfg.current.beatMs * flow.tempo * (closing.current ? 0.88 : 1)) };
+    const c = { ...bcfg.current, beatMs: Math.round(bcfg.current.beatMs * flow.tempo * (closing.current ? 0.88 : redo.current.n > 1 ? 1.2 : 1)) };
     buzzed.current = false;
     // Bot-initiated swing or feint between combos (not called out — read the tell).
-    if (!redo.current.combo && !fixed && !closing.current && kind.current === 'combo' && lvl >= 2 && !flow.noShows && rand() < pRef.current.incomingRate * 0.6) {
+    if (!redo.current.combo && !fixed && !closing.current && combosDone.current >= 2 && kind.current === 'combo' && lvl >= 2 && !flow.noShows && rand() < pRef.current.incomingRate * 0.6) {
       const feint = lvl >= 5 && rand() < 0.3;
       kind.current = feint ? 'feint' : 'surprise';
       setCombo(surpriseAttack(now, c, rand, feint));
@@ -161,7 +161,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     if (redo.current.combo) toks = redo.current.combo;
     else if (cfg.combos?.length) toks = parseCombo(cfg.combos[fixedIdx.current++ % cfg.combos.length]);
     else if (closing.current) toks = picker.finisher(lvl);
-    else if (lvl >= 3 && rand() < pRef.current.incomingRate * 0.7) toks = picker.defense();
+    else if (lvl >= 3 && combosDone.current >= 3 && rand() < pRef.current.incomingRate * 0.7) toks = picker.defense(); // hands first, then the head
     else toks = picker.next(level, cfg.weights ?? {}, lvl >= 4);
     kind.current = 'combo';
     const spoken = callText(toks, settings.callStyle, settings.stance);

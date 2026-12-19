@@ -18,7 +18,7 @@ import { ExerciseRunner } from './ExerciseRunner';
 import { RopeRunner } from './RopeRunner';
 import { CooldownRunner } from './CooldownRunner';
 import { Summary } from './Summary';
-import { Live, useTick, type SessionCtx } from './common';
+import { capital, Live, useTick, type SessionCtx } from './common';
 import { keepAwake } from '../lib/wakeLock';
 
 const BETWEEN_SEC = 12;
@@ -46,7 +46,7 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
 
   const save = async () => {
     const dur = startedAt.current ? Math.round((Date.now() - startedAt.current) / 1000) : 0;
-    const notes = metrics.m.gassed.map((g) => `${g.block}: stopped at ${g.at}, recovered, and the rest was eased.`);
+    const notes = metrics.m.gassed.map((g) => `${capital(g.block)}: stopped at ${g.at}, recovered, and the rest was eased.`);
     const id = await finishSession({ date: startedAt.current || Date.now(), type, title, durationSec: dur, metrics: metrics.m, notes, level }, { adapt: type !== 'timer' });
     return { dur, notes, saved: id !== null };
   };
