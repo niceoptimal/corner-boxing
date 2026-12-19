@@ -67,6 +67,8 @@
   .s-call { --fs: min(21vh, calc(58vw / var(--w))); flex-wrap: nowrap; }
   .s-fb { font-size: min(8vw, 15vh); }
   .s-panel { flex-direction: row; width: min(760px, 100%); gap: 22px; }
+  .stage.pip .s-panel { width: min(760px, 100% - 250px); padding: 12px 14px; gap: 12px; }
+  .stage.pip .s-panel .s-count { font-size: 24vh; min-width: 2em; }
   .s-panel .s-count { min-width: 2.2em; font-size: 30vh; }
   .s-ready .s-count { font-size: 60vh; }
   .s-recover { display: grid; grid-template-columns: auto 1fr; grid-auto-rows: min-content; align-content: center; justify-items: start; text-align: left; column-gap: 40px; }
