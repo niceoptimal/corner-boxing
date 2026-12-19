@@ -46,8 +46,14 @@ describe('3D quality governor', () => {
   });
   it('recognises a screen capped at 30 fps (Low Power Mode) and returns to a sharp picture', () => {
     const g = new QualityGovernor();
-    run(g, 90, () => ({ gap: 1000 / 30, fps: 40 }));
+    run(g, 120, () => ({ gap: 1000 / 30, fps: 40 }));
     expect(g.level).toBe(0);
+  });
+  it('does not mistake a badly overloaded phone for a capped screen', () => {
+    const g = new QualityGovernor();
+    const a = run(g, 100, () => ({ gap: 90, fps: 30 }));
+    run(g, 30, () => ({ gap: 60, fps: 30 }), a.now);
+    expect(g.level).toBeGreaterThanOrEqual(2);
   });
   it('never exceeds the ceiling set when tracking shares the main thread', () => {
     const g = new QualityGovernor(); g.best = 2;

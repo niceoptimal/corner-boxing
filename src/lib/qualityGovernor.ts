@@ -95,7 +95,9 @@ export class QualityGovernor {
     this.before = null;
     if (gained) return false;
     this.hold = SETTLE;
-    if (b.why === 'frames') { this.normalGap = Math.max(this.normalGap, avg); this.level = this.best; } else this.level = Math.min(2, this.levels.length - 1);
+    // A steady 30 fps is most likely the screen's own cap: accept it, so quality can climb from here.
+    if (b.why === 'frames') this.normalGap = Math.max(this.normalGap, Math.min(avg, 34));
+    this.level = Math.min(2, this.levels.length - 1);
     return true;
   }
 }
