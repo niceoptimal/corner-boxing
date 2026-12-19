@@ -1,31 +1,35 @@
 import { useState } from 'react';
 import { useStore } from '../app/store';
-import { params } from '../engine/adaptive';
-import { WorkoutRunner } from '../session/WorkoutRunner';
-import { Page, Seg, Toggle } from '../ui/components';
-import { Demo3D } from '../ui/Demo3D';
-import { useCoachData } from './useCoachData';
+import { params, type Block } from '../engine/adaptive';
+import { useCoachData } from '../data/coachData';
+import { Page, Row, Seg, Toggle } from '../ui/components';
+import type { DemoMove } from '../ui/StickFigure';
+import { Live } from './Live';
+import { Demo3D, WorkoutRunner } from './lazy';
+
+// Outside the component: a new array on every render would restart the 3D scene each time.
+const MOVES: DemoMove[] = ['jab', 'cross', 'slipLeft', 'leadHook', 'rearUppercut', 'roll'];
 
 export function Shadow() {
   const { back, settings } = useStore();
   const data = useCoachData();
-  const p = params(data.difficulty.level);
+  const level = data.difficulty.level, p = params(level);
   const [rounds, setRounds] = useState(3);
   const [roundSec, setRoundSec] = useState<number | null>(null);
-  const [record, setRecord] = useState(false);
-  const [running, setRunning] = useState(false);
+  const [record, setRecord] = useState(settings.recordDrills);
+  const [run, setRun] = useState<{ blocks: Block[]; level: number } | null>(null);
   const rs = roundSec ?? p.roundSec;
-  if (running) return <WorkoutRunner blocks={[{ kind: 'shadow', title: 'Shadowboxing', rounds, roundSec: rs, restSec: p.restSec }]} level={data.difficulty.level} title="Shadowboxing" type="shadow" weakPoints={data.weak} record={record} onExit={back} />;
+  if (run) return <Live onLeave={back}><WorkoutRunner blocks={run.blocks} level={run.level} title="Shadowboxing" type="shadow" weakPoints={data.weak} record={record} onExit={back} /></Live>;
+  const total = Math.round((rounds * rs + (rounds - 1) * p.restSec) / 60);
   return (
-    <Page title="Shadowboxing">
-      <div className="mode-hero"><Demo3D compact moves={['jab', 'cross', 'slipLeft', 'leadHook', 'rearUppercut', 'roll']} southpaw={settings.stance === 'southpaw'} height={240} /></div>
-      <p>Free rounds. Live punch count and guard warnings, occasional calls from the coach, and a report after every round.</p>
+    <Page title="Shadowboxing" footer={<button className="btn primary big block" onClick={() => setRun({ level, blocks: [{ kind: 'shadow', title: 'Shadowboxing', rounds, roundSec: rs, restSec: p.restSec }] })}>Start · {total} min</button>}>
+      <div className="mode-hero"><Demo3D compact moves={MOVES} southpaw={settings.stance === 'southpaw'} height={240} /></div>
+      <p className="lead">Box freely. The coach counts your punches, warns you when your guard drops and throws in a call now and then. You get a report after every round.</p>
       <div className="card">
-        <div className="setting"><div className="label"><b>Rounds</b></div><Seg value={rounds} options={[1, 2, 3, 4, 6].map((n) => ({ v: n, l: String(n) }))} onChange={setRounds} /></div>
-        <div className="setting"><div className="label"><b>Round length</b></div><Seg value={rs} options={[120, 180].map((n) => ({ v: n, l: `${n / 60} min` }))} onChange={setRoundSec} /></div>
-        <div className="setting"><div className="label"><b>Record</b><span>Video + skeleton, on device</span></div><Toggle on={record} onChange={setRecord} /></div>
+        <Row stack label="Rounds"><Seg label="Rounds" value={rounds} options={[1, 2, 3, 4, 6].map((n) => ({ v: n, l: String(n) }))} onChange={setRounds} /></Row>
+        <Row stack label="Round length" hint={`${p.restSec} s rest between rounds`}><Seg label="Round length" value={rs} options={[120, 180].map((n) => ({ v: n, l: `${n / 60} min` }))} onChange={setRoundSec} /></Row>
+        <Row label="Record" hint="Video and skeleton, on this phone only"><Toggle label="Record" on={record} onChange={setRecord} /></Row>
       </div>
-      <button className="btn primary big block" style={{ marginTop: 16 }} onClick={() => setRunning(true)}>Start</button>
     </Page>
   );
 }

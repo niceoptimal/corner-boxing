@@ -42,10 +42,24 @@ class CornerDB extends Dexie {
 
 export const db = new CornerDB();
 
+// ---------- Change notifications ----------
+// Screens stay mounted while others are on top of them, so they need to know when data moved on.
+let version = 0;
+const listeners = new Set<() => void>();
+export const dataVersion = () => version;
+export const onDataChange = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+/** Call after writing sessions or coach data directly to a table. */
+export function dataChanged() { version++; for (const fn of listeners) fn(); }
+/** Keys that only their own screen reads: no need to refresh anything else. */
+const QUIET = new Set(['settings', 'timerCfg', 'conditioningCfg', 'calibration']);
+
 export async function getKV<T>(key: string, fallback: T): Promise<T> {
   try {
     const r = await db.kv.get(key);
     return r ? (r.value as T) : fallback;
   } catch { return fallback; }
 }
-export async function setKV<T>(key: string, value: T) { await db.kv.put({ key, value }); }
+export async function setKV<T>(key: string, value: T) {
+  await db.kv.put({ key, value });
+  if (!QUIET.has(key)) dataChanged();
+}

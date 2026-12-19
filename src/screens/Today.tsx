@@ -1,13 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Crosshair, Dumbbell, Footprints, Hand, Shuffle, Sparkles, Swords, Target, Wind, type LucideIcon } from 'lucide-react';
+import { Check, Crosshair, Dumbbell, Footprints, Hand, Shuffle, Swords, Target, Wind, type LucideIcon } from 'lucide-react';
 import { useStore } from '../app/store';
-import { blockMinutes, generateWorkout } from '../engine/adaptive';
+import { blockMinutes, generateWorkout, type WorkoutPlan } from '../engine/adaptive';
 import { EXERCISES } from '../engine/repCounters';
-import { WorkoutRunner } from '../session/WorkoutRunner';
-import { Page, Seg, Toggle } from '../ui/components';
-import { useCoachData } from './useCoachData';
+import { useCoachData } from '../data/coachData';
+import { sameDay } from '../data/progress';
+import { Page, Row, Seg, Toggle, plural } from '../ui/components';
+import { toast } from '../ui/sheet';
+import { Live } from './Live';
+import { WorkoutRunner } from './lazy';
+import { weakName } from './progressStats';
 
-type Block = ReturnType<typeof generateWorkout>['blocks'][number];
+type Block = WorkoutPlan['blocks'][number];
 const KIND: Record<Block['kind'], { icon: LucideIcon; label: string; color: string }> = {
   rope: { icon: Footprints, label: 'Warm-up', color: 'var(--info)' },
   drill: { icon: Target, label: 'Drill', color: 'var(--accent)' },
@@ -17,71 +21,72 @@ const KIND: Record<Block['kind'], { icon: LucideIcon; label: string; color: stri
   cooldown: { icon: Wind, label: 'Cool-down', color: 'var(--good)' },
 };
 
+// The plan belongs to the day: leaving and coming back shows the same one, unless you shuffle it.
+const dayNo = () => { const n = new Date(); return n.getFullYear() * 10000 + (n.getMonth() + 1) * 100 + n.getDate(); };
+const readSeed = () => { try { const p = JSON.parse(localStorage.getItem('corner.plan') ?? 'null'); if (p?.day === dayNo() && Number.isFinite(p.seed)) return p.seed as number; } catch { /* storage blocked */ } return dayNo(); };
+const exercisesOf = (p: WorkoutPlan) => p.blocks.flatMap((b) => (b.kind === 'conditioning' ? b.items.map((i) => i.id) : [])).sort().join();
+
 export function Today() {
   const { settings, updateSettings, back } = useStore();
   const data = useCoachData();
-  const [seed, setSeed] = useState(() => Date.now());
+  const [seed, setSeed] = useState(readSeed);
   const [running, setRunning] = useState(false);
-  const [record, setRecord] = useState(settings.recordDrills);
-  const plan = useMemo(() => generateWorkout({ minutes: settings.sessionMinutes, level: data.difficulty.level, skills: data.skills, weakPoints: data.weak, seed }),
-    [settings.sessionMinutes, data, seed]);
-  if (running) return <WorkoutRunner blocks={plan.blocks} level={plan.level} title="Today’s workout" type="workout" weakPoints={data.weak} record={record} onExit={back} />;
+  const build = (sd: number) => generateWorkout({ minutes: settings.sessionMinutes, level: data.difficulty.level, skills: data.skills, weakPoints: data.weak, seed: sd });
+  const plan = useMemo(() => build(seed), [settings.sessionMinutes, data.difficulty, data.skills, data.weak, seed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What was started is what gets finished, even when the results refresh the data mid-summary.
+  const [run, setRun] = useState<WorkoutPlan | null>(null);
+  if (running && run) return <Live what="workout" onLeave={back}><WorkoutRunner blocks={run.blocks} level={run.level} title="Today’s workout" type="workout" weakPoints={data.weak} record={settings.recordDrills} onExit={back} /></Live>;
+
+  const shuffle = () => {
+    const was = exercisesOf(plan);
+    let sd = Date.now() % 1_000_000_000;
+    for (let i = 0; i < 12 && exercisesOf(build(sd)) === was; i++) sd += 7919;
+    try { localStorage.setItem('corner.plan', JSON.stringify({ day: dayNo(), seed: sd })); } catch { /* storage blocked */ }
+    setSeed(sd);
+    toast('New conditioning exercises');
+  };
+  const done = data.sessions.some((s) => s.type === 'workout' && sameDay(s.date, Date.now()));
+  const focus = data.weak.slice(0, 3).map((w) => weakName(w.id, w.label));
   return (
-    <Page title="Today’s workout">
-      <div className="card summary-strip">
-        <div><div className="v num">{plan.estMinutes}</div><div className="k">minutes</div></div>
-        <div><div className="v num">{plan.blocks.length}</div><div className="k">blocks</div></div>
-        <div><div className="v num">{plan.level.toFixed(1)}</div><div className="k">level</div></div>
-      </div>
-      <Seg value={settings.sessionMinutes} options={[30, 35, 40, 45].map((m) => ({ v: m as 30, l: `${m} min` }))} onChange={(v) => updateSettings({ sessionMinutes: v })} />
-      {plan.focus.length > 0 && (
-        <div className="card tight focus-card">
-          <span className="icon-tile"><Sparkles size={18} /></span>
-          <div className="grow">
-            <div className="eyebrow accent">Built around your weak points</div>
-            <div style={{ fontWeight: 600, marginTop: 3 }}>{plan.focus.join(' · ')}</div>
-          </div>
-        </div>
-      )}
-      <div className="section-title"><h2>The plan</h2></div>
-      <div className="timeline">
+    <Page title="Today’s workout" footer={<button className="btn primary big block" onClick={() => { setRun(plan); setRunning(true); }}>{done ? 'Go again' : 'Start workout'}</button>}>
+      {done && <div className="card tight note-card good-note"><Check size={18} className="ic" /><div>You’ve already done today’s workout. Going again is fine, so is resting.</div></div>}
+      <Seg label="Workout length" value={settings.sessionMinutes} options={([30, 35, 40, 45] as const).map((m) => ({ v: m, l: `${m} min` }))} onChange={(v) => updateSettings({ sessionMinutes: v })} />
+      <p className="lead">{focus.length
+        ? <>Built around what needs work: <b>{focus.join(', ')}</b>.</>
+        : 'A balanced session while the coach gets to know you. After a few, it starts targeting your weak points.'}</p>
+      <div className="section-title"><h2>The plan</h2><span className="muted small num">{plural(plan.blocks.length, 'block')} · about {plan.estMinutes} min</span></div>
+      <ol className="timeline">
         {plan.blocks.map((b, i) => {
           const k = KIND[b.kind];
           return (
-            <div key={i} className="tl-item">
+            <li key={i} className="tl-item">
               <div className="tl-rail"><span className="tl-dot" style={{ color: k.color }}><k.icon size={18} strokeWidth={2.2} /></span></div>
-              <div className="card tight tl-card">
-                <div className="row" style={{ alignItems: 'baseline' }}>
-                  <div className="grow"><div className="eyebrow" style={{ color: k.color }}>{k.label}</div><div className="tl-title">{b.title}</div></div>
+              <div className="tl-card">
+                <div className="row top">
+                  <div className="grow"><div className="tl-kind">{k.label}</div><div className="tl-title">{b.title}</div></div>
+                  {b.kind === 'conditioning' && <button className="mini-btn" onClick={shuffle}><Shuffle size={15} /> Swap</button>}
                   <span className="tl-min num">{Math.max(1, Math.round(blockMinutes(b)))}<small>min</small></span>
                 </div>
-                <div className="small muted" style={{ marginTop: 4, lineHeight: 1.45 }}>{describe(b)}</div>
+                <div className="small muted">{describe(b)}</div>
               </div>
-            </div>
+            </li>
           );
         })}
+      </ol>
+      <div className="card">
+        <Row label="Record the session" hint="Video and skeleton, saved on this phone only"><Toggle label="Record the session" on={settings.recordDrills} onChange={(v) => updateSettings({ recordDrills: v })} /></Row>
       </div>
-      <div className="card tight" style={{ marginTop: 14 }}>
-        <div className="setting"><div className="label"><b>Record drills</b><span>Saved on this phone only</span></div><Toggle on={record} onChange={setRecord} /></div>
-      </div>
-      <div className="card tight note-card" style={{ marginTop: 10 }}>
-        <Hand size={18} className="ic" />
-        <div>Hands-free: hold both hands above your head for 2 s if you’re gassed. Step out of frame for 3 s to pause.</div>
-      </div>
-      <div className="sticky-cta row">
-        <button className="btn" style={{ padding: '18px' }} aria-label="Shuffle plan" onClick={() => setSeed(Date.now())}><Shuffle size={20} /></button>
-        <button className="btn primary big grow" onClick={() => setRunning(true)}>Start workout</button>
-      </div>
+      <div className="card tight note-card"><Hand size={18} className="ic" /><div><b>No need to touch the phone.</b> Step out of view for 3 seconds to pause. Worn out? Hold both hands above your head for 2 seconds and the coach gives you a break.</div></div>
     </Page>
   );
 }
 
+const mins = (s: number) => (s % 60 ? `${s} s` : `${s / 60} min`);
 function describe(b: Block): string {
   switch (b.kind) {
-    case 'rope': return `${b.intervals} × ${b.workSec} s skipping, ${b.restSec} s rest`;
-    case 'drill': return b.drill.criteria + (b.drill.why ? `. ${b.drill.why[0].toUpperCase()}${b.drill.why.slice(1)}` : '');
-    case 'pads': return `${b.rounds} × ${b.roundSec / 60} min rounds, ${b.restSec} s rest`;
-    case 'shadow': return `${b.rounds} × ${b.roundSec / 60} min rounds, ${b.restSec} s rest`;
+    case 'rope': return `${b.intervals} × ${b.workSec} s skipping, ${b.restSec} s rest. No rope? Bounce on your toes.`;
+    case 'drill': return `${b.drill.criteria}.`;
+    case 'pads': case 'shadow': return `${b.rounds} × ${mins(b.roundSec)}, ${b.restSec} s rest`;
     case 'conditioning': return b.items.map((i) => `${EXERCISES[i.id].name} ${i.target}${i.id === 'plank' ? ' s' : ''}`).join(' · ');
     case 'cooldown': return b.stretches.map((s) => s.name).join(' · ');
   }

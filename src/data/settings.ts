@@ -15,6 +15,8 @@ export interface Settings {
   sessionMinutes: 30 | 35 | 40 | 45;
   recordDrills: boolean;
   onboarded: boolean;
+  /** sessions per week the user is aiming for, 1..7 */
+  weeklyGoal: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionMinutes: 35,
   recordDrills: false,
   onboarded: false,
+  weeklyGoal: 3,
 };
 
 export function distance(m: number, units: Settings['units']): string {

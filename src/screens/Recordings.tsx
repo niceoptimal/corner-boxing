@@ -1,104 +1,152 @@
-import { ChevronLeft, Video } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Flag, Pause, Play, Share2, SkipBack, SkipForward, Trash2, Video } from 'lucide-react';
 import { db, type RecordingRecord } from '../data/db';
 import { BONES } from '../engine/landmarks';
-import { Empty, Page, fmtDate, fmtTime } from '../ui/components';
+import { shareBlob } from '../lib/shareFile';
+import { Empty, Page, fmtDate, fmtTime, plural } from '../ui/components';
+import { useScreen } from '../ui/screen';
+import { askSheet, toast } from '../ui/sheet';
+
+type Item = Pick<RecordingRecord, 'id' | 'date' | 'title' | 'size' | 'durationMs'> & { flags: number };
+const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(b >= 1e8 ? 0 : 1)} MB`);
+const ext = (mime: string) => (/webm/.test(mime) ? 'webm' : 'mp4');
+
+async function confirmDelete(id: number): Promise<boolean> {
+  const a = await askSheet({ title: 'Delete this recording?', body: <p>The video is only on this phone, so this can’t be undone.</p>, actions: [{ value: 'yes', label: 'Delete recording', tone: 'danger' }] });
+  if (!a) return false;
+  try { await db.recordings.delete(id); toast('Recording deleted'); return true; } catch { toast('Couldn’t delete it. Try again.', 'bad'); return false; }
+}
 
 export function Recordings() {
-  const [list, setList] = useState<Omit<RecordingRecord, 'blob'>[]>([]);
-  const [usage, setUsage] = useState<{ used: number; quota: number } | null>(null);
+  const [list, setList] = useState<Item[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [free, setFree] = useState<number | null>(null);
   const [open, setOpen] = useState<RecordingRecord | null>(null);
-  const load = async () => {
-    const all = await db.recordings.orderBy('date').reverse().toArray();
-    setList(all.map(({ blob, ...r }) => { void blob; return r; }));
-    const est = await navigator.storage?.estimate?.();
-    if (est) setUsage({ used: est.usage ?? 0, quota: est.quota ?? 0 });
+  const load = useCallback(async () => {
+    try {
+      // One at a time: holding every skeleton track in memory at once could take hundreds of MB.
+      const out: Item[] = [];
+      await db.recordings.orderBy('date').reverse().each((r) => { out.push({ id: r.id, date: r.date, title: r.title, size: r.size, durationMs: r.durationMs, flags: r.flags?.length ?? 0 }); });
+      setList(out);
+    } catch (e) { console.error(e); setFailed(true); }
+    const est = await navigator.storage?.estimate?.().catch(() => null);
+    if (est?.quota) setFree(Math.max(0, est.quota - (est.usage ?? 0)));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const show = async (id: number) => {
+    const r = await db.recordings.get(id).catch(() => undefined);
+    if (r?.blob) setOpen(r); else toast('This recording can’t be opened', 'bad');
   };
-  useEffect(() => { load(); navigator.storage?.persist?.(); }, []);
-  if (open) return <Player rec={open} onClose={() => setOpen(null)} />;
-  const total = list.reduce((a, r) => a + r.size, 0);
+  if (open) return <Player rec={open} onClose={() => setOpen(null)} onDelete={async () => { if (await confirmDelete(open.id!)) { setOpen(null); load(); } }} />;
+  const total = list?.reduce((a, r) => a + r.size, 0) ?? 0;
   return (
     <Page title="Recordings">
-      <div className="card tight" style={{ marginBottom: 12 }}>
-        <div className="row" style={{ alignItems: 'baseline', gap: 10 }}><b className="grow">Storage</b><span className="small" style={{ whiteSpace: 'nowrap' }}>{mb(total)} in recordings</span></div>
-        {usage && <div className="small muted" style={{ marginTop: 2 }}>{mb(usage.used)} of {mb(usage.quota)} available space used</div>}
-        {usage && <div className="bar" style={{ marginTop: 8 }}><i style={{ width: `${Math.min(100, (usage.used / Math.max(1, usage.quota)) * 100)}%` }} /></div>}
-        <div className="small muted" style={{ marginTop: 6 }}>Recordings stay on this phone. Turn on “Record” before a pad, shadow or workout session.</div>
-      </div>
-      {!list.length && <Empty icon={<Video size={30} />} title="No recordings">Switch on “Record” before a session to review it here with your skeleton and flagged moments.</Empty>}
-      {list.map((r) => (
-        <div key={r.id} className="card tight row" style={{ marginBottom: 8 }}>
-          <button className="grow" style={{ background: 'none', border: 0, textAlign: 'left', cursor: 'pointer' }} onClick={async () => setOpen((await db.recordings.get(r.id!))!)}>
-            <b>{r.title}</b><div className="small muted">{fmtDate(r.date)} · {fmtTime(r.durationMs / 1000)} · {mb(r.size)} · {r.flags.length} flags</div>
-          </button>
-          <button className="btn danger" onClick={async () => { if (confirm('Delete this recording? This can’t be undone.')) { await db.recordings.delete(r.id!); load(); } }}>Delete</button>
+      {failed && <Empty icon={<Video size={30} />} title="Couldn’t read your recordings">Close the app fully and open it again.</Empty>}
+      {list?.length === 0 && <Empty icon={<Video size={30} />} title="No recordings yet">Switch on “Record” before pads, shadowboxing or a workout. You’ll get the video here with your skeleton drawn on it and every fault marked.</Empty>}
+      {!!list?.length && (<>
+        <p className="small muted">{plural(list.length, 'recording')}, {mb(total)}. They stay on this phone{free !== null ? `, which has about ${mb(free)} left for the app` : ''}.</p>
+        <div className="card list">
+          {list.map((r) => (
+            <div key={r.id} className="list-pair">
+              <button className="list-row" onClick={() => show(r.id!)}>
+                <span className="icon-tile plain"><Play size={16} fill="currentColor" /></span>
+                <span className="grow"><b className="clip">{r.title}</b><span className="small muted">{fmtDate(r.date)} · {fmtTime(r.durationMs / 1000)} · {r.flags ? plural(r.flags, 'fault') : 'no faults'} · {mb(r.size)}</span></span>
+                <ChevronRight size={18} className="chev" />
+              </button>
+              <button className="row-del" aria-label={`Delete ${r.title}, ${fmtDate(r.date)}`} onClick={async () => { if (await confirmDelete(r.id!)) load(); }}><Trash2 size={18} /></button>
+            </div>
+          ))}
         </div>
-      ))}
+      </>)}
     </Page>
   );
 }
 
-function Player({ rec, onClose }: { rec: RecordingRecord; onClose: () => void }) {
+function Player({ rec, onClose, onDelete }: { rec: RecordingRecord; onClose: () => void; onDelete: () => void }) {
   const v = useRef<HTMLVideoElement>(null), c = useRef<HTMLCanvasElement>(null);
-  const [url] = useState(() => URL.createObjectURL(rec.blob));
+  const [url, setUrl] = useState('');
   const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [bad, setBad] = useState(false);
   const [skeleton, setSkeleton] = useState(true);
-  const dur = rec.durationMs;
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  const [slow, setSlow] = useState(false);
+  const { setBack } = useScreen();
+  const dur = Math.max(1, rec.durationMs), flags = rec.flags ?? [], poses = rec.poses ?? [];
+  useEffect(() => { setBack(onClose); return () => setBack(null); }, [setBack, onClose]);
+  useEffect(() => { const u = URL.createObjectURL(rec.blob); setUrl(u); return () => URL.revokeObjectURL(u); }, [rec]);
+  useEffect(() => { if (v.current) v.current.playbackRate = slow ? 0.5 : 1; }, [slow, url]);
   useEffect(() => {
-    let raf = 0;
+    let raf = 0, shownT = -1e9, drawn = '';
     const draw = () => {
-      const video = v.current, cv = c.current;
-      if (video && cv) {
-        const ms = video.currentTime * 1000;
-        setT(ms);
-        const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
-        if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
-        const ctx = cv.getContext('2d')!;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-        const p = nearest(rec.poses, ms);
-        const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-        const s = Math.min(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
-        const flagNear = rec.flags.some((f) => Math.abs(f.t - ms) < 700);
-        if (skeleton && p && p.p.length) {
-          const P = (i: number) => ({ x: ox + (1 - p.p[i * 3]) * vw * s, y: oy + p.p[i * 3 + 1] * vh * s, v: p.p[i * 3 + 2] });
-          ctx.lineCap = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = flagNear ? '#ff3b3b' : '#22e07a';
-          for (const [a, b] of BONES) { const A = P(a), B = P(b); if (A.v < 0.4 || B.v < 0.4) continue; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); }
-        }
-      }
       raf = requestAnimationFrame(draw);
+      const video = v.current, cv = c.current;
+      if (!video || !cv) return;
+      const ms = video.currentTime * 1000;
+      if (Math.abs(ms - shownT) > 90) { shownT = ms; setT(ms); }
+      const W = cv.clientWidth, H = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+      const key = `${ms}|${W}|${H}|${video.videoWidth}`;
+      if (key === drawn) return; // paused: nothing to redraw
+      drawn = key;
+      if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+      const ctx = cv.getContext('2d')!;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+      const p = skeleton ? nearest(poses, ms) : null;
+      if (!p?.p.length) return;
+      const vw = video.videoWidth || 640, vh = video.videoHeight || 480, s = Math.min(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+      const P = (i: number) => ({ x: ox + (1 - p.p[i * 3]) * vw * s, y: oy + p.p[i * 3 + 1] * vh * s, v: p.p[i * 3 + 2] });
+      ctx.lineCap = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = flags.some((f) => Math.abs(f.t - ms) < 700) ? '#ff4646' : '#2ee68a';
+      for (const [a, b] of BONES) { const A = P(a), B = P(b); if (A.v < 0.4 || B.v < 0.4) continue; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); }
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [rec, skeleton]);
-  const seek = (ms: number) => { if (v.current) v.current.currentTime = Math.max(0, ms / 1000 - 1); };
-  const current = rec.flags.filter((f) => Math.abs(f.t - t) < 900);
+  }, [poses, flags, skeleton]);
+  const seek = (ms: number) => { if (v.current) { v.current.currentTime = Math.max(0, Math.min(dur - 50, ms)) / 1000; setT(Math.max(0, Math.min(dur, ms))); } };
+  const toggle = () => { const x = v.current; if (!x) return; if (x.paused) x.play().catch(() => setBad(true)); else x.pause(); };
+  // Arrive a second early, so you see how the fault happened.
+  const jump = (dir: 1 | -1) => {
+    const at = flags.map((f) => Math.max(0, f.t - 1000)).sort((a, b) => a - b);
+    const to = dir > 0 ? at.find((x) => x > t + 150) : [...at].reverse().find((x) => x < t - 600);
+    if (to !== undefined) seek(to);
+  };
+  const bar = (e: React.PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * dur); };
+  const current = flags.find((f) => Math.abs(f.t - t) < 900);
+  const share = async () => { try { if (await shareBlob(rec.blob, `corner-${new Date(rec.date).toISOString().slice(0, 10)}.${ext(rec.mime)}`) === 'saved') toast('Video saved'); } catch { toast('Couldn’t share the video', 'bad'); } };
   return (
-    <div className="stage">
-      <video ref={v} src={url} playsInline controls={false} style={{ transform: 'scaleX(-1)', objectFit: 'contain' }} onClick={() => (v.current?.paused ? v.current.play() : v.current?.pause())} />
-      <canvas ref={c} className="overlay" style={{ pointerEvents: 'none' }} />
-      {current.length > 0 && <div className="banner" style={{ fontSize: 28 }}>{current[0].label}</div>}
-      <div className="hud" style={{ pointerEvents: 'none' }}>
-        <div className="hud-top"><button className="back" aria-label="Back" onClick={onClose}><ChevronLeft size={22} /></button><button className="btn" onClick={() => setSkeleton(!skeleton)}>{skeleton ? 'Hide' : 'Show'} skeleton</button></div>
-        <div className="grow" />
-        <div className="pill" style={{ pointerEvents: 'auto' }}>
-          <div className="row"><button className="btn" onClick={() => (v.current?.paused ? v.current.play() : v.current?.pause())}>⏯</button><span className="num">{fmtTime(t / 1000)} / {fmtTime(dur / 1000)}</span></div>
-          <div style={{ position: 'relative', height: 34, marginTop: 8, background: '#222', borderRadius: 8 }}
-            onClick={(e) => { const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * dur + 1000); }}>
-            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(t / dur) * 100}%`, background: 'rgba(255,212,0,.35)', borderRadius: 8 }} />
-            {rec.flags.map((f, i) => <div key={i} title={f.label} style={{ position: 'absolute', left: `${(f.t / dur) * 100}%`, top: 4, bottom: 4, width: 4, background: 'var(--bad)', borderRadius: 2 }} />)}
-          </div>
-          <div className="small muted" style={{ marginTop: 6 }}>Red marks = auto-flagged moments (guard drops, flawed reps). Tap the bar to jump.</div>
+    <div className="stage player">
+      {url && <video ref={v} src={url} playsInline preload="auto" onClick={toggle} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} onError={() => setBad(true)} />}
+      <canvas ref={c} className="overlay" />
+      {bad && <div className="overlay-screen"><b>This video can’t be played here</b><span className="muted">The file may be damaged. You can still share it and open it somewhere else.</span></div>}
+      {current && !bad && <div className="player-flag" role="status"><Flag size={16} /> {current.label}</div>}
+      <div className="player-top">
+        <button className="icon-btn" aria-label="Back to recordings" onClick={onClose}><ChevronLeft size={22} /></button>
+        <div className="grow player-title"><b className="clip">{rec.title}</b><span className="small">{fmtDate(rec.date)}</span></div>
+        <button className="icon-btn" aria-label="Share video" onClick={share}><Share2 size={20} /></button>
+        <button className="icon-btn" aria-label="Delete recording" onClick={onDelete}><Trash2 size={20} /></button>
+      </div>
+      <div className="player-panel">
+        <div className="scrub" role="slider" tabIndex={0} aria-label="Position" aria-valuemin={0} aria-valuemax={Math.round(dur / 1000)} aria-valuenow={Math.round(t / 1000)} aria-valuetext={fmtTime(t / 1000)}
+          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); bar(e); }} onPointerMove={(e) => { if (e.buttons) bar(e); }}
+          onKeyDown={(e) => { const k = e.key === 'ArrowRight' ? 2000 : e.key === 'ArrowLeft' ? -2000 : 0; if (k) { e.preventDefault(); seek(t + k); } }}>
+          <div className="scrub-track"><i style={{ transform: `scaleX(${Math.min(1, t / dur)})` }} /></div>
+          {flags.map((f, i) => <span key={i} className="scrub-flag" style={{ left: `${Math.min(100, (f.t / dur) * 100)}%` }} />)}
+          <span className="scrub-knob" style={{ left: `${Math.min(100, (t / dur) * 100)}%` }} />
+        </div>
+        <div className="row between small num"><span>{fmtTime(t / 1000)}</span><span className="muted">{flags.length ? plural(flags.length, 'fault') : 'No faults marked'}</span><span>{fmtTime(dur / 1000)}</span></div>
+        <div className="player-controls">
+          <button className={`chip tap ${skeleton ? 'on' : ''}`} aria-pressed={skeleton} onClick={() => setSkeleton(!skeleton)}>Skeleton</button>
+          <button className="icon-btn" aria-label="Previous fault" disabled={!flags.length} onClick={() => jump(-1)}><SkipBack size={20} /></button>
+          <button className="play-btn" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>{playing ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}</button>
+          <button className="icon-btn" aria-label="Next fault" disabled={!flags.length} onClick={() => jump(1)}><SkipForward size={20} /></button>
+          <button className={`chip tap ${slow ? 'on' : ''}`} aria-pressed={slow} onClick={() => setSlow(!slow)}>Half speed</button>
         </div>
       </div>
     </div>
   );
 }
 
-function nearest(poses: RecordingRecord['poses'], ms: number) {
+export function nearest(poses: RecordingRecord['poses'], ms: number) {
   let lo = 0, hi = poses.length - 1;
   if (hi < 0) return null;
   while (lo < hi) { const m = (lo + hi) >> 1; if (poses[m].t < ms) lo = m + 1; else hi = m; }
-  return poses[lo];
+  return lo > 0 && ms - poses[lo - 1].t < poses[lo].t - ms ? poses[lo - 1] : poses[lo];
 }
-const mb = (b: number) => `${(b / 1024 / 1024).toFixed(b > 100 * 1024 * 1024 ? 0 : 1)} MB`;

@@ -1,45 +1,62 @@
-import { Smartphone } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Check, ChevronRight, Smartphone, Wind } from 'lucide-react';
 import { useStore } from '../app/store';
+import { blockMinutes, type Block } from '../engine/adaptive';
 import { EXERCISES, type ExerciseId } from '../engine/repCounters';
-import type { Block } from '../engine/adaptive';
-import { WorkoutRunner } from '../session/WorkoutRunner';
+import { getKV, setKV } from '../data/db';
+import { useCoachData } from '../data/coachData';
 import { Page, Seg } from '../ui/components';
-import { useCoachData } from './useCoachData';
+import { Live } from './Live';
+import { WorkoutRunner } from './lazy';
 
-const DEFAULTS: Record<ExerciseId, number> = { pushup: 15, squat: 20, burpee: 10, jumpingJack: 30, plank: 45, jumpRope: 0 };
+type Pick = Exclude<ExerciseId, 'jumpRope'>;
+const IDS: Pick[] = ['pushup', 'squat', 'burpee', 'jumpingJack', 'plank'];
+const OPTS: Record<Pick, number[]> = { pushup: [5, 10, 15, 20, 30], squat: [10, 15, 20, 30], burpee: [5, 10, 15, 20], jumpingJack: [20, 30, 50], plank: [30, 45, 60, 90] };
+const START: Record<Pick, number> = { pushup: 15, squat: 20, burpee: 10, jumpingJack: 30, plank: 45 };
+interface Saved { targets: Record<Pick, number>; chosen: Pick[] }
 
 export function Conditioning() {
   const { back } = useStore();
   const data = useCoachData();
-  const [targets, setTargets] = useState(DEFAULTS);
-  const [chosen, setChosen] = useState<ExerciseId[]>(['pushup', 'squat', 'burpee']);
+  const [cfg, setCfg] = useState<Saved>({ targets: START, chosen: ['pushup', 'squat', 'burpee'] });
   const [run, setRun] = useState<Block[] | null>(null);
-  if (run) return <WorkoutRunner blocks={run} level={data.difficulty.level} title="Conditioning" type="conditioning" onExit={back} />;
-  const toggle = (id: ExerciseId) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+  useEffect(() => {
+    let on = true;
+    getKV<Saved | null>('conditioningCfg', null).then((c) => {
+      if (!on || !c || !Array.isArray(c.chosen)) return;
+      const targets = Object.fromEntries(IDS.map((id) => [id, OPTS[id].includes(c.targets?.[id]) ? c.targets[id] : START[id]])) as Saved['targets'];
+      setCfg({ targets, chosen: IDS.filter((id) => c.chosen.includes(id)) });
+    });
+    return () => { on = false; };
+  }, []);
+  const set = (p: Partial<Saved>) => { const n = { ...cfg, ...p }; setCfg(n); setKV('conditioningCfg', n).catch(() => {}); };
+  if (run) return <Live onLeave={back}><WorkoutRunner blocks={run} level={data.difficulty.level} title={run[0].title} type="conditioning" onExit={back} /></Live>;
+  // Side-view and front-view exercises grouped, so the phone moves as little as possible.
+  const order = [...cfg.chosen].sort((a, b) => Number(EXERCISES[a].view === 'side') - Number(EXERCISES[b].view === 'side') || IDS.indexOf(a) - IDS.indexOf(b));
+  const block: Block = { kind: 'conditioning', title: 'Conditioning', items: order.map((id) => ({ id, target: cfg.targets[id] })) };
+  const moves = order.filter((id, i) => i > 0 && EXERCISES[id].view !== EXERCISES[order[i - 1]].view).length;
   return (
-    <Page title="Conditioning">
-      <p className="muted">Every rep is checked. Flawed reps don’t count — the coach tells you why and you go again. Hands above your head for 2 s if you’re gassed.</p>
+    <Page title="Conditioning" footer={<button className="btn primary big block" disabled={!order.length} onClick={() => setRun([block])}>{order.length ? `Start · about ${Math.max(1, Math.round(blockMinutes(block)))} min` : 'Choose an exercise'}</button>}>
+      <p className="lead">Only clean reps count. If one’s off, the coach says why and you do it again.</p>
       <div className="stack">
-        {(['pushup', 'squat', 'burpee', 'jumpingJack', 'plank'] as ExerciseId[]).map((id) => {
-          const e = EXERCISES[id];
-          const on = chosen.includes(id);
-          const opts = id === 'plank' ? [30, 45, 60, 90] : id === 'jumpingJack' ? [20, 30, 50] : id === 'burpee' ? [5, 10, 15, 20] : [10, 15, 20, 30];
+        {IDS.map((id) => {
+          const e = EXERCISES[id], on = cfg.chosen.includes(id);
           return (
-            <div key={id} className="card tight" style={{ borderColor: on ? 'var(--accent)' : undefined }}>
-              <div className="row"><button className={`toggle ${on ? 'on' : ''}`} onClick={() => toggle(id)} aria-label={e.name} /><b className="grow">{e.name}</b><span className="chip">{e.view} view</span></div>
-              {on && (<>
-                <div style={{ marginTop: 10 }}><Seg value={targets[id]} options={opts.map((n) => ({ v: n, l: id === 'plank' ? `${n}s` : String(n) }))} onChange={(v) => setTargets({ ...targets, [id]: v })} /></div>
-                <div className="small muted row" style={{ marginTop: 8, gap: 6 }}><Smartphone size={14} /> {e.placement}</div>
-              </>)}
-            </div>
+            <section key={id} className={`card pick-card ${on ? 'on' : ''}`}>
+              <button className="pick-head" role="checkbox" aria-checked={on} onClick={() => set({ chosen: on ? cfg.chosen.filter((x) => x !== id) : [...cfg.chosen, id] })}>
+                <span className="tick">{on && <Check size={16} strokeWidth={3.2} />}</span><b className="grow">{e.name}</b>
+                <span className="small muted num">{on ? `${cfg.targets[id]} ${id === 'plank' ? 's' : 'reps'}` : e.view === 'side' ? 'Phone at your side' : 'Phone in front'}</span>
+              </button>
+              {on && (<div className="pick-body">
+                <Seg label={`${e.name} target`} value={cfg.targets[id]} options={OPTS[id].map((n) => ({ v: n, l: id === 'plank' ? `${n} s` : String(n) }))} onChange={(v) => set({ targets: { ...cfg.targets, [id]: v } })} />
+                <div className="small muted place"><Smartphone size={15} /> <span>{e.placement}</span></div>
+              </div>)}
+            </section>
           );
         })}
       </div>
-      <div className="row" style={{ marginTop: 16 }}>
-        <button className="btn" onClick={() => setRun([{ kind: 'rope', title: 'Jump rope', intervals: 5, workSec: 60, restSec: 30 }])}>Rope intervals</button>
-        <button className="btn primary big grow" disabled={!chosen.length} onClick={() => setRun([{ kind: 'conditioning', title: 'Conditioning', items: chosen.map((id) => ({ id, target: targets[id] })) }])}>Start</button>
-      </div>
+      {moves > 0 && <p className="small muted">You’ll move the phone once. The coach tells you when.</p>}
+      <div className="card list"><button className="list-row" onClick={() => setRun([{ kind: 'rope', title: 'Jump rope', intervals: 5, workSec: 60, restSec: 30 }])}><span className="icon-tile plain"><Wind size={17} /></span><span className="grow"><b>Jump rope instead</b><span className="small muted">5 × 1 min, 30 s rest, jumps counted</span></span><ChevronRight size={18} className="chev" /></button></div>
     </Page>
   );
 }
