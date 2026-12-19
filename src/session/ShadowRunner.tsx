@@ -1,129 +1,180 @@
 // Shadowboxing rounds: round timer, occasional callouts, live punch count, guard warnings,
-// end-of-round report.
-import { useMemo, useRef, useState } from 'react';
+// end-of-round report. The coach talks like one: repeated mistakes get a correction, fixed ones
+// get a "better", and there's room to breathe in between.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { params } from '../engine/adaptive';
-import { pickCombo, rng, speakCombo } from '../engine/combos';
+import { callText, ComboPicker, rng } from '../engine/combos';
 import { RoundClock, type ClockEvent } from '../engine/roundClock';
 import { totalPunches } from '../engine/metrics';
 import type { TrackerOutput } from '../engine/tracker';
 import type { WeakPoint } from '../engine/skillModel';
 import { CameraStage, type StageApi } from './CameraStage';
-import { PunchReport, Recovery, metricsDelta, useInterval, type BlockResult, type SessionCtx } from './common';
+import { allowAutoPause, Feedback, GetReady, Live, metricsDelta, PunchReport, Recovery, TopBar, useFeedback, usePauseWhenHidden, useReady, useTick, type BlockResult, type SessionCtx } from './common';
+import { CorrectionCoach, flawShort, roundLine, vary } from './coachLines';
 import { fmtTime } from '../ui/components';
 
 const TIPS = [
-  'Double the jab, then move.', 'Work the body, then come upstairs.', 'Feints! Make them react.', 'Move your head after you punch.',
+  'Double the jab, then move.', 'Work the body, then come upstairs.', 'Feint first. Make him react.', 'Move your head after you punch.',
   'Step off at an angle.', 'Throw in threes.', 'Jab to the body, then the head.', 'Sit down on your punches.', 'Breathe out on every shot.',
-  'Pivot out after the hook.', 'Change levels.', 'Hands home, chin down.',
+  'Pivot out after the hook.', 'Change levels.', 'Hands home, chin down.', 'Stay on your toes.', 'Last punch, then out.', 'Picture him in front of you.',
 ];
+const LABEL: Record<string, string> = { jab: 'jab', cross: 'cross', leadHook: 'hook', rearHook: 'rear hook', leadUppercut: 'uppercut', rearUppercut: 'rear uppercut' };
 
 export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: SessionCtx; cfg: { rounds: number; roundSec: number; restSec: number }; weakPoints?: WeakPoint[]; onDone: (r: BlockResult) => void }) {
   const { settings } = useStore();
   const p = params(ctx.level, ctx.intensity);
-  const clock = useRef(new RoundClock({ ...cfg, warnSec: 10, readySec: 6 }));
+  const thresholds = useMemo(() => ({ guardReturnMs: p.guardReturnMs }), [p.guardReturnMs]);
+  const clock = useRef<RoundClock>(null as unknown as RoundClock);
+  clock.current ??= new RoundClock({ ...cfg, warnSec: 10, readySec: 5 });
   const rand = useMemo(() => rng(Date.now() & 0xffff), []);
-  const nextTipAt = useRef(performance.now() + 15000);
+  const picker = useMemo(() => new ComboPicker(rand, settings.stance), [rand, settings.stance]);
+  const corrections = useMemo(() => new CorrectionCoach(settings.verbosity, settings.stance), [settings.verbosity, settings.stance]);
+  const nextTipAt = useRef(Infinity);
+  const lastPunchAt = useRef(0);
   const lastT = useRef(0);
   const paused = useRef(false);
+  const apiRef = useRef<StageApi | null>(null);
   const snap = useRef(structuredClone(ctx.metrics.m));
   const finished = useRef(false);
   const [phase, setPhase] = useState(clock.current.phase);
-  const [, force] = useState(0);
-  const [warn, setWarn] = useState<string | null>(null);
-  const warnTimer = useRef(0);
+  const [fb, showFb] = useFeedback();
   const [report, setReport] = useState<ReturnType<typeof metricsDelta> | null>(null);
   const [gassed, setGassed] = useState<string | null>(null);
-  const [lastPunch, setLastPunch] = useState<string>('');
+  const gassedRef = useRef(false);
+  const lastPunch = useRef('');
+  const ready = useReady(ctx.coach);
+  const coach = ctx.coach;
+  usePauseWhenHidden(apiRef, coach, () => clock.current.phase === 'round' && !gassedRef.current && !finished.current);
+
+  useEffect(() => { coach.say(`Shadowboxing. ${cfg.rounds} round${cfg.rounds === 1 ? '' : 's'}. Step back and take your stance.`, 'essential'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const finish = (r: BlockResult) => { if (finished.current) return; finished.current = true; onDone(r); };
+  const tipGap = () => (settings.verbosity === 'chatty' ? 11000 : settings.verbosity === 'minimal' ? 35000 : 18000) + rand() * 8000;
 
   const handle = (evs: ClockEvent[]) => {
     for (const e of evs) {
-      if (e.type === 'countdown') ctx.coach.sfx.tick();
-      if (e.type === 'roundStart') { ctx.coach.sfx.bell(1); ctx.coach.say(`Round ${e.round}. Work!`, 'essential'); snap.current = structuredClone(ctx.metrics.m); setReport(null); nextTipAt.current = performance.now() + 12000; }
-      if (e.type === 'warning') { ctx.coach.sfx.clapper(); ctx.coach.say('Ten seconds!', 'normal'); }
+      const total = clock.current.cfg.rounds;
+      if (e.type === 'countdown') coach.count(e.n);
+      if (e.type === 'roundStart') {
+        coach.sfx.bell(1);
+        coach.say(e.round === total && total > 1 ? vary('last', ['Last round. Leave it all here.', 'Last round. Let’s go.']) : `Round ${e.round}. ${vary('start', ['Work.', 'Let’s go.', 'Start behind the jab.'])}`, 'essential', 'urgent');
+        snap.current = structuredClone(ctx.metrics.m); setReport(null);
+        lastPunch.current = '';
+        nextTipAt.current = performance.now() + 11000;
+      }
+      if (e.type === 'half') coach.say('Halfway.', 'normal');
+      if (e.type === 'warning') { coach.sfx.clapper(); coach.say(vary('ten', ['Ten seconds! Finish strong!', 'Ten seconds! Let your hands go!']), 'normal'); }
+      if (e.type === 'restWarning') coach.say('Ten seconds. Back in your stance.', 'essential');
       if (e.type === 'roundEnd') {
-        ctx.coach.sfx.bell(3); ctx.metrics.addRound();
+        coach.sfx.bell(3); ctx.metrics.addRound();
         const d = metricsDelta(snap.current, ctx.metrics.m);
         setReport(d);
-        ctx.coach.say(`Time. ${totalPunches(d)} punches. ${d.guardDrops ? `Guard dropped ${d.guardDrops} times.` : 'Guard stayed up.'}`, 'essential');
+        coach.say(roundLine(d, settings.stance, { last: e.round >= total }), 'essential', 'urgent');
       }
       if (e.type === 'done') finish({ gassed: false });
     }
-    setPhase(clock.current.phase);
+    if (evs.length) setPhase(clock.current.phase);
   };
 
-  useInterval((dt) => { if (paused.current || gassed) return; handle(clock.current.tick(dt)); force((n) => (n + 1) % 1000); }, 100);
+  useTick((dt) => { if (paused.current || gassedRef.current || finished.current || !ready.ok()) return; handle(clock.current.tick(dt)); });
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
+    apiRef.current = api;
+    const inRound = clock.current.phase === 'round';
+    allowAutoPause(api, inRound && !gassedRef.current && ready.ok());
     const now = out.t;
     const dt = lastT.current ? Math.min(200, now - lastT.current) : 0;
     lastT.current = now;
-    if (paused.current || gassed || clock.current.phase !== 'round') return;
+    if (paused.current || gassedRef.current || finished.current) return;
+    if (!ready.ok() || clock.current.phase === 'ready') {
+      if (ready.feed(out) === 'lost') clock.current.restartReady();
+      return;
+    }
+    if (!inRound) return;
     ctx.metrics.addActive(dt);
     if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false);
+    const closing = clock.current.remainingSec < 11; // the last ten seconds are for throwing
     for (const ev of out.punches) {
       ctx.metrics.addPunch(ev);
-      setLastPunch(ev.base === 'unclear' ? '?' : ev.base);
-      if (ev.verdict.status === 'flawed') { api.flag(ev.verdict.reason ?? 'flawed'); if (settings.verbosity !== 'minimal' && Math.random() < 0.35) ctx.coach.say(capital(ev.verdict.reason ?? ''), 'normal'); }
+      lastPunchAt.current = now;
+      lastPunch.current = ev.base === 'unclear' ? '' : `${ev.target === 'body' ? 'body ' : ''}${LABEL[ev.base]}`;
+      const say = closing ? null : corrections.onPunch(ev, now);
+      if (ev.verdict.status === 'flawed') api.flag(ev.verdict.reason ?? 'flawed');
+      if (say) {
+        coach.say(say, 'normal');
+        const good = ev.verdict.status === 'clean';
+        showFb(good ? 'Better!' : flawShort(ev.verdict.code, ev.hand, settings.stance) ?? say, good ? 'good' : 'bad', 2200);
+        nextTipAt.current = Math.max(nextTipAt.current, now + 6000);
+      }
     }
     if (out.guardDropped) {
       ctx.metrics.addGuardDrop(); api.flag('guard dropped');
-      ctx.coach.sfx.warn(); ctx.coach.say(out.form?.cue ?? 'Hands up!', 'essential');
-      setWarn(out.form?.cue ?? 'Hands up!'); clearTimeout(warnTimer.current); warnTimer.current = window.setTimeout(() => setWarn(null), 1500);
+      coach.sfx.warn(); showFb(out.form?.cue ?? 'Hands up!', 'bad', 1600);
+      const say = corrections.onGuardDrop(out.form?.cue, now);
+      if (say) coach.say(say, 'essential');
     }
-    if (now > nextTipAt.current) {
-      const gap = settings.verbosity === 'chatty' ? 12000 : settings.verbosity === 'minimal' ? 35000 : 20000;
-      nextTipAt.current = now + gap + rand() * 10000;
+    // Calls and tips: in a gap between flurries, never on top of another line.
+    if (now > nextTipAt.current && !closing && !coach.talking && (now - lastPunchAt.current > 700 || now > nextTipAt.current + 5000)) {
+      nextTipAt.current = now + tipGap();
       const r = rand();
-      if (r < 0.4) ctx.coach.say(speakCombo(pickCombo(p.comboLevel, rand), settings.callStyle, settings.stance), 'essential');
-      else if (r < 0.65 && weakPoints.length) ctx.coach.say(remind(weakPoints[Math.floor(rand() * Math.min(3, weakPoints.length))]), 'normal');
-      else ctx.coach.say(TIPS[Math.floor(rand() * TIPS.length)], 'normal');
+      if (r < 0.5 || settings.verbosity === 'minimal') {
+        const c = picker.next(p.comboLevel, {}, ctx.level >= 4);
+        coach.say(callText(c, settings.callStyle, settings.stance), 'essential');
+        showFb(callText(c, 'numbers', settings.stance).replace(/!$/, ''), 'accent', 2600);
+      } else if (r < 0.7 && weakPoints.length) coach.say(remind(weakPoints[Math.floor(rand() * Math.min(3, weakPoints.length))]), 'normal');
+      else coach.say(vary('tip', TIPS, rand), 'normal');
     }
   };
 
+  const onPause = (v: boolean) => { paused.current = v; if (!v) { ready.hold(); nextTipAt.current = performance.now() + 10000; } };
+
   const onGassed = () => {
-    if (gassed || finished.current) return;
+    if (gassedRef.current || finished.current) return;
     const at = `round ${Math.max(1, clock.current.round)}/${cfg.rounds}`;
     ctx.metrics.addGassed('shadow', at);
     ctx.setIntensity(Math.max(0.6, ctx.intensity * 0.8));
-    setGassed(`Gassed at ${at}`);
+    gassedRef.current = true;
+    setGassed(`Stopped at ${at}`);
   };
   const afterRecovery = () => {
-    setGassed(null);
+    setGassed(null); gassedRef.current = false;
     const c = clock.current;
-    if (c.phase === 'round') handle(c.endRoundNow());
-    if (c.round >= cfg.rounds - 1 || c.phase === 'done') { finish({ gassed: true }); return; }
-    c.setRounds(cfg.rounds - 1);
+    if (c.phase === 'done' || c.cfg.rounds - c.round <= 1) { finish({ gassed: true }); return; }
+    c.setRounds(c.cfg.rounds - 1);
+    c.restNow(6);
+    setReport(null); setPhase(c.phase);
+    coach.say('One round less. Easier pace now.', 'essential', 'urgent');
   };
 
   const c = clock.current;
-  const roundM = phase === 'round' ? metricsDelta(snap.current, ctx.metrics.m) : null;
+  const holding = !ready.ok();
+  const drops = () => Math.max(0, ctx.metrics.m.guardDrops - snap.current.guardDrops);
+  const count = () => Math.max(0, totalPunches(ctx.metrics.m) - totalPunches(snap.current));
   return (
-    <CameraStage boxing thresholds={{ guardReturnMs: p.guardReturnMs }} onOutput={onOutput} onGassed={onGassed} onPauseChange={(v) => { paused.current = v; }}
+    <CameraStage boxing thresholds={thresholds} onOutput={onOutput} onGassed={onGassed} onPauseChange={onPause} apiRef={apiRef}
       record={ctx.record ? { title: 'Shadowboxing' } : null} dim={phase !== 'round'}>
       <div className="hud">
-        <div className="hud-top">
-          <div className="pill"><div className="lbl">{phase === 'rest' ? 'Rest' : `Round ${Math.max(1, c.round)}/${c.cfg.rounds}`}</div><div className="big num">{fmtTime(c.remainingSec)}</div></div>
-          {roundM && <div className="pill" style={{ textAlign: 'right' }}><div className="lbl">Guard drops</div><div className="big num" style={{ color: roundM.guardDrops ? 'var(--bad)' : 'var(--good)' }}>{roundM.guardDrops}</div></div>}
-        </div>
+        {phase !== 'rest' && <TopBar label={`Round ${Math.max(1, c.round)}/${c.cfg.rounds}`} time={() => (c.phase === 'ready' ? cfg.roundSec : c.remainingSec)} warn={() => c.phase === 'round' && c.remainingSec <= 10}
+          statLabel="Guard drops" stat={drops} statClass={() => (drops() ? 'bad' : 'good')} />}
         <div className="hud-mid">
-          {phase === 'ready' && <div className="huge xl" style={{ color: 'var(--accent)' }}>{Math.ceil(c.remainingSec)}</div>}
-          {phase === 'round' && roundM && (<>
-            <div className="huge xl">{totalPunches(roundM)}</div>
-            <div className="callout" style={{ fontSize: 'min(5vh, 6vw)', opacity: 0.85 }}>punches {lastPunch && <span style={{ color: 'var(--accent)' }}>· {lastPunch}</span>}</div>
-          </>)}
-          {phase === 'rest' && report && (
-            <div className="glass-panel">
-              <div className="huge l" style={{ color: 'var(--good)' }}>{fmtTime(c.remainingSec)}</div>
-              <PunchReport m={report} title={`Round ${c.round} report`} />
+          {(phase === 'ready' || holding) && !gassed && <GetReady ready={ready} sec={phase === 'ready' ? () => c.remainingSec : undefined} />}
+          {phase === 'rest' && !holding && (
+            <div className="s-panel">
+              <Live className="s-count" get={() => fmtTime(c.remainingSec)} />
+              {report ? <PunchReport m={report} title={`Round ${c.round} of ${c.cfg.rounds} done`} /> : <div className="s-sub">Round {c.round + 1} next</div>}
             </div>
           )}
         </div>
       </div>
-      {warn && phase === 'round' && <div className="banner warn">{warn}</div>}
-      {gassed && <Recovery seconds={Math.round(60 / Math.max(0.6, ctx.intensity))} note={gassed} coach={ctx.coach} onDone={afterRecovery} />}
+      {phase === 'round' && !holding && (
+        <div className="s-low s-low-full">
+          <Feedback fb={fb} />
+          <Live className="s-num" get={count} />
+          <Live className="s-sub" get={() => lastPunch.current || 'punches'} />
+        </div>
+      )}
+      {gassed && <Recovery seconds={Math.round(60 / Math.max(0.6, ctx.intensity))} note={gassed} coach={coach} onDone={afterRecovery} />}
     </CameraStage>
   );
 }
@@ -135,6 +186,7 @@ function remind(w: WeakPoint): string {
   if (w.code === 'chinUp') return 'Chin down.';
   if (w.skill === 'headMovement') return 'Move your head!';
   if (w.skill === 'footwork') return 'Stay in your stance.';
-  return 'Clean technique.';
+  if (w.skill === 'guard') return 'Hands home between punches.';
+  if (w.skill === 'body') return 'Go downstairs.';
+  return 'Keep it clean.';
 }
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

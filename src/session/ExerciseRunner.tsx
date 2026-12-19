@@ -1,156 +1,202 @@
 // Conditioning: tracked reps with the redo rule (only clean reps count), plank hold timer,
 // placement instructions per exercise, and the gassed flow.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../app/store';
-import { EXERCISES, makeCounter, type ExerciseId, type RepCounter, PlankTimer } from '../engine/repCounters';
+import { EXERCISES, makeCounter, type ExerciseId, type RepCounter } from '../engine/repCounters';
 import type { TrackerOutput } from '../engine/tracker';
 import { CameraStage, type StageApi } from './CameraStage';
-import { Recovery, useInterval, type BlockResult, type SessionCtx } from './common';
+import { allowAutoPause, capital, Feedback, Live, Recovery, useFeedback, usePauseWhenHidden, useReady, useTick, useTimers, type BlockResult, type SessionCtx } from './common';
+import { vary } from './coachLines';
 import { distance } from '../data/settings';
 import { fmtTime, Ring } from '../ui/components';
 
 export interface ExerciseItem { id: ExerciseId; target: number }
-const SETUP_SEC = 15;
+/** Time to place the phone (first exercise) / to get your breath back (later ones). */
+const SETUP_SEC = 10, BREATHER_SEC = 15;
+/** Slow enough to count every rep out loud. */
+const COUNT_ALL: ExerciseId[] = ['pushup', 'squat', 'burpee'];
 
 export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: { ctx: SessionCtx; items: ExerciseItem[]; onDone: (r: BlockResult) => void; title?: string }) {
   const { settings } = useStore();
   const [idx, setIdx] = useState(0);
-  const [phase, setPhase] = useState<'setup' | 'work' | 'between'>('setup');
-  const [setupLeft, setSetupLeft] = useState(SETUP_SEC);
+  const [phase, setPhaseState] = useState<'setup' | 'work' | 'between'>('setup');
+  const phaseRef = useRef(phase);
+  const setPhase = (p: typeof phase) => { phaseRef.current = p; setPhaseState(p); };
+  const setupLeft = useRef(SETUP_SEC);
   const [count, setCount] = useState(0);
-  const [held, setHeld] = useState(0);
-  const [msg, setMsg] = useState<{ t: string; k: string } | null>(null);
+  const [fb, showFb] = useFeedback();
   const [cue, setCue] = useState<string | null>(null);
   const [gassed, setGassed] = useState<string | null>(null);
-  const counter = useRef<RepCounter>(makeCounter(items[0].id));
-  const scale = useRef(1);
-  const framedSince = useRef(0);
+  const gassedRef = useRef(false);
+  const counter = useRef<RepCounter>(null as unknown as RepCounter);
+  counter.current ??= makeCounter(items[0].id);
+  const held = useRef(0);
+  const scale = useRef(ctx.intensity < 1 ? 0.8 : 1);
   const paused = useRef(false);
   const anyGassed = useRef(false);
   const done = useRef(false);
-  const announced = useRef(-1);
+  const apiRef = useRef<StageApi | null>(null);
+  const cueRef = useRef({ text: null as string | null, since: 0, saidAt: -Infinity });
+  const flawSaidAt = useRef(-Infinity);
+  const later = useTimers();
+  const coach = ctx.coach;
   const item = items[idx];
   const info = EXERCISES[item.id];
-  const target = Math.max(info.kind === 'hold' ? 10 : 3, Math.round(item.target * scale.current));
+  const hold = info.kind === 'hold';
+  const target = Math.max(hold ? 10 : 3, Math.round(item.target * scale.current));
+  const ready = useReady(coach, { fullBody: true, minMs: 4000, found: null });
+  usePauseWhenHidden(apiRef, coach, () => phaseRef.current === 'work' && !gassedRef.current && !done.current);
 
-  if (announced.current !== idx) {
-    announced.current = idx;
-    setTimeout(() => ctx.coach.say(`${info.name}. ${target}${info.kind === 'hold' ? ' seconds' : ''}. ${info.placement}`, 'essential'), 50);
-  }
+  useEffect(() => {
+    // Same phone position as the exercise before? Then don't explain it again.
+    const moved = idx === 0 || EXERCISES[items[idx - 1].id].view !== info.view;
+    coach.say(`${info.name}. ${target}${hold ? ' seconds' : ''}. ${moved ? info.placement : 'Phone stays where it is. Catch your breath.'}`, 'essential');
+  }, [idx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const startWork = () => {
+    if (phaseRef.current !== 'setup') return;
+    ready.force();
     setPhase('work');
-    ctx.coach.sfx.go();
-    ctx.coach.say('Go!', 'essential', 'urgent');
+    coach.sfx.go();
+    coach.say(hold ? 'Into position. Go!' : 'Go!', 'essential', 'urgent');
   };
 
-  useInterval((dt) => {
-    if (phase !== 'setup' || paused.current || gassed) return;
-    setSetupLeft((s) => {
-      const n = s - dt / 1000;
-      if (Math.ceil(n) !== Math.ceil(s) && Math.ceil(n) <= 3 && Math.ceil(n) >= 1) ctx.coach.sfx.tick();
-      if (n <= 0) { startWork(); return 0; }
-      return n;
-    });
-  }, 200);
+  useTick((dt) => {
+    if (phaseRef.current !== 'setup' || paused.current || gassedRef.current || done.current) return;
+    const was = setupLeft.current;
+    // The last three seconds only run once you're in the picture and the coach has finished explaining.
+    if (was <= 3.05 && !ready.ok()) return;
+    const now = Math.max(0, was - dt / 1000);
+    setupLeft.current = now;
+    const n = Math.ceil(now);
+    if (n !== Math.ceil(was) && n <= 3 && n >= 1) coach.count(n);
+    if (now <= 0) startWork();
+  });
 
   const next = () => {
-    const ex = EXERCISES[item.id];
-    const c = counter.current;
-    if (ex.kind === 'hold') ctx.metrics.addPlank((c as PlankTimer).heldMs / 1000);
+    if (done.current) return;
     if (idx + 1 >= items.length) {
-      if (done.current) return;
       done.current = true;
-      ctx.coach.sfx.bell(1);
-      ctx.coach.say(`${title} done.`, 'essential');
+      coach.sfx.bell(1);
+      coach.say(`${title} done.`, 'essential');
       onDone({ gassed: anyGassed.current });
       return;
     }
-    const ni = idx + 1;
-    counter.current = makeCounter(items[ni].id);
-    setIdx(ni); setCount(0); setHeld(0); setMsg(null); setCue(null);
-    setSetupLeft(SETUP_SEC); setPhase('setup'); framedSince.current = 0;
+    counter.current = makeCounter(items[idx + 1].id);
+    held.current = 0; cueRef.current = { text: null, since: 0, saidAt: -Infinity };
+    setIdx(idx + 1); setCount(0); setCue(null);
+    setupLeft.current = BREATHER_SEC;
+    ready.hold();
+    setPhase('setup');
+  };
+  const nextRef = useRef(next); nextRef.current = next;
+  /** Finished this exercise: a beat to enjoy it, then on (unless Skip got there first). */
+  const complete = (line: string) => {
+    coach.sfx.good();
+    coach.say(line, 'essential', 'urgent');
+    setPhase('between');
+    later(() => { if (phaseRef.current === 'between' && !gassedRef.current) nextRef.current(); }, 1800);
   };
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
-    if (paused.current || gassed || done.current) return;
-    if (phase === 'setup') {
-      // Auto-start early once the framing is good for 3 s.
-      if (out.quality.fullBodyOk) { if (!framedSince.current) framedSince.current = out.t; if (out.t - framedSince.current > 3000 && setupLeft > 4) setSetupLeft(3.9); }
-      else framedSince.current = 0;
-      return;
-    }
-    if (phase !== 'work' || !out.frame) return;
+    apiRef.current = api;
+    allowAutoPause(api, phaseRef.current === 'work' && !gassedRef.current);
+    if (paused.current || gassedRef.current || done.current) return;
+    if (phaseRef.current === 'setup') { if (!ready.ok()) ready.feed(out); return; }
+    if (phaseRef.current !== 'work' || !out.frame) return;
     const u = counter.current.update(out.frame);
-    setCue(u.cue);
+    if (u.cue !== cue) setCue(u.cue);
     for (const e of u.events) {
       ctx.metrics.addRep(item.id, e.verdict);
       if (e.verdict.status === 'clean') {
-        const n = counter.current.clean;
+        const n = counter.current.clean, left = target - n;
         setCount(n);
-        ctx.coach.sfx.tick();
-        const left = target - n;
-        if (left <= 0) { ctx.coach.say('Done!', 'essential'); setPhase('between'); setTimeout(next, 1800); return; }
-        if (left <= 3) ctx.coach.say(`${left} more`, 'essential');
-        else if (n % 5 === 0) ctx.coach.say(String(n), 'essential');
-        setMsg(null);
+        if (left <= 0) { complete(vary('done', ['Done!', 'That’s the set!', 'Done. Nice work.'])); return; }
+        coach.sfx.beat(true);
+        if (left <= 3) coach.say(left === 1 ? 'Last one.' : `${left} more.`, 'essential');
+        else if (n === Math.round(target / 2) && target >= 10) coach.say(`${n}. Halfway.`, 'essential');
+        else if (n % 5 === 0) coach.say(String(n), 'essential');
+        else if (COUNT_ALL.includes(item.id)) coach.say(String(n), 'normal', 'low');
       } else if (e.verdict.status === 'flawed') {
-        ctx.coach.sfx.bad();
+        coach.sfx.bad();
+        const why = capital(e.verdict.reason ?? 'not clean');
         api.flag(e.verdict.reason ?? 'flawed rep');
-        setMsg({ t: `${e.verdict.reason} — doesn’t count`, k: 'bad' });
-        ctx.coach.say(`Again. ${e.verdict.reason}.`, 'essential');
-      } else setMsg({ t: 'Unclear — not counted', k: 'accent' });
+        showFb(why, 'bad', 2200);
+        if (out.t - flawSaidAt.current > 3500) {
+          coach.say(flawSaidAt.current < 0 ? `${why}. That one doesn’t count.` : `${why}.`, 'essential');
+          flawSaidAt.current = out.t;
+        }
+      } else showFb('Didn’t see that one', 'accent');
     }
-    if (info.kind === 'hold' && u.held !== undefined) {
-      setHeld(u.held);
-      const whole = Math.floor(u.held);
-      if (whole !== Math.floor(held)) {
+    if (hold && u.held !== undefined) {
+      const was = Math.floor(held.current), whole = Math.floor(u.held);
+      ctx.metrics.addPlank(u.held - held.current); // as it goes, so stopping early keeps what you did
+      held.current = u.held;
+      if (whole !== was) {
         const left = target - whole;
-        if (left <= 0) { ctx.coach.say('Time! Down.', 'essential'); setPhase('between'); setTimeout(next, 1800); return; }
-        if (left === 10 || left === 20 || left <= 3) ctx.coach.say(String(left), 'essential');
+        if (left <= 0) { complete('Time! Down you go.'); return; }
+        if (left === Math.round(target / 2) && target >= 30) coach.say('Halfway. Squeeze everything.', 'normal');
+        else if (left === 10) coach.say('Ten seconds.', 'essential');
+        else if (left <= 3) coach.say(String(left), 'essential');
       }
-      if (u.cue && Math.random() < 0.02) ctx.coach.say(u.cue, 'essential');
     }
+    // Form or framing problem that lasts: say it, then leave some space before saying it again.
+    const c = cueRef.current;
+    if (u.cue !== c.text) { c.text = u.cue; c.since = out.t; }
+    else if (u.cue && out.t - c.since > 1300 && out.t - c.saidAt > 7000) { c.saidAt = out.t; coach.say(`${u.cue}.`, 'essential'); }
   };
 
   const onGassed = () => {
-    if (gassed || done.current) return;
-    const done_ = info.kind === 'hold' ? `${Math.floor(held)}/${target}s` : `${counter.current.clean}/${target}`;
-    ctx.metrics.addGassed(info.name, done_);
+    if (gassedRef.current || done.current || phaseRef.current === 'between') return;
+    const at = hold ? `${Math.floor(held.current)}/${target}s` : `${counter.current.clean}/${target}`;
+    ctx.metrics.addGassed(info.name, at);
     ctx.setIntensity(Math.max(0.6, ctx.intensity * 0.8));
     scale.current *= 0.8;
-    anyGassed.current = true;
-    setGassed(`Gassed at ${done_} ${info.name.toLowerCase()}`);
+    anyGassed.current = true; gassedRef.current = true;
+    setGassed(`Stopped at ${at} ${info.name.toLowerCase()}`);
   };
 
-  const progress = info.kind === 'hold' ? held / target : count / target;
+  const size = Math.min(innerWidth * 0.84, innerHeight * 0.6);
   return (
-    <CameraStage boxing={false} needFullBody onOutput={onOutput} onGassed={onGassed} onPauseChange={(v) => { paused.current = v; }}
+    <CameraStage boxing={false} needFullBody onOutput={onOutput} onGassed={onGassed} onPauseChange={(v) => { paused.current = v; }} apiRef={apiRef}
       record={ctx.record ? { title: info.name } : null} messages={phase !== 'between'}>
       <div className="hud">
-        <div className="hud-top">
-          <div className="pill"><div className="lbl">{title} · {idx + 1}/{items.length}</div><div className="big">{info.name}</div></div>
+        <div className="s-top">
+          <div><div className="s-lbl">{title} {idx + 1}/{items.length}</div><div className="s-sub" style={{ marginTop: 6 }}>{info.name}</div></div>
         </div>
         <div className="hud-mid">
           {phase === 'setup' && (
-            <div style={{ pointerEvents: 'auto', background: 'rgba(0,0,0,.65)', borderRadius: 20, padding: 20, maxWidth: 640 }}>
-              <div className="callout accent" style={{ fontSize: 'min(5vh, 6vw)' }}>Get in position</div>
-              <p style={{ fontSize: 'min(3vh, 4.5vw)', fontWeight: 700 }}>{info.placement.replace(/(\d(?:\.\d)?(?:–\d)?) m/g, (_, d) => distance(d, settings.units))}</p>
-              <p className="muted small">{info.honesty}</p>
-              <div className="huge l">{Math.ceil(setupLeft)}</div>
-              <button className="btn primary" onClick={startWork}>Start now</button>
+            <div className="s-panel" style={{ pointerEvents: 'auto' }}>
+              <Live className="s-count" get={() => Math.max(1, Math.ceil(setupLeft.current))} />
+              <div className="s-report">
+                <div className="s-sub" style={{ color: 'var(--accent)' }}>{target}{hold ? ' seconds' : ''} {info.name}</div>
+                <p className="s-note" style={{ margin: '8px auto' }}>{info.placement.replace(/(\d(?:\.\d)?(?:–\d)?) m/g, (_, d: string) => (d.includes('–') ? `${d} m` : distance(+d, settings.units)))}</p>
+                <p className="muted small">{info.honesty}</p>
+                <button className="btn primary" onClick={startWork}>Start now</button>
+              </div>
             </div>
           )}
-          {phase !== 'setup' && (<>
-            <Ring progress={progress} size={Math.min(innerWidth, innerHeight) * 0.55} color="var(--good)"
-              label={info.kind === 'hold' ? fmtTime(Math.max(0, target - held)) : `${count}/${target}`} sub={info.kind === 'hold' ? 'hold' : 'clean reps'} />
-            {msg && <div className={`callout ${msg.k}`} style={{ marginTop: '2vh', fontSize: 'min(6vh, 7vw)' }}>{msg.t}</div>}
-            {cue && !msg && <div className="callout bad" style={{ marginTop: '2vh', fontSize: 'min(6vh, 7vw)' }}>{cue}</div>}
-          </>)}
+          {phase !== 'setup' && (
+            <div className="s-ringbox">
+              <RingLive get={() => (hold ? held.current : count) / target} size={size} />
+              <div className="in">
+                {hold ? <Live className="s-count" get={() => fmtTime(Math.max(0, target - held.current))} /> : <span className="s-count"><span key={count} className="s-bump">{count}</span></span>}
+                <div className="s-sub">{hold ? (cue ? 'paused' : 'holding') : `of ${target}`}</div>
+              </div>
+            </div>
+          )}
         </div>
         <div className="hud-bot"><button className="btn ghost" onClick={next}>Skip ›</button></div>
       </div>
-      {gassed && <Recovery seconds={45} note={gassed} coach={ctx.coach} onDone={() => { setGassed(null); next(); }} />}
+      {phase === 'work' && <div className="s-low s-low-full">{fb ? <Feedback fb={fb} /> : cue && <div className="s-fb bad">{cue}</div>}</div>}
+      {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={() => { setGassed(null); gassedRef.current = false; next(); }} />}
     </CameraStage>
   );
+}
+
+/** Progress ring that redraws itself, a few times a second. */
+export function RingLive({ get, size, color = 'var(--good)' }: { get: () => number; size: number; color?: string }) {
+  const [v, setV] = useState(() => Math.round(get() * 200));
+  useTick(() => setV(Math.round(get() * 200)), 200);
+  return <Ring progress={v / 200} size={size} color={color} />;
 }

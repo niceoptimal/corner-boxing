@@ -10,7 +10,7 @@
 import type { ComboToken, PunchToken } from './combos';
 import { HEAD_THRESHOLDS, type HeadOffset } from './headMovement';
 import type { ComboResult } from './padSession';
-import type { HandRole, HeadMoveEvent, HeadMoveType, PunchBase, PunchEvent, RepVerdict } from './types';
+import type { FlawCode, HandRole, HeadMoveEvent, HeadMoveType, PunchBase, PunchEvent, RepVerdict } from './types';
 
 export type AttackKind = 'jab' | 'cross' | 'leadHook' | 'rearHook';
 export type TellKind = 'shoulder' | 'cock' | 'elbow' | 'weight' | 'dip' | 'eyes' | 'step';
@@ -35,8 +35,8 @@ export const TELLS_FOR: Record<AttackKind, TellKind[]> = {
 
 /** What the user should do against each attack. First entry is the textbook answer. */
 export const ANSWERS: Record<AttackKind, HeadMoveType[]> = {
-  jab: ['slipRight', 'slipLeft', 'pullBack'],
-  cross: ['slipLeft', 'slipRight', 'pullBack'],
+  jab: ['slipRight', 'slipLeft', 'pullBack', 'duck', 'roll'],
+  cross: ['slipLeft', 'slipRight', 'pullBack', 'duck', 'roll'],
   leadHook: ['roll', 'duck', 'pullBack'],
   rearHook: ['roll', 'duck', 'pullBack'],
 };
@@ -46,6 +46,10 @@ export function attackFor(move: HeadMoveType, rand: () => number): AttackKind {
   if (move === 'slipRight' || move === 'pullBack') return 'jab';
   return rand() < 0.5 ? 'leadHook' : 'rearHook';
 }
+
+/** How long after its own time an event can still arrive (camera + model + peak detection). */
+export const EVENT_GRACE_MS = 300;
+export const HEAD_GRACE_MS = 170;
 
 export type MittGrade = 'perfect' | 'good' | 'flawed' | 'unclear' | 'wrong' | 'miss';
 export type AttackGrade = 'perfect' | 'dodged' | 'tagged' | 'held' | 'bit';
@@ -111,10 +115,14 @@ export class BotCombo {
   private headEvents: HeadMoveEvent[] = [];
   private finishAt: number | null = null;
   firstFlaw: string | null = null;
+  /** the first judged form flaw, so the coach can word the correction */
+  flaw: { code: FlawCode; base: PunchBase; hand: HandRole } | null = null;
+  private delayed = 0;
 
-  constructor(public combo: ComboToken[], public calledAt: number, public cfg: BotConfig, rand: () => number, opts: { feint?: boolean; tell?: TellKind } = {}) {
+  /** `firstAtMs`: earliest time of the first cue after the call (so a spoken call can finish). */
+  constructor(public combo: ComboToken[], public calledAt: number, public cfg: BotConfig, rand: () => number, opts: { feint?: boolean; tell?: TellKind; firstAtMs?: number } = {}) {
     const beat = cfg.beatMs;
-    let t = calledAt + cfg.leadInMs + 200 * combo.length;
+    let t = calledAt + Math.max(cfg.leadInMs + 200 * combo.length, opts.firstAtMs ?? 0);
     combo.forEach((tok, i) => {
       if (tok.kind === 'punch') {
         if (i > 0) t += combo[i - 1].kind === 'defense' ? beat * 1.1 : beat;
@@ -135,6 +143,22 @@ export class BotCombo {
   /** The first unresolved cue (cues resolve in order). */
   current(): Cue | null { return this.cues.find((c) => !c.grade) ?? null; }
 
+  get started() { return this.cues.some((c) => c.grade); }
+
+  /** Push the whole combo back (the call is still being spoken). Only before it has started. */
+  delay(ms: number, maxTotal = 1500) {
+    if (this.started || this.done || this.delayed >= maxTotal) return;
+    const d = Math.min(ms, maxTotal - this.delayed);
+    this.delayed += d;
+    for (const c of this.cues) { c.at += d; if (c.kind === 'attack') c.tellAt += d; }
+  }
+
+  /** Nothing was thrown at all: the person is resting or away, not failing. */
+  get noShow() {
+    const m = this.cues.filter((c): c is MittCue => c.kind === 'mitt');
+    return m.length > 0 && m.every((c) => c.grade === 'miss' && !c.wrongHandAt);
+  }
+
   /** Provisional punch event (at impact). Returns the mitt it landed on, if any. */
   onImpact(ev: PunchEvent): MittCue | null {
     if (this.done) return null;
@@ -143,9 +167,27 @@ export class BotCombo {
     const c = this.cues[idx];
     if (c.kind !== 'mitt') return null; // punching while an attack is coming: ignore
     const t = ev.tPeak;
-    if (t < c.at - this.early() * 1.6) return null; // way early: stray punch
+    // The first punch may come as soon as the call is out: the pad holder follows your start.
+    const lead = idx === 0 ? Math.max(this.early() * 1.6, (c.at - this.calledAt) * 0.6) : this.early() * 1.6;
+    if (t < c.at - lead) return null; // way early: stray punch
+    if (ev.hand !== c.hand) {
+      const n = this.cues[idx + 1];
+      // You're already on the next punch: either this one was skipped or the camera missed it.
+      if (n?.kind === 'mitt' && n.hand === ev.hand && t > c.at + this.cfg.beatMs * 0.35 && t <= n.at + this.late(idx + 1) + (idx === 0 ? 450 : 0)) {
+        const mitts = this.cues.filter((x) => x.kind === 'mitt').length;
+        const doubt = mitts >= 3 && !this.cues.some((x) => x.grade === 'unclear');
+        this.resolve(c, doubt ? 'unclear' : 'miss', t, doubt ? `didn’t see the ${c.token.num}` : `missed the ${c.token.num}`);
+        return this.land(n, idx + 1, ev);
+      }
+      c.wrongHandAt = t;
+      return null;
+    }
     if (t > c.at + this.late(idx)) return null; // tick() will mark it missed
-    if (ev.hand !== c.hand) { c.wrongHandAt = t; return null; }
+    return this.land(c, idx, ev);
+  }
+
+  private land(c: MittCue, idx: number, ev: PunchEvent): MittCue {
+    const t = ev.tPeak;
     const tok = c.token;
     const p = ev.probs?.[tok.base] ?? (ev.base === tok.base ? 1 : 0);
     const clearlyOther = ev.base !== 'unclear' && ev.base !== tok.base && p < 0.22 && ev.confidence >= 0.6;
@@ -156,6 +198,7 @@ export class BotCombo {
       this.resolve(c, 'wrong', t, 'go to the body on that one');
     } else if (ev.verdict.code === 'otherHandDropped') {
       this.resolve(c, 'flawed', t, ev.verdict.reason);
+      this.flaw ??= { code: 'otherHandDropped', base: tok.base, hand: ev.hand };
     } else {
       const off = t - c.at;
       const grade: MittGrade = Math.abs(off) < this.cfg.beatMs * 0.22 + 70 ? 'perfect' : 'good';
@@ -164,11 +207,10 @@ export class BotCombo {
     }
     c.hitId = ev.id;
     // The bot follows your start, then holds its rhythm.
-    if (idx === 0 && !this.shifted) {
-      this.shifted = true;
-      const shift = t - c.at;
-      for (const o of this.cues.slice(1)) { o.at += shift; if (o.kind === 'attack') o.tellAt += shift; }
-    }
+    // Later on he still gives a little when you're behind, so small delays don't add up to a miss.
+    const shift = !this.shifted ? t - c.at : Math.max(0, t - c.at) * 0.5;
+    this.shifted = true;
+    if (shift) for (const o of this.cues.slice(idx + 1)) { o.at += shift; if (o.kind === 'attack') o.tellAt += shift; }
     return c;
   }
 
@@ -180,6 +222,7 @@ export class BotCombo {
       c.grade = 'flawed';
       c.reason = ev.verdict.reason;
       if (!this.firstFlaw) this.firstFlaw = ev.verdict.reason ?? null;
+      this.flaw ??= { code: ev.verdict.code, base: c.token.base, hand: ev.hand };
       return c;
     }
     return null;
@@ -195,8 +238,8 @@ export class BotCombo {
       const c = this.cues[i];
       if (c.grade) continue;
       if (c.kind === 'mitt') {
-        // +150 ms: punch events arrive a frame or two after the impact itself.
-        if (now > c.at + this.late(i) + 150) {
+        // Punch events arrive a few frames after the impact itself; judge on the event's own time.
+        if (now > c.at + this.late(i) + EVENT_GRACE_MS) {
           this.resolve(c, 'miss', now, c.wrongHandAt ? 'wrong hand' : i === 0 ? 'too slow off the call' : `late on the ${c.token.num}`);
           changed.push(c);
         }
@@ -208,12 +251,14 @@ export class BotCombo {
       const evs = this.headEvents.filter((e) => e.t >= from && e.t <= to);
       const moved = evs[0]?.type ?? offLine(head);
       if (c.feint) {
+        if (!moved && now < c.at + HEAD_GRACE_MS) break;
         this.resolve(c, moved ? 'bit' : 'held', now, moved ? 'that was a feint' : undefined);
       } else if (!moved) {
+        if (now < c.at + HEAD_GRACE_MS) break; // a slip on the beat shows up a few frames later
         this.resolve(c, 'tagged', now, c.attack.includes('Hook') ? 'roll under the hook' : 'move your head off the line');
       } else {
         const ok = ANSWERS[c.attack];
-        if (!ok.includes(moved)) this.resolve(c, 'tagged', now, c.attack.includes('Hook') ? 'slipping into a hook — roll under it' : 'wrong way');
+        if (!ok.includes(moved)) this.resolve(c, 'tagged', now, c.attack.includes('Hook') ? 'roll under the hook, don’t slip into it' : 'wrong way');
         else this.resolve(c, moved === ok[0] || (c.expect && moved === c.expect) ? 'perfect' : 'dodged', now);
         c.move = moved;
       }
@@ -247,9 +292,11 @@ export class BotCombo {
     });
     const anyWrong = hits.some((h) => h === 'wrong' || h === 'miss');
     const anyFlawed = hits.includes('flawed');
+    const unseen = this.cues.find((c) => c.grade === 'unclear')?.reason;
     const verdict: RepVerdict = anyWrong
       ? { status: 'flawed', reason: this.firstFlaw ?? 'not quite', code: hits.includes('miss') ? 'late' : 'wrongPunch' }
-      : anyFlawed ? { status: 'flawed', reason: this.firstFlaw ?? 'form', code: 'otherHandDropped' } : { status: 'clean' };
+      : anyFlawed ? { status: 'flawed', reason: this.firstFlaw ?? 'form', code: 'otherHandDropped' }
+        : unseen ? { status: 'unclear', reason: unseen, code: 'lowConfidence' } : { status: 'clean' };
     const mitts = this.cues.filter((c): c is MittCue => c.kind === 'mitt' && c.resolvedAt !== undefined && c.grade !== 'miss');
     this.result = {
       combo: this.combo,
@@ -284,4 +331,54 @@ export function surpriseAttack(now: number, cfg: BotConfig, rand: () => number, 
   const b = new BotCombo([{ kind: 'defense', move }], now, cfg, rand, { feint, tell });
   if (feint) for (const c of b.cues) if (c.kind === 'attack') c.expect = undefined;
   return b;
+}
+
+/** Session rhythm: steps up when you're landing clean, backs off when you're missing or tired. */
+export class PadFlow {
+  /** added to the combo level */
+  offset = 0;
+  /** beat multiplier: > 1 = slower */
+  tempo = 1;
+  streak = 0;
+  fails = 0;
+  noShows = 0;
+
+  roundStart(round: number) {
+    if (round <= 1) this.offset = -1; // warm into it
+    else { this.offset *= 0.5; this.tempo = (this.tempo + 1) / 2; }
+    this.streak = 0; this.fails = 0; this.noShows = 0;
+  }
+
+  /** Returns 'up' / 'down' when the pace changes. */
+  record(r: 'clean' | 'flawed' | 'unclear' | 'noShow'): 'up' | 'down' | null {
+    if (r === 'unclear') return null; // the camera's problem, not yours
+    if (r === 'noShow') {
+      this.noShows++; this.streak = 0;
+      this.tempo = Math.min(1.25, this.tempo + 0.05);
+      return null;
+    }
+    this.noShows = 0;
+    if (r === 'clean') {
+      this.fails = 0;
+      if (++this.streak % 3) return null;
+      const before = this.offset;
+      this.offset = Math.min(2, this.offset + 0.7);
+      this.tempo = Math.max(0.88, this.tempo - 0.04);
+      return this.offset > before ? 'up' : null;
+    }
+    this.streak = 0;
+    if (++this.fails < 2) return null;
+    this.fails = 0;
+    const before = this.offset;
+    this.offset = Math.max(-3, this.offset - 1);
+    this.tempo = Math.min(1.25, this.tempo + 0.08);
+    return this.offset < before ? 'down' : null;
+  }
+}
+
+/** Second redo: rehearse the combo only up to the punch that went wrong (at least two punches). */
+export function breakDown(b: BotCombo): ComboToken[] {
+  const bad = b.cues.findIndex((c) => c.grade === 'wrong' || c.grade === 'miss' || c.grade === 'flawed' || c.grade === 'tagged');
+  if (bad < 0 || b.combo.length <= 2) return b.combo;
+  return b.combo.slice(0, Math.max(2, bad + 1));
 }

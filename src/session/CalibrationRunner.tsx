@@ -1,84 +1,122 @@
 // Calibration: framing check → guard hold (3 s) → 5 of each punch → personal profile + kNN samples.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { CalibrationSession, PUNCHES_PER_TYPE, type CalibUi } from '../engine/calibration';
 import { PUNCH_NAME, PUNCH_NUMBER } from '../engine/punchDetector';
 import type { TrackerOutput } from '../engine/tracker';
-import type { CalibrationProfile } from '../engine/types';
+import type { CalibrationProfile, PunchBase } from '../engine/types';
 import { CameraStage, type StageApi } from './CameraStage';
 import { Coach } from './coach';
+import { allowAutoPause, useTimers } from './common';
 import { Ring } from '../ui/components';
 import { Demo3D } from '../ui/Demo3D';
 
+const many = (p: PunchBase) => (p === 'cross' ? 'crosses' : `${PUNCH_NAME[p]}s`);
+const fixPlural = (s: string) => s.replace(/crosss/g, 'crosses');
+
 export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: CalibrationProfile) => void; onCancel: () => void }) {
   const { settings } = useStore();
-  const coach = useRef(new Coach(settings.verbosity)).current;
-  const cal = useRef(new CalibrationSession(settings.stance)).current;
+  const coach = useRef<Coach>(null as unknown as Coach);
+  coach.current ??= new Coach(settings.verbosity);
+  const calRef = useRef<CalibrationSession>(null as unknown as CalibrationSession);
+  calRef.current ??= new CalibrationSession(settings.stance);
+  const cal = calRef.current, say = coach.current;
   const [ui, setUi] = useState<CalibUi>({ step: 'framing', prompt: 'Step back until you’re in, head to hips', progress: 0 });
-  const [flash, setFlash] = useState(0);
-  const started = useRef(false);
+  const startedAt = useRef(0);
   const finished = useRef(false);
   const lastUi = useRef(0);
+  const later = useTimers();
   // Spoken guidance for when you're too far away to read the screen.
   const hint = useRef({ text: '', since: 0, saidAt: 0 });
+  const punchHint = useRef({ at: 0, wrong: 0 });
+
+  useEffect(() => {
+    say.say('Calibration. Step back two or three metres, until I can see you from your head to your hips.', 'essential');
+    return () => say.stop();
+  }, [say]);
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
-    if (!started.current) { started.current = true; coach.say('Calibration. Put the phone two to three metres away and step back until you’re in from your head to your hips. Feet in view is a bonus, not a must.', 'essential'); }
+    allowAutoPause(api, false); // nothing here is against the clock
+    if (!startedAt.current) startedAt.current = out.t;
     if (finished.current) return;
+    // Let the explanation finish, and let you walk back, before judging the framing.
+    if (cal.step === 'framing' && (out.t - startedAt.current < 3000 || say.freeInMs() > 250)) {
+      if (out.t - lastUi.current > 150) { lastUi.current = out.t; setUi({ step: 'framing', prompt: out.quality.message ?? 'That’s it, stay there', progress: out.quality.framing * 0.9 }); }
+      return;
+    }
     if (cal.step === 'punches') {
-      for (const p of out.punches) if (cal.addPunch(p)) {
-        coach.sfx.pop(); setFlash(performance.now());
-        const n = cal.samples[cal.currentPunch ?? '']?.length ?? 0;
-        if (n > 0 && n < 5) coach.say(String(n), 'essential', 'normal');
+      const label = cal.currentPunch!;
+      const ph = punchHint.current;
+      for (const p of out.punches) {
+        ph.at = out.t;
+        if (cal.addPunch(p)) {
+          ph.wrong = 0;
+          say.sfx.pop({ base: label, speed: 0.9 });
+          const n = cal.samples[label]?.length ?? 0;
+          if (n > 0 && n < PUNCHES_PER_TYPE) say.say(String(n), 'essential', 'low');
+        } else if (++ph.wrong >= 2) {
+          ph.wrong = 0;
+          say.say(`That didn’t look like a ${PUNCH_NAME[label]}. Full snap, then back to your guard.`, 'essential');
+        }
+      }
+      if (out.t - ph.at > 8000 && say.freeInMs() === 0) {
+        ph.at = out.t;
+        const n = PUNCHES_PER_TYPE - (cal.samples[label]?.length ?? 0);
+        say.say(n === 1 ? `One more ${PUNCH_NAME[label]}.` : `${n} ${many(label)} to go.`, 'essential');
       }
     }
     const r = cal.update(out.t, out.frame, out.ff, out.quality);
-    if (r.say) { coach.say(r.say, 'essential', 'urgent'); hint.current = { text: '', since: out.t, saidAt: out.t }; }
-    else if ((r.step === 'framing' || r.step === 'guard') && r.progress === 0) {
+    r.prompt = fixPlural(r.prompt);
+    if (r.say) {
+      say.say(fixPlural(r.say), 'essential', 'urgent');
+      hint.current = { text: '', since: out.t, saidAt: out.t };
+      punchHint.current = { at: out.t + 2000, wrong: 0 };
+      if (r.step === 'guard') say.sfx.beep(); else if (r.step === 'punches') say.sfx.good();
+    } else if ((r.step === 'framing' || r.step === 'guard') && r.progress === 0) {
       // A framing problem that lasts more than a moment gets said out loud, then repeated every 6 s.
       const h = hint.current;
       if (r.prompt !== h.text) { h.text = r.prompt; h.since = out.t; }
-      else if (out.t - h.since > 1200 && out.t - h.saidAt > 6000) { h.saidAt = out.t; coach.say(r.prompt.replace(/…/g, ''), 'essential'); }
+      else if (out.t - h.since > 1200 && out.t - h.saidAt > 6000) { h.saidAt = out.t; say.say(r.prompt, 'essential'); }
     }
-    if (r.step === 'guard' && cal.partial === null && r.progress === 0 && ui.step !== 'guard') coach.sfx.beep();
     // Once the guard is recorded, use the personal thresholds for punch detection.
     if (cal.partial && !api.tracker.opts.calib) api.tracker.setCalibration(cal.partial);
     if (r.step === 'done' && !finished.current) {
       finished.current = true;
-      coach.sfx.bell(1);
+      say.sfx.bell(1);
       const prof = cal.result();
-      if (prof) setTimeout(() => onDone(prof), 1200);
+      later(() => (prof ? onDone(prof) : onCancel()), 1800);
     }
-    if (out.t - lastUi.current > 100 || r.say) { lastUi.current = out.t; setUi(r); }
+    if (out.t - lastUi.current > 100 || r.say || finished.current) { lastUi.current = out.t; setUi(r); }
   };
 
   const punch = ui.punch;
+  const size = Math.min(innerWidth * 0.78, innerHeight * 0.5);
   return (
     <CameraStage boxing gassedButton={false} onOutput={onOutput} messages={ui.step !== 'framing'}>
       <div className="hud">
-        <div className="hud-top">
-          <button className="btn ghost" onClick={onCancel}>‹ Cancel</button>
-          <div className="pill"><div className="lbl">Calibration</div><div className="big">{ui.step === 'framing' ? '1/3' : ui.step === 'guard' ? '2/3' : '3/3'}</div></div>
+        <div className="s-top">
+          <button className="btn" onClick={onCancel}>‹ Cancel</button>
+          <div className="r"><div className="s-lbl">Calibration</div><span className="s-clock" style={{ fontSize: 'min(13vw, 13vh)' }}>{ui.step === 'framing' ? '1/3' : ui.step === 'guard' ? '2/3' : '3/3'}</span></div>
         </div>
         <div className="hud-mid">
           {ui.step === 'framing' && (<>
-            <Ring progress={ui.progress} size={Math.min(innerWidth, innerHeight) * 0.42} color={ui.progress > 0.95 ? 'var(--good)' : 'var(--warn)'} label={`${Math.round(ui.progress * 100)}%`} sub="in frame" />
-            <div className="callout" style={{ marginTop: 16 }}>{ui.prompt}</div>
+            <Ring progress={ui.progress} size={size} color={ui.progress > 0.85 ? 'var(--good)' : 'var(--warn)'} label={`${Math.round(ui.progress * 100)}%`} sub="in frame" />
+            <div className="s-sub" style={{ marginTop: 18 }}>{ui.prompt}</div>
           </>)}
           {ui.step === 'guard' && (<>
-            <Ring progress={ui.progress} size={Math.min(innerWidth, innerHeight) * 0.42} color="var(--good)" label={ui.progress > 0 ? `${Math.ceil(3 - ui.progress * 3)}` : '—'} sub="hold" />
-            <div className="callout" style={{ marginTop: 16 }}>{ui.prompt}</div>
+            <div className="s-ringbox"><Ring progress={ui.progress} size={size} color="var(--good)" /><div className="in"><span className="s-count">{ui.progress > 0 ? Math.max(1, Math.ceil(3 - ui.progress * 3)) : '–'}</span></div></div>
+            <div className="s-sub" style={{ marginTop: 18 }}>{ui.prompt}</div>
           </>)}
           {ui.step === 'punches' && punch && (<>
-            <div className="callout accent">{PUNCH_NUMBER[punch]} · {PUNCH_NAME[punch]}</div>
-            <div className="huge xl" style={{ color: performance.now() - flash < 300 ? 'var(--good)' : undefined }}>{ui.punchCount ?? 0}<span style={{ opacity: .4 }}>/{PUNCHES_PER_TYPE}</span></div>
+            <div className="s-big" style={{ color: 'var(--accent)', fontSize: 'min(16vw, 18vh)' }}>{PUNCH_NUMBER[punch]} · {PUNCH_NAME[punch]}</div>
+            <div className="s-num" style={{ margin: '14px 0' }}><span key={`${punch}${ui.punchCount}`} className="bump">{ui.punchCount ?? 0}</span><small>/{PUNCHES_PER_TYPE}</small></div>
             <div className="calib-demo"><Demo3D compact moves={[punch]} southpaw={settings.stance === 'southpaw'} height={190} /></div>
           </>)}
-          {ui.step === 'done' && <div className="callout good">Calibrated!</div>}
+          {ui.step === 'done' && <div className="s-big" style={{ color: 'var(--good)' }}>Calibrated!</div>}
         </div>
         <div className="hud-bot">
-          <span className="muted small">Gloves on is fine — only wrists and elbows are used.</span>
-          {ui.step === 'punches' && <button className="btn" onClick={() => { const r = cal.skipPunchType(performance.now()); if (r) { setUi(r); if (r.say) coach.say(r.say, 'essential'); } }}>Skip this punch ›</button>}
+          <span className="muted small">Gloves on is fine. Only wrists and elbows are used.</span>
+          {ui.step === 'punches' && <button className="btn" onClick={() => { const r = cal.skipPunchType(performance.now()); if (r) { setUi({ ...r, prompt: fixPlural(r.prompt) }); if (r.say) say.say(fixPlural(r.say), 'essential', 'urgent'); } }}>Skip this punch ›</button>}
         </div>
       </div>
     </CameraStage>

@@ -1,39 +1,58 @@
 // Voice-guided cool-down and stretch. Untracked (honest: the camera can't judge stretches).
 import { useEffect, useRef, useState } from 'react';
-import type { SessionCtx } from './common';
-import { useInterval } from './common';
-import { Ring, fmtTime } from '../ui/components';
+import { Live, useTick, type SessionCtx } from './common';
+import { RingLive } from './ExerciseRunner';
+import { fmtTime } from '../ui/components';
 import { unlockAudio } from '../lib/sfx';
+
+const BOX = ['Breathe in', 'Hold', 'Breathe out', 'Hold'];
+const BOX_INTRO = 8; // seconds to hear the explanation first
 
 export function CooldownRunner({ ctx, stretches, onDone }: { ctx: SessionCtx; stretches: { name: string; seconds: number; cue: string }[]; onDone: () => void }) {
   const [i, setI] = useState(0);
-  const [left, setLeft] = useState(stretches[0]?.seconds ?? 0);
+  const left = useRef(stretches[0]?.seconds ?? 0);
   const done = useRef(false);
   const s = stretches[i];
-  useEffect(() => { unlockAudio(); }, []);
-  useEffect(() => { if (s) { ctx.coach.sfx.beep(); ctx.coach.say(`${s.name}. ${s.cue}`, 'essential'); } }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
+  const box = /box breathing/i.test(s?.name ?? '');
+  /** which side of the box we're on, or -1 */
+  const side = () => { const t = s.seconds - left.current - BOX_INTRO; return box && t >= 0 && left.current > 0.5 ? Math.floor(t / 4) % 4 : -1; };
+  const lastSide = useRef(-1);
+  const [sideUi, setSideUi] = useState(-1);
+  const coach = ctx.coach;
+  useEffect(() => { unlockAudio(); if (!s) { onDone(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!s) return;
+    lastSide.current = -1; setSideUi(-1);
+    coach.sfx.beep();
+    coach.say(`${i === 0 ? 'Cool down. ' : ''}${s.name}. ${s.cue}`, 'essential');
+  }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
   const advance = () => {
-    if (i + 1 >= stretches.length) { if (!done.current) { done.current = true; ctx.coach.say('All done. Great session.', 'essential'); onDone(); } return; }
-    setI(i + 1); setLeft(stretches[i + 1].seconds);
+    if (done.current) return;
+    if (i + 1 >= stretches.length) { done.current = true; coach.say('All done. Great session.', 'essential', 'urgent'); onDone(); return; }
+    left.current = stretches[i + 1].seconds;
+    setI(i + 1);
   };
-  useInterval((dt) => {
-    setLeft((l) => {
-      const n = l - dt / 1000;
-      if (Math.ceil(n) === Math.round(s.seconds / 2) && Math.ceil(l) !== Math.ceil(n) && /Switch/.test(s.cue)) ctx.coach.say('Switch sides.', 'essential');
-      if (n <= 0) { setTimeout(advance, 0); return 0; }
-      return n;
-    });
-  }, 200, !!s);
+  useTick((dt) => {
+    if (!s || done.current) return;
+    const was = Math.ceil(left.current);
+    left.current -= dt / 1000;
+    const n = Math.ceil(left.current);
+    if (n !== was && n === Math.round(s.seconds / 2) && /switch|both sides/i.test(s.cue)) { coach.sfx.beep(); coach.say('Switch sides.', 'essential', 'urgent'); }
+    const b = side();
+    if (b !== lastSide.current) { lastSide.current = b; setSideUi(b); if (b >= 0) coach.say(`${BOX[b]}.`, 'essential', 'urgent'); }
+    if (left.current <= 0) advance();
+  });
   if (!s) return null;
+  const size = Math.min(innerWidth * 0.8, innerHeight * 0.55);
   return (
     <div className="stage" style={{ background: 'radial-gradient(circle at 50% 30%, #102a1a, var(--bg) 70%)' }}>
       <div className="hud">
-        <div className="hud-top"><div className="pill"><div className="lbl">Cool-down · {i + 1}/{stretches.length}</div><div className="big">{s.name}</div></div></div>
+        <div className="s-top"><div><div className="s-lbl">Cool-down {i + 1}/{stretches.length}</div><div className="s-sub" style={{ marginTop: 6 }}>{s.name}</div></div></div>
         <div className="hud-mid">
-          <Ring progress={left / s.seconds} size={Math.min(innerWidth, innerHeight) * 0.5} color="var(--good)" label={fmtTime(left)} />
-          <div className="callout" style={{ fontSize: 'min(4.5vh, 6vw)', marginTop: 20, maxWidth: '90%' }}>{s.cue}</div>
+          <div className="s-ringbox"><RingLive key={i} get={() => left.current / s.seconds} size={size} /><div className="in"><Live className="s-count" get={() => fmtTime(left.current)} /></div></div>
+          {sideUi >= 0 ? <div key={sideUi} className="s-fb good" style={{ marginTop: 20 }}>{BOX[sideUi]}</div> : <div className="s-note" style={{ marginTop: 20 }}>{s.cue}</div>}
         </div>
-        <div className="hud-bot"><span className="muted small">Stretches aren’t tracked by the camera.</span><button className="btn" onClick={advance}>Next ›</button></div>
+        <div className="hud-bot"><span className="muted small" style={{ maxWidth: 130 }}>The camera doesn’t check stretches.</span><button className="btn" onClick={advance}>Next ›</button></div>
       </div>
     </div>
   );
