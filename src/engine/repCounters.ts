@@ -83,8 +83,14 @@ class BendCycle {
   bent = false;
   min = 180;
   private top = 0;
+  private cur = 0;
+  private lastT = 0;
   constructor(private readonly startDrop: number, private readonly startBelow: number, private readonly fallbackTop: number) {}
-  update(angleDeg: number): 'start' | 'end' | null {
+  update(raw: number, t: number): 'start' | 'end' | null {
+    // a touch of smoothing (50 ms): at 60 fps, noise alone can reach a turning point early
+    this.cur = this.cur ? this.cur + (raw - this.cur) * (1 - Math.exp(-Math.max(0, t - this.lastT) / 50)) : raw;
+    this.lastT = t;
+    const angleDeg = this.cur;
     if (!this.bent) {
       this.top = Math.max(angleDeg, this.top - 0.15);
       if (angleDeg < Math.min(this.startBelow, Math.max(this.top, this.fallbackTop) - this.startDrop)) { this.bent = true; this.min = angleDeg; return 'start'; }
@@ -128,7 +134,7 @@ export class PushUpCounter extends RepCounter {
     const sag = ok(im[sd.a]) && ok(im[sd.h]) ? hipOffset(f, sd.s, sd.h, sd.a) : 0;
     const events: RepEvent[] = [];
     this.frames++;
-    const step = this.cycle.update(el);
+    const step = this.cycle.update(el, f.t);
     if (step === 'start') { this.maxSag = sag; this.minSag = sag; this.lowVis = 0; this.frames = 0; }
     if (this.cycle.bent || step === 'end') { this.maxSag = Math.max(this.maxSag, sag); this.minSag = Math.min(this.minSag, sag); }
     if (step === 'end') {
@@ -165,7 +171,7 @@ export class SquatCounter extends RepCounter {
     const kneeW = Math.abs(im[LM.leftKnee].x - im[LM.rightKnee].x);
     const ankleW = Math.abs(im[LM.leftAnkle].x - im[LM.rightAnkle].x) || 1e-3;
     const events: RepEvent[] = [];
-    const step = this.cycle.update(knee);
+    const step = this.cycle.update(knee, f.t);
     if (step === 'start') { this.maxLean = lean; this.minKneeRatio = kneeW / ankleW; }
     if (this.cycle.bent) {
       this.maxLean = Math.max(this.maxLean, lean);
@@ -280,7 +286,7 @@ export class PlankTimer extends RepCounter {
 export class JumpRopeCounter extends RepCounter {
   private ema: number | null = null;
   private armed = true;
-  private amp = 0.02;
+  private amp = 0.016;
   private lastCount = 0;
   private lastSeen = 0;
   update(f: PoseFrame): RepUpdate {
@@ -294,7 +300,7 @@ export class JumpRopeCounter extends RepCounter {
     this.ema += (y - this.ema) * (1 - Math.exp(-(f.t - this.lastSeen) / 200)); // same at 15 and 60 fps
     this.lastSeen = f.t;
     const s = (this.ema - y) / bodyH; // + when above the running mean (in the air)
-    const hi = Math.max(0.012, this.amp * 0.45), lo = hi * 0.2;
+    const hi = Math.max(0.007, this.amp * 0.45), lo = hi * 0.2;
     const events: RepEvent[] = [];
     if (this.armed && s > hi && f.t - this.lastCount > 170) {
       this.armed = false; this.lastCount = f.t;

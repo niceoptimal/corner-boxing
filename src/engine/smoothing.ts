@@ -119,8 +119,8 @@ const GAP_RESET_MS = 400;
 
 export class PoseSmoother {
   // World coords are metres, image coords 0..1 (same feel, scaled speeds).
-  private world = new LandmarkSetFilter({ min: 2.5, beta: 9, dead: 0.25 });
-  private image = new LandmarkSetFilter({ min: 2.5, beta: 25, dead: 0.09 });
+  private world = new LandmarkSetFilter({ min: 3.5, beta: 9, dead: 0.2 });
+  private image = new LandmarkSetFilter({ min: 3.5, beta: 25, dead: 0.05 });
   private repair = new ArmRepair();
   private lastT: number | null = null;
 

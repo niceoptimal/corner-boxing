@@ -66,7 +66,7 @@ export const PUNCH_LABELS: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook'
 const HISTORY_MS = 700;
 const GAP_MS = 400; // tracking lost this long: start afresh
 export const GATES = {
-  peakSpeed: 2.6, // sw/s: the fist must get this fast
+  peakSpeed: 2.2, // sw/s: the fist must get this fast
   reach: 0.28, // sw (incl. change of arm shape): and get this far from where it set off
   brake: 0.62, // evaluated once the speed is below this share of the stroke's top speed
   accept: 0.5, // model probability that this is a punch
@@ -298,7 +298,7 @@ export class PunchDetector {
   private push(role: HandRole, ff: FrameFeatures): Sample | null {
     const a: ArmFeatures = role === 'lead' ? ff.lead : ff.rear;
     const st = this.arms[role];
-    if (!a.visible) return null;
+    if (!a.usable) return null;
     const m = this.stance === 'southpaw' ? -1 : 1;
     const s: Sample = {
       t: ff.t,

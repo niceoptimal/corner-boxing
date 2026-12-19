@@ -27,6 +27,8 @@ export interface ArmFeatures {
   /** wrist in the IMAGE, relative to the image shoulder mid, in image torso lengths (x = image right, y = down) */
   img: { x: number; y: number };
   visible: boolean;
+  /** good enough to follow a punch: the fist may leave the picture or blur as long as the elbow is seen */
+  usable: boolean;
 }
 
 export interface FrameFeatures {
@@ -140,6 +142,7 @@ export function computeFeatures(
       forearmUp: (eT.y - wT.y) / fl,
       imgY: P(ix.wrist).y,
       img: { x: (P(ix.wrist).x - sMidI.x) / torsoImg, y: (P(ix.wrist).y - sMidI.y) / torsoImg },
+      usable: vis(im[ix.elbow]) > ARM_VIS && vis(im[ix.wrist]) > 0.1,
       visible: vis(im[ix.wrist]) > ARM_VIS && vis(im[ix.elbow]) > ARM_VIS,
     };
   };

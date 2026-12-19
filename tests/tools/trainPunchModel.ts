@@ -2,7 +2,7 @@
 //   npx rolldown tests/tools/trainPunchModel.ts --file <tmp>/train.mjs --platform node && node <tmp>/train.mjs
 // It trains on TRAIN_SEED rounds only: never on TUNE_SEED, HELD_OUT_SEED (tests/fightScore.ts) or
 // the seeds used by tests/benchmark.test.ts.
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { KINDS, HAND, negative, occludeFarArm, prng, randomCond, range, single } from '../benchHelpers';
 import { ACTIVITIES, boxingRound, calibrationRound, idleRound, rng } from '../fightSim';
 import { CalibrationSession } from '../../src/engine/calibration';
@@ -45,6 +45,8 @@ function collect(frames: { t: number; frame: PoseFrame | null }[], stance: Stanc
   for (const { t, frame } of frames) tr.process(frame, t);
 }
 
+const cache = args.cache as string | undefined; // reuse collected strokes while trying network settings
+if (cache && existsSync(cache)) { const c = JSON.parse(readFileSync(cache, 'utf8')); for (let i = 0; i < c.X.length; i++) { X.push(c.X[i]); Y.push(c.Y[i]); W.push(c.W[i]); } } else {
 for (let i = 0; i < ROUNDS; i++) { const rd = boxingRound(TRAIN_SEED + i); collect(rd.frames, rd.fighter.stance, i % 2 ? bodyCalib(rd, TRAIN_SEED + 90_000 + i) : null, rd.punches); }
 ACTIVITIES.forEach((k, a) => { for (let i = 0; i < IDLE; i++) { const rd = idleRound(k, TRAIN_SEED + 10_000 + a * 500 + i); collect(rd.frames, rd.fighter.stance, i % 2 ? bodyCalib(rd, rd.seed + 90_000) : null, []); } });
 // The square-on demo body from synthPose, from every side.
@@ -59,6 +61,8 @@ for (let i = 0; i < SINGLES; i++) {
   if (Math.abs(c.yaw) > 40) fr = occludeFarArm(fr, i);
   collect(wrap(fr), 'orthodox', null, [{ t: land, hand: HAND[k], base: k }]);
   if (i % 2 === 0) { let nf = negative(i / 2, c, q); if (Math.abs(c.yaw) > 40) nf = occludeFarArm(nf, i); collect(wrap(nf), 'orthodox', null, []); }
+}
+if (cache) writeFileSync(cache, JSON.stringify({ X: X.map((x) => x.map((v) => +v.toFixed(4))), Y, W }));
 }
 
 // ---------------------------------------------------------------- tiny MLP, tanh, softmax, Adam
