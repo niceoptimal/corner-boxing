@@ -59,7 +59,7 @@ export async function finishSession(rec: Omit<SessionRecord, 'id'>, opts: { adap
     if (h.points.length > 60) h.points.shift();
   }
   for (const [k, h] of Object.entries(hist)) {
-    if (!weak.some((w) => w.id === k) && !h.resolved && hasEvidence(k, recent, skills)) { h.resolved = true; h.points.push({ date: rec.date, rate: 0 }); }
+    if (!weak.some((w) => w.id === k) && !h.resolved && hasEvidence(k, recent, skills)) h.resolved = true;
   }
   await setKV('weakHistory', hist);
   return id;

@@ -190,7 +190,7 @@ button.card { display: block; width: 100%; text-align: left; }
 .list-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .list-item:last-child { border-bottom: 0; }
 .empty { text-align: center; padding: 12vh 16px 32px; color: var(--muted); max-width: 420px; margin: 0 auto; }
 .empty .big { width: 68px; height: 68px; border-radius: 20px; margin: 0 auto 16px; display: grid; place-items: center; background: var(--card); border: 1px solid var(--line); color: var(--accent); }
-.empty b { display: block; color: var(--text); font-size: 19px; margin-bottom: 6px; } .empty .small { font-size: 15.5px; line-height: 1.5; } .empty .btn { margin-top: 8px; }
+.empty b { display: block; color: var(--text); font-size: 19px; margin-bottom: 6px; } .empty .small { font-size: 15.5px; line-height: 1.5; } .empty .btn { margin-top: 18px; }
 .how { list-style: none; margin: 16px 0; padding: 0; display: grid; gap: 10px; color: var(--text-2); }
 .how li { position: relative; padding-left: 18px; } .how li::before { content: ''; position: absolute; left: 0; top: .5em; width: 7px; height: 7px; border-radius: 2px; background: var(--accent); transform: skewX(-12deg); }
 .how b { color: var(--text); font-weight: 650; }
@@ -345,7 +345,7 @@ button.card { display: block; width: 100%; text-align: left; }
 .player video { transform: scaleX(-1); object-fit: contain !important; } .player canvas.overlay { pointer-events: none; }
 .player-top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px; padding: calc(var(--sat) + 10px) calc(var(--sar) + 14px) 24px calc(var(--sal) + 14px); background: linear-gradient(rgba(0,0,0,.7), transparent); z-index: 9; } .player-title span { display: block; color: var(--text-2); }
 .player-flag { position: absolute; left: 50%; top: calc(var(--sat) + 84px); transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 8px; max-width: 88%; padding: 10px 16px; border-radius: 12px; background: var(--bad); color: #240000; font-weight: 750; } .player-flag::first-letter { text-transform: uppercase; }
-.player-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 9; display: grid; gap: 4px; max-width: 640px; margin: 0 auto; padding: 24px calc(var(--sar) + 18px) calc(max(var(--sab), 10px) + 8px) calc(var(--sal) + 18px); background: linear-gradient(transparent, rgba(0,0,0,.82) 30%); }
+.player-panel { grid-template-columns: minmax(0, 1fr); position: absolute; left: 0; right: 0; bottom: 0; z-index: 9; display: grid; gap: 4px; max-width: 640px; margin: 0 auto; padding: 24px calc(var(--sar) + 18px) calc(max(var(--sab), 10px) + 8px) calc(var(--sal) + 18px); background: linear-gradient(transparent, rgba(0,0,0,.82) 30%); }
 .scrub { position: relative; height: 44px; touch-action: none; } .scrub-track { position: absolute; left: 0; right: 0; top: 19px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); overflow: hidden; } .scrub-track i { display: block; height: 100%; background: var(--accent); transform-origin: left; }
 .scrub-flag { position: absolute; top: 12px; width: 4px; height: 20px; margin-left: -2px; border-radius: 2px; background: var(--bad); } .scrub-knob { position: absolute; top: 12px; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
 .player-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; } .play-btn { width: 62px; height: 62px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; padding: 0; }
@@ -418,6 +418,7 @@ button.card { display: block; width: 100%; text-align: left; }
 .tap-start { position: absolute; inset: 0; z-index: 20; background: radial-gradient(90% 60% at 50% 45%, rgba(255,212,0,.16), transparent 70%), var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; text-align: center; border: 0; color: var(--text); width: 100%; }
 .tap-start .go { width: min(46vh, 64vw); height: min(46vh, 64vw); border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-family: var(--display); font-weight: 900; font-style: italic; font-size: min(9vh, 12vw); line-height: .9; text-align: center; text-transform: uppercase; box-shadow: 0 0 0 16px rgba(255,212,0,.1), 0 0 0 34px rgba(255,212,0,.05); }
 .hud .btn:not(.primary):not(.danger) { background: rgba(20,20,24,.78); }
+.hud .btn.danger, .stage .btn.danger { background: #c22a2a; color: #fff; }
 .combo-chips { display: flex; gap: min(2vh, 2vw); justify-content: center; flex-wrap: wrap; }
 .combo-chips .c { font-family: var(--display); font-weight: 900; font-style: italic; font-size: min(12vh, 11vw); min-width: 1.2em; padding: 0 .15em; line-height: 1.05; border-radius: .2em; background: rgba(0,0,0,.6); color: #fff; border: 3px solid rgba(255,255,255,.15); box-shadow: 0 10px 30px -10px rgba(0,0,0,.7); transition: background-color .15s, transform .15s; }
 .combo-chips .c.cur { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); transform: scale(1.06); box-shadow: 0 0 0 6px rgba(255,212,0,.18), 0 10px 30px -10px rgba(255,212,0,.6); }
@@ -467,6 +468,7 @@ button.card { display: block; width: 100%; text-align: left; }
   .empty { padding-top: 24px; }
 }
 @media (max-width: 350px) {
+  .player-controls .icon-btn { width: 44px; height: 44px; } .player-controls .play-btn { width: 54px; height: 54px; } .player-controls .chip { padding: 7px 9px; }
   .seg button { font-size: 14px; } .tile .t { font-size: 20px; } .pads-copy .t { font-size: 23px; }
   .stat .v { font-size: 26px; } .skill-row { grid-template-columns: 108px 1fr 38px; gap: 8px; }
 }

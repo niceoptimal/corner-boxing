@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Flag, Pause, Play, Share2, SkipBack, SkipForward, Trash2, Video } from 'lucide-react';
+import { ChevronLeft, Flag, Pause, Play, Share2, SkipBack, SkipForward, Trash2, Video } from 'lucide-react';
 import { useStore } from '../app/store';
 import { db, type RecordingRecord } from '../data/db';
 import { BONES } from '../engine/landmarks';
@@ -53,7 +53,6 @@ export function Recordings() {
               <button className="list-row" onClick={() => show(r.id!)}>
                 <span className="icon-tile plain"><Play size={16} fill="currentColor" /></span>
                 <span className="grow"><b className="clip">{r.title}</b><span className="small muted">{fmtDate(r.date)} · {fmtTime(r.durationMs / 1000)} · {r.flags ? plural(r.flags, 'fault') : 'no faults'} · {mb(r.size)}</span></span>
-                <ChevronRight size={18} className="chev" />
               </button>
               <button className="row-del" aria-label={`Delete ${r.title}, ${fmtDate(r.date)}`} onClick={async () => { if (await confirmDelete(r.id!)) load(); }}><Trash2 size={18} /></button>
             </div>
@@ -139,7 +138,7 @@ function Player({ rec, onClose, onDelete }: { rec: RecordingRecord; onClose: () 
           <button className="icon-btn" aria-label="Previous fault" disabled={!flags.length} onClick={() => jump(-1)}><SkipBack size={20} /></button>
           <button className="play-btn" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>{playing ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}</button>
           <button className="icon-btn" aria-label="Next fault" disabled={!flags.length} onClick={() => jump(1)}><SkipForward size={20} /></button>
-          <button className={`chip tap ${slow ? 'on' : ''}`} aria-pressed={slow} onClick={() => setSlow(!slow)}>Half speed</button>
+          <button className={`chip tap ${slow ? 'on' : ''}`} aria-pressed={slow} aria-label="Half speed" onClick={() => setSlow(!slow)}>½×</button>
         </div>
       </div>
     </div>
