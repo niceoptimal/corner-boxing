@@ -12,7 +12,7 @@ import type { CalibrationProfile, HandRole, PoseFrame, PunchBase, Stance } from 
 
 export const TRAIN_SEED = 500_000;
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.split('=')));
-const ROUNDS = +(args.rounds ?? 700), IDLE = +(args.idle ?? 45), SINGLES = +(args.singles ?? 3000), HIDDEN = +(args.hidden ?? 16), EPOCHS = +(args.epochs ?? 40), L2 = +(args.l2 ?? 2e-4);
+const ROUNDS = +(args.rounds ?? 700), IDLE = +(args.idle ?? 45), SINGLES = +(args.singles ?? 3000), KEEP_NONE = +(args.none ?? 0.35), HIDDEN = +(args.hidden ?? 16), EPOCHS = +(args.epochs ?? 40), L2 = +(args.l2 ?? 2e-4);
 const CLASS: Record<PunchBase, number> = { jab: 1, cross: 1, leadHook: 2, rearHook: 2, leadUppercut: 3, rearUppercut: 3 };
 
 const X: number[][] = [], Y: number[] = [], W: number[] = [];
@@ -27,16 +27,19 @@ function bodyCalib(rd: { fighter: Parameters<typeof calibrationRound>[0]; camera
 
 function collect(frames: { t: number; frame: PoseFrame | null }[], stance: Stance, calib: CalibrationProfile | null, truth: { t: number; hand: HandRole; base: PunchBase }[], weight = 1) {
   const tr = new Tracker({ stance, calib });
-  tr.punch.onStroke = (role, t, f) => {
+  tr.punch.onStroke = (role, t, f, _p, start) => {
     let best: (typeof truth)[number] | null = null;
     for (const p of truth) if (p.hand === role && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p;
     const d = best ? t - best.t : 1e9;
-    if (d > -70 && d < 150) {
+    const outward = !!best && start < best.t - 40; // set off before the landing: not the hand coming back
+    if (outward && d > -60 && d < 150) {
       X.push(f.slice()); Y.push(CLASS[best!.base]); W.push(weight);
       return r() < 0.35 || d > 60; // sometimes let it be looked at again a frame later
     }
-    if (d > -150 && d < 200) return false; // neither clearly landed nor clearly something else
-    X.push(f.slice()); Y.push(0); W.push(weight);
+    // On the way out: the wind-up of a hook or uppercut is not a landing; a straight is neither yet.
+    if (outward && d > -150 && d < 200 && (CLASS[best!.base] === 1 || d > -80)) return false;
+    // every frame of a braking hand is asked about; neighbours are near-copies, so keep a few
+    if (r() < KEEP_NONE) { X.push(f.slice()); Y.push(0); W.push(weight); }
     return false;
   };
   for (const { t, frame } of frames) tr.process(frame, t);

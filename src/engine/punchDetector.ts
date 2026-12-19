@@ -48,6 +48,8 @@ interface Live {
   peak: Sample;
   peakReach: number;
   probs: Float64Array;
+  /** least reach since the landing: how far the hand has come back so far */
+  low: number;
   /** still close enough to the landing to move the peak */
   open: boolean;
   quietSince: number;
@@ -70,6 +72,8 @@ export const GATES = {
   accept: 0.5, // model probability that this is a punch
   acceptFinal: 0.35, // ...and when looked at again with the whole stroke known
 };
+const RELOAD = 0.25; // share of its reach a hand must give back before it can throw again
+const MIN_REPEAT_MS = 230; // one hand can't land twice faster than this: it's a wind-up and its punch
 const PEAK_WINDOW = 130; // ms after the first impact report in which the furthest point may still move
 const MAX_RETURN_WAIT = 1200; // landing → give up waiting for the hand to come home
 const QUIET_MS = 280; // hand parked away from the chin this long: it isn't coming home
@@ -222,7 +226,7 @@ export class PunchDetector {
   /** provisional events from the last update() (emitted at impact, before the return is known) */
   impacts: PunchEvent[] = [];
   /** training/diagnostics: sees every stroke the model is asked about; returning a boolean overrides the decision */
-  onStroke: ((role: HandRole, t: number, features: number[], probs: Float64Array) => boolean | void) | null = null;
+  onStroke: ((role: HandRole, t: number, features: number[], probs: Float64Array, start: number) => boolean | void) | null = null;
   constructor(
     private calib: CalibrationProfile | null,
     public thresholds: Thresholds = DEFAULT_THRESHOLDS,
@@ -325,12 +329,22 @@ export class PunchDetector {
       L.path.push(s);
       const r = reach(s, L.start);
       if (L.open) {
-        if (r > L.peakReach && s.t - L.ev.tPeak < PEAK_WINDOW) { L.peak = s; L.peakReach = r; st.notBefore = s.t; }
+        if (r > L.peakReach && s.t - L.ev.tPeak < PEAK_WINDOW) { L.peak = s; L.peakReach = r; L.low = r; st.notBefore = s.t; }
         else if (r < L.peakReach * 0.9 || s.t - L.peak.t > PEAK_WINDOW) { L.open = false; if (!this.settle(role, L, ff)) { st.live = null; return; } }
       }
     }
-    const next = this.stroke(role, st, s, ff);
+    // The same hand can't land again until it has come part of the way back.
+    const L0 = st.live;
+    if (L0) L0.low = Math.min(L0.low, reach(s, L0.start));
+    const next = L0 && (L0.open || L0.low > L0.peakReach * (1 - RELOAD)) ? null : this.stroke(role, st, s, ff);
     if (next) {
+      if (st.live && next.peak.t - st.live.peak.t < MIN_REPEAT_MS) {
+        // The dip of an uppercut or the wind-up of a hook was taken for the punch itself: this is
+        // still the same punch, already announced, so correct it rather than count two.
+        const id = st.live.ev.id;
+        st.live = next; next.ev.id = id; st.notBefore = next.peak.t;
+        return;
+      }
       // Same hand again before it got home: the first punch was chained into this one.
       if (st.live) this.finish(st, s, null, true);
       st.live = next;
@@ -370,10 +384,10 @@ export class PunchDetector {
     const path = h.slice(fi);
     const f = strokeFeatures(start, path, peak, s, role);
     const probs = runPunchModel(f, new Float64Array(4));
-    const forced = this.onStroke?.(role, s.t, f, probs);
+    const forced = this.onStroke?.(role, s.t, f, probs, start.t);
     if (forced === false || (forced === undefined && 1 - probs[0] < GATES.accept)) return null;
     const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
-    return { ev, start, path, peak, peakReach, probs, open: true, quietSince: 0 };
+    return { ev, start, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0 };
   }
 
   /** The stroke is complete: look once more with its true end point. Returns false to withdraw it. */

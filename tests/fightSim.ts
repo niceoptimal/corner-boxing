@@ -39,6 +39,7 @@ const mix = (a: Vec3, b: Vec3, u: number) => V(a.x + (b.x - a.x) * u, a.y + (b.y
 const rad = Math.PI / 180;
 /** about the vertical; negative brings the person's left side toward the opponent */
 const yaw = (p: Vec3, deg: number) => { const a = deg * rad, c = Math.cos(a), s = Math.sin(a); return V(p.x * c - p.z * s, p.y, p.x * s + p.z * c); };
+/** about the sideways axis; negative tips the upper body forward, toward the opponent */
 const pitch = (p: Vec3, deg: number) => { const a = deg * rad, c = Math.cos(a), s = Math.sin(a); return V(p.x, p.y * c + p.z * s, -p.y * s + p.z * c); };
 const roll = (p: Vec3, deg: number) => { const a = deg * rad, c = Math.cos(a), s = Math.sin(a); return V(p.x * c - p.y * s, p.x * s + p.y * c, p.z); };
 
@@ -93,6 +94,8 @@ export class Scene {
   t = 0;
   punches: TruthPunch[] = [];
   heads: TruthHead[] = [];
+  /** head moves as the viewer sees them: a southpaw is the mirror image, so left and right swap */
+  headTruth(): TruthHead[] { return this.f.stance === 'southpaw' ? this.heads.map((h) => ({ ...h, type: h.type === 'slipLeft' ? 'slipRight' : h.type === 'slipRight' ? 'slipLeft' : h.type })) : this.heads; }
   private moves: Record<Hand, Move[]> = { lead: [], rear: [] };
   private turns: Turn[] = [];
   private path: { t: number; x: number; z: number; yaw: number }[] = [{ t: 0, x: 0, z: 0, yaw: 0 }];
@@ -213,7 +216,7 @@ export class Scene {
     sh += 4 * Math.sin(w * 0.5 * TAU + ph[2]); side += 2 * Math.sin(w * 0.45 * TAU + ph[3]); lean += 2 * Math.sin(w * 0.35 * TAU + ph[4]);
     const hipAt = V(px, drop - bob, pz);
     // upper body: lean about the hips, then facing
-    const up = (p: Vec3) => add(yaw(roll(pitch(V(p.x, p.y - f.torso, p.z), lean), side), face), hipAt);
+    const up = (p: Vec3) => add(yaw(roll(pitch(V(p.x, p.y - f.torso, p.z), -lean), side), face), hipAt);
     const P: Vec3[] = new Array(33);
     const sc = f.torso / 0.5;
     const L = yaw(V(f.hs, 0, 0), -f.blade + sh), R = yaw(V(-f.hs, 0, 0), -f.blade + sh);
@@ -255,9 +258,25 @@ export class Scene {
     return P;
   }
 
+  /** Step back until head to hips is comfortably in shot, as the app makes people do. */
+  frameUp(c: Camera): Camera {
+    const P = this.body(0), tilt = -Math.atan2(0.15 + c.height - 1.0, c.dist) / rad * 0.6, focal = c.aspect < 1 ? 0.95 : 1.25;
+    let dist = c.dist;
+    for (; dist < 4.5; dist += 0.1) {
+      const ok = [0, 11, 12, 15, 16, 23, 24].every((i) => {
+        const q = yaw(P[i], c.yaw), e = pitch(V(q.x, q.y + (c.height - 1.0), q.z), tilt), Z = e.z + dist;
+        const x = 0.5 + (focal * e.x) / Z / c.aspect, y = 0.5 + (focal * (e.y + 0.02)) / Z;
+        return x > 0.14 && x < 0.86 && y > 0.09 && y < 0.93;
+      });
+      if (ok) break;
+    }
+    return { ...c, dist };
+  }
+
   /** Film the scene. `lead-in` time is included; frames may be null (dropped by the tracker). */
-  film(c: Camera, endMs: number, r: Rng): { t: number; frame: PoseFrame | null }[] {
+  film(cam0: Camera, endMs: number, r: Rng): { t: number; frame: PoseFrame | null }[] {
     const out: { t: number; frame: PoseFrame | null }[] = [];
+    const c = this.frameUp(cam0);
     const sp = this.f.stance === 'southpaw';
     const camPitch = Math.atan2(0.15 + c.height - 1.0, c.dist) / rad;
     const focal = c.aspect < 1 ? 0.95 : 1.25;
@@ -369,7 +388,7 @@ export function boxingRound(seed: number, ms = 20000, opts: { fighter?: Fighter;
     t = Math.max(free.lead, free.rear) + range(r, 150, 1300);
     if (r() < 0.3 && t < ms - 2500) t = s.headMove(pick(r, ['slipLeft', 'slipRight', 'duck', 'roll', 'pullBack'] as const), t) + range(r, 120, 600);
   }
-  return { seed, fighter: f, camera: c, frames: s.film(c, ms, r), punches: s.punches, heads: s.heads };
+  return { seed, fighter: f, camera: c, frames: s.film(c, ms, r), punches: s.punches, heads: s.headTruth() };
 }
 
 // ------------------------------------------------------------------------- things that aren't ---
@@ -411,7 +430,7 @@ export function idleRound(kind: Activity, seed: number, ms = 12000, opts: { figh
       case 'parry': { const p = range(r, 90, 170), g = s.guardPos[h]; s.move(h, t, p, add(g, V(-sg * range(r, 0.05, 0.13), range(r, -0.02, 0.06), -range(r, 0, 0.07)))); s.home(h, t + p + 20, p * 1.4); t += 2.5 * p + range(r, 200, 900); break; }
     }
   }
-  return { seed, kind, fighter: f, camera: c, frames: s.film(c, ms, r), heads: s.heads };
+  return { seed, kind, fighter: f, camera: c, frames: s.film(c, ms, r), heads: s.headTruth() };
 }
 
 /** The calibration flow, filmed: guard held for 5.5 s, then five of each punch. */
