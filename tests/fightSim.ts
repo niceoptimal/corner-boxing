@@ -9,7 +9,6 @@
 // other glove, occlusion, dropped frames and irregular frame timing.
 //
 // It is still a simulation. Good numbers here are not evidence about real users.
-import { LM } from '../src/engine/landmarks';
 import type { HeadMoveType, Landmark, PoseFrame, PunchBase, Stance, Vec3 } from '../src/engine/types';
 
 // ---------------------------------------------------------------------------------- random ---

@@ -194,3 +194,32 @@ export function yawDiff(a: number, b: number): number {
   while (d < -180) d += 360;
   return d;
 }
+
+/** Learns the person's size while they move, for anyone who hasn't calibrated. A single frame is a
+ * poor ruler: turned side-on or with depth under-read, the shoulders and arms look shorter than
+ * they are, so this follows the long end of what it sees and keeps it in human proportion. */
+export class BodyScale {
+  private sw = 0;
+  private arm = 0;
+  private torso = 0;
+  private lastT = 0;
+  reset() { this.sw = this.arm = this.torso = 0; }
+  update(frame: PoseFrame): { shoulderWidth: number; armLength: number } {
+    const w = frame.world, im = frame.image;
+    const dt = Math.min(100, Math.max(1, frame.t - this.lastT)) / 33;
+    this.lastT = frame.t;
+    const sw = dist(w[LM.leftShoulder], w[LM.rightShoulder]);
+    const limb = (s: number, e: number, h: number) => dist(w[s], w[e]) + dist(w[e], w[h]);
+    const arm = Math.max(limb(LM.leftShoulder, LM.leftElbow, LM.leftWrist), limb(LM.rightShoulder, LM.rightElbow, LM.rightWrist));
+    const hips = vis(im[LM.leftHip]) > VIS && vis(im[LM.rightHip]) > VIS;
+    const torso = dist(mid(w[LM.leftShoulder], w[LM.rightShoulder]), mid(w[LM.leftHip], w[LM.rightHip]));
+    // asymmetric steps settle at roughly the 80th percentile
+    const follow = (cur: number, x: number) => (cur ? cur + (x > cur ? 0.02 : -0.005) * cur * dt * Math.min(1, Math.abs(x - cur) / (0.03 * cur)) : x);
+    this.sw = follow(this.sw, sw); this.arm = follow(this.arm, arm);
+    if (hips) this.torso = this.torso ? this.torso + 0.03 * dt * (torso - this.torso) : torso;
+    let width = this.sw;
+    if (this.torso > 0.25) width = Math.min(0.95 * this.torso, Math.max(0.62 * this.torso, width));
+    width = Math.max(0.2, width);
+    return { shoulderWidth: width, armLength: Math.min(2.1 * width, Math.max(1.35 * width, this.arm)) };
+  }
+}

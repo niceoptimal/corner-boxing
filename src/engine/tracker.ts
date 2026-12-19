@@ -1,5 +1,5 @@
 // Orchestrates all engine modules for one frame. Framework-free.
-import { computeFeatures, type FrameFeatures } from './features';
+import { BodyScale, computeFeatures, type FrameFeatures } from './features';
 import { assessFrame, handsAboveHead, type QualityResult } from './frameQuality';
 import { checkForm, type FormState } from './formChecks';
 import { GestureTracker, type GestureEvent, type GestureState } from './gestures';
@@ -40,6 +40,7 @@ export class Tracker {
   gestures = new GestureTracker();
   smoother = new PoseSmoother();
   thresholds: Thresholds;
+  private body = new BodyScale();
   private guardDownSince = 0;
   private guardDropFired = false;
 
@@ -63,14 +64,14 @@ export class Tracker {
   process(rawFrame: PoseFrame | null, t: number, brightness?: number): TrackerOutput {
     // Smooth landmark jitter before anything reads it (the skeleton drawn also uses this).
     const frame = rawFrame ? this.smoother.apply(rawFrame) : null;
-    if (!rawFrame) this.smoother.reset();
+    if (!rawFrame) this.smoother.miss(t);
     const quality = assessFrame(frame?.image ?? null, !!this.opts.needFullBody, brightness);
     const present = quality.upperBodyOk;
     let ff: FrameFeatures | null = null, form: FormState | null = null;
     let punches: PunchEvent[] = [], impacts: PunchEvent[] = [], head: HeadMoveEvent | null = null, guardDropped = false;
 
     if (frame && present) {
-      ff = computeFeatures(frame, this.opts.stance, this.opts.calib);
+      ff = computeFeatures(frame, this.opts.stance, this.opts.calib ?? this.body.update(frame));
       if (ff) {
         const boxing = this.opts.boxing !== false;
         if (boxing) { punches = this.punch.update(ff); impacts = this.punch.impacts; }
