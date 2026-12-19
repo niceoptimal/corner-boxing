@@ -25,6 +25,8 @@ export interface PoseEngine {
   detect(video: HTMLVideoElement, t: number, luma: boolean): Promise<PoseResult>;
   /** true once the engine can't be used any more */
   dead: boolean;
+  /** it died because the system took the graphics context away, not through a fault of its own */
+  contextLost?: boolean;
   close(): void;
 }
 
@@ -69,11 +71,12 @@ async function grab(video: HTMLVideoElement, t: number): Promise<ImageBitmap | V
 class NoWorkers extends Error {}
 
 /** Budgets (ms). Downloading is allowed to be slow on a first web visit; starting up is not. */
-export const LIMITS = { boot: 6000, fetch: 90_000, start: 20_000, firstFrames: 6000, frame: 2500 };
+export const LIMITS = { boot: 12_000, fetch: 90_000, start: 20_000, firstFrames: 6000, frame: 2500 };
 
 class WorkerEngine implements PoseEngine {
   readonly thread = 'worker' as const;
   dead = false;
+  contextLost = false;
   private seq = 0;
   private answered = 0;
   private waiting: { id: number; ok: (r: PoseResult) => void; fail: (e: Error) => void; t: number; aspect: number; timer: number } | null = null;
@@ -125,7 +128,7 @@ class WorkerEngine implements PoseEngine {
   }
 
   private onMessage(m: FromWorker) {
-    if (m.type === 'lost') { this.kill('graphics context lost'); return; }
+    if (m.type === 'lost') { this.contextLost = true; this.kill('graphics context lost'); return; }
     if (m.type !== 'result' && m.type !== 'frameError') return;
     const q = this.waiting;
     if (!q || q.id !== m.id) return;
@@ -153,6 +156,7 @@ class WorkerEngine implements PoseEngine {
 class MainEngine implements PoseEngine {
   readonly thread = 'main' as const;
   dead = false;
+  contextLost = false;
   private lumaCtx: CanvasRenderingContext2D | null = null;
   private constructor(private lm: PoseLandmarker, readonly variant: ModelVariant, readonly delegate: Delegate) {}
 
@@ -171,7 +175,7 @@ class MainEngine implements PoseEngine {
           minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
         });
         const eng = new MainEngine(lm, variant, delegate);
-        canvas.addEventListener('webglcontextlost', () => { eng.dead = true; });
+        canvas.addEventListener('webglcontextlost', () => { eng.dead = eng.contextLost = true; });
         return eng;
       } catch (e) { console.warn(`PoseLandmarker ${delegate} failed`, e); lastErr = e; }
     }
@@ -223,6 +227,9 @@ function firstTier(): number {
 }
 
 let tier = -1;
+/** A slow start (busy phone, slow first download) isn't proof that workers are broken: one more try next session. */
+let secondChance: 'unused' | 'due' | 'used' = 'unused';
+let losses = 0;
 let current: PoseEngine | null = null;
 let loading: { variant: ModelVariant; p: Promise<PoseEngine> } | null = null;
 
@@ -239,6 +246,7 @@ async function load(variant: ModelVariant): Promise<PoseEngine> {
     } catch (err) {
       console.warn(`pose tracking: ${TIERS[tier]} unavailable`, err);
       setMetrics({ lastProblem: `${TIERS[tier]}: ${(err as Error)?.message ?? err}` });
+      if (secondChance === 'unused' && /timed out/.test(String(err))) secondChance = 'due';
       if (tier >= TIERS.length - 1) { tier = firstTier(); throw err; } // "Try again" starts from the top
       tier = err instanceof NoWorkers ? TIERS.length - 1 : tier + 1; // a second worker would fail the same way
     }
@@ -249,7 +257,8 @@ async function load(variant: ModelVariant): Promise<PoseEngine> {
 export async function getPoseEngine(variant: ModelVariant = 'lite'): Promise<PoseEngine> {
   while (loading && loading.variant !== variant) await loading.p.catch(() => null);
   if (loading) return loading.p;
-  if (current && !current.dead && current.variant === variant) return current;
+  if (current && secondChance === 'due') { secondChance = 'used'; tier = firstTier(); }
+  else if (current && !current.dead && current.variant === variant) return current;
   const p = load(variant);
   loading = { variant, p };
   try { return await p; } finally { loading = null; }
@@ -262,7 +271,12 @@ export async function replaceEngine(broken: PoseEngine, hadWorkedMs: number): Pr
     setMetrics({ restarts: liveMetrics.restarts + 1 });
     broken.close();
     current = null;
-    if (hadWorkedMs < 10_000 && tier < TIERS.length - 1) tier++;
+    if (hadWorkedMs >= 10_000) losses = 0;
+    const excused = hadWorkedMs >= 10_000 || (broken.contextLost && ++losses <= 2);
+    if (!excused && tier < TIERS.length - 1) {
+      tier++;
+      if (secondChance === 'unused') secondChance = 'due'; // try the fast way again next session
+    }
   }
   return getPoseEngine(broken.variant);
 }
