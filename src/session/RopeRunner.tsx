@@ -32,7 +32,7 @@ export function RopeRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: { inter
       if (e.type === 'roundStart') { before.current = counter.current.clean; coach.sfx.go(); coach.say(e.round === 1 ? 'Skip!' : e.round === clock.current.cfg.rounds ? 'Last one. Go!' : 'Go again!', 'essential', 'urgent'); }
       if (e.type === 'half') coach.say(vary('rope', ['Halfway. Stay light.', 'Halfway. Small jumps, loose wrists.']), 'normal');
       if (e.type === 'warning') coach.say('Ten seconds!', 'normal');
-      if (e.type === 'roundEnd') { coach.sfx.longBeep(); coach.say(`${e.round < clock.current.cfg.rounds ? 'Rest' : 'Time'}. ${n} jump${n === 1 ? '' : 's'}.`, 'essential', 'urgent'); }
+      if (e.type === 'roundEnd') { coach.sfx.longBeep(); coach.say(`${e.round < clock.current.cfg.rounds ? 'Rest' : 'Time'}. ${n ? `${n} jump${n === 1 ? '' : 's'}.` : 'I couldn’t count any jumps. Keep your hips and feet in the picture.'}`, 'essential', 'urgent'); }
       if (e.type === 'done') finish(false);
     }
     if (evs.length) setPhase(clock.current.phase);
