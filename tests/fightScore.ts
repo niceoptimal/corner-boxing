@@ -10,6 +10,8 @@ import { ACTIVITIES, boxingRound, calibrationRound, idleRound, type Activity, ty
 
 export const TUNE_SEED = 100_000;
 export const HELD_OUT_SEED = 900_000;
+/** For the everyday regression test (tests/fightBenchmark.test.ts), so running it never touches the held-out rounds. */
+export const REGRESSION_SEED = 300_000;
 
 type TrackerCtor = typeof Tracker;
 type CalibCtor = typeof CalibrationSession;
