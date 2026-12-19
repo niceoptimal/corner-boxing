@@ -127,8 +127,8 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   const hook = !!attack && attack.attack.includes('Hook');
   const tellP = attack ? clamp01((now - attack.tellAt) / Math.max(1, attack.at - attack.tellAt)) : 0;
   const amp = attack ? sc.tellAmp * Math.sin(Math.min(1, tellP * 1.15) * Math.PI * 0.5) : 0;
-  // the springs trail by about 65 ms, so the swing is aimed that much early and lands on time
-  const strike = attack && !attack.feint ? clamp01((now + 65 - (attack.at - 230)) / 230) : 0;
+  // the springs trail by about 85 ms, so the swing is aimed that much early and lands on time
+  const strike = attack && !attack.feint ? clamp01((now + 85 - (attack.at - 230)) / 230) : 0;
   const after = attack && now > attack.at ? clamp01((now - attack.at) / 340) : 0;
   const dodged = !!attack && (attack.grade === 'perfect' || attack.grade === 'dodged');
   const thrown = strike > 0 ? ease(strike) * (1 - ease(after)) : 0;
