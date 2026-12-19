@@ -22,6 +22,8 @@ import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.kdtree import KDTree
 from mathutils.bvhtree import BVHTree
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from muscles import Relief
 from bl_ext.user_default.mpfb.services import HumanService, LocationService, TargetService
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -48,7 +50,7 @@ BUILD = [
     ('neck-scale-depth-incr', 0.35), ('neck-scale-horiz-incr', 0.3), ('measure-neck-circ-incr', 0.35),
     ('stomach-pregnant-decr', 0.35), ('stomach-tone-incr', 1.0),
     # face: square jaw, strong cheekbones and brow, a nose that has been hit before
-    ('head-square', 0.35), ('head-scale-horiz-incr', 0.15), ('head-scale-vert-incr', 0.12), ('head-scale-depth-incr', 0.15),
+    ('head-oval', 0.35), ('head-scale-horiz-incr', 0.10), ('head-scale-depth-incr', 0.15), ('forehead-scale-vert-decr', 0.55), ('forehead-temple-decr', 0.2),
     ('chin-width-incr', 0.35), ('chin-bones-incr', 0.4), ('chin-prominent-incr', 0.25),
     ('nose-width2-incr', 0.35), ('nose-hump-incr', 0.15), ('forehead-nubian-incr', 0.2),
     ('mouth-scale-horiz-incr', 0.15),
@@ -59,7 +61,7 @@ for side in ('l', 'r'):
         (side + '-upperarm-scale-horiz-incr', 0.1), (side + '-upperarm-scale-depth-incr', 0.1),
         (side + '-lowerarm-muscle-incr', 0.6), (side + '-lowerarm-scale-horiz-incr', 0.1),
         (side + '-upperleg-muscle-incr', 0.5), (side + '-lowerleg-muscle-incr', 0.6),
-        (side + '-cheek-bones-incr', 0.35), (side + '-cheek-volume-decr', 0.25),
+        (side + '-cheek-bones-incr', 0.5), (side + '-cheek-volume-decr', 0.3), (side + '-eye-scale-incr', 0.35), (side + '-eye-height2-incr', 0.35),
     ]
 info['targets'] = [{'target': t, 'value': v} for t, v in BUILD]
 info['rig'] = 'mixamo'
@@ -270,6 +272,54 @@ def weights_from_body(pos, k=10):
     return W / W.sum(1, keepdims=True)
 
 
+# Anatomical relief on the game mesh, plus a four-times-finer copy carrying everything for the bakes.
+def vertex_normals(pos, polys):
+    n = np.zeros_like(pos)
+    for f in polys:
+        a = np.cross(pos[f[1]] - pos[f[0]], pos[f[2]] - pos[f[0]]) + (np.cross(pos[f[2]] - pos[f[0]], pos[f[3]] - pos[f[0]]) if len(f) > 3 else 0)
+        for i in f:
+            n[i] += a
+    return n / np.maximum(1e-12, np.linalg.norm(n, axis=1, keepdims=True))
+
+
+W_ARM = W_BODY[:, [BI[a + b] for a in ('Left', 'Right') for b in ('Arm', 'ForeArm', 'Hand')]].sum(1)
+relief = Relief(V, POLYS, W_ARM, P, HAND['Left']['palm'], HAND['Left']['thumb'], EYE['Left'])
+hi = bpy.data.objects.new('hi', body.data.copy())
+scene.collection.objects.link(hi)
+if hi.data.shape_keys:
+    hi.shape_key_clear()
+hi.data.vertices.foreach_set('co', V.astype(np.float32).ravel())
+sub = hi.modifiers.new('s', 'SUBSURF')
+sub.levels = sub.render_levels = 2
+bpy.context.view_layer.update()
+hm = bpy.data.meshes.new_from_object(hi.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+hi.modifiers.clear()
+hi.data = hm
+
+
+def relax(d, e, n, keep_):
+    """Soften the field a little and take out part of its average, so limbs gain form, not girth."""
+    d = lap_smooth(d, e, n, 0.5)
+    return d - keep_ * lap_smooth(d, e, 40 * max(1, n), 0.5)
+
+
+HV = np.empty(len(hm.vertices) * 3, np.float32)
+hm.vertices.foreach_get('co', HV)
+HV = HV.reshape(-1, 3).astype(float)
+HN = np.empty(len(HV) * 3, np.float32)
+hm.vertices.foreach_get('normal', HN)
+HN = HN.reshape(-1, 3)
+HE = edges_of(hm)
+GAIN = 1.0
+hd_ = lap_smooth(relief.field(HV, HN, True), HE, 3, 0.5) * GAIN
+HV = HV + HN * hd_[:, None]
+hm.vertices.foreach_set('co', HV.astype(np.float32).ravel())
+hm.update()
+NRM = vertex_normals(V, POLYS)
+V = V + NRM * (lap_smooth(relief.field(V, NRM), E, 1, 0.4) * GAIN)[:, None]
+NRM = vertex_normals(V, POLYS)
+
+
 def finish_object(ob, W):
     """Write weights (best 4), parent to the rig."""
     ob.vertex_groups.clear()
@@ -402,6 +452,11 @@ def pal(name):
     return ((PAL[name] + 0.5) / 16, 0.25)
 
 
+if "--look" in argv:
+    body.data.vertices.foreach_set("co", V.astype(np.float32).ravel()) if not body.data.shape_keys else None
+    bpy.ops.wm.save_as_mainfile(filepath=OUT + ".blend")
+    sys.exit()
+
 # --------------------------------------------------------------------------------------------
 # Shorts: a lofted garment, then a real cloth simulation for the folds
 # --------------------------------------------------------------------------------------------
@@ -425,9 +480,9 @@ def slice_radius(zz, c, sel, n, half=0.014):
     return np.convolve(np.concatenate([out[-2:], out, out[:2]]), np.ones(5) / 5, 'valid')
 
 
-NC = 112  # columns round the hips
+NC = 88  # columns round the hips
 HALF = NC // 2
-INS = 26  # extra inseam columns per leg
+INS = 20  # extra inseam columns per leg
 crotch_z = hips_z - 0.155
 rows_up = np.concatenate([np.linspace(WAIST, WAIST - BAND, 5), np.linspace(WAIST - BAND, crotch_z, 17)[1:]])
 rows_dn = np.linspace(crotch_z, HEM, 24)[1:]
@@ -630,7 +685,7 @@ def hull2d(points):
 
 
 for s, sx in (('Left', 1), ('Right', -1)):
-    sel = (V[:, 2] < BOOT_TOP + 0.03) & (V[:, 0] * sx > 0)
+    sel = (V[:, 2] < BOOT_TOP + 0.07) & (V[:, 0] * sx > 0)
     lv, lf = cleaned(V + NRM * 0.0075, [f for f in POLYS if all(sel[i] for i in f)])
     bm = bmesh.new()  # cap the open top so it can be fused as a solid
     add_faces(bm, lv, lf)
@@ -969,6 +1024,154 @@ print('HEAD unit', top_z - eyeC[2], 'min', hd.min(0), 'max', hd.max(0))
 skin_img = next(i for i in bpy.data.images if 'darkskinned' in i.name)
 
 
+MASK = None
+
+
+def pixels(im):
+    a = np.empty(im.size[0] * im.size[1] * 4, np.float32)
+    im.pixels.foreach_get(a)
+    return a.reshape(im.size[1], im.size[0], 4)
+
+
+def gauss(a, sig):
+    """Gaussian blur of a 2D array (FFT)."""
+    fy, fx = np.fft.fftfreq(a.shape[0])[:, None], np.fft.rfftfreq(a.shape[1])[None]
+    return np.fft.irfft2(np.fft.rfft2(a) * np.exp(-2 * (math.pi * sig) ** 2 * (fx ** 2 + fy ** 2)), a.shape)
+
+
+def select_only(ob, *more):
+    for o in bpy.data.objects:
+        o.select_set(o is ob or o in more)
+    bpy.context.view_layer.objects.active = ob
+
+
+def emit_attribute(attr, size, margin, non_color=True):
+    """Bake a point attribute of the body into a texture."""
+    im = bpy.data.images.new('tmp_' + attr, size, size, float_buffer=True)
+    im.colorspace_settings.name = 'Non-Color'
+    m = bpy.data.materials.new('tmp')
+    m.use_nodes = True
+    t = m.node_tree
+    t.nodes.clear()
+    o_, e_, a_, i_ = (t.nodes.new(k) for k in ('ShaderNodeOutputMaterial', 'ShaderNodeEmission', 'ShaderNodeAttribute', 'ShaderNodeTexImage'))
+    a_.attribute_name = attr
+    i_.image = im
+    t.nodes.active = i_
+    t.links.new(a_.outputs['Color'], e_.inputs[0])
+    t.links.new(e_.outputs[0], o_.inputs[0])
+    body.data.materials.clear()
+    body.data.materials.append(m)
+    select_only(body)
+    scene.cycles.samples = 4
+    scene.render.bake.margin = margin
+    bpy.ops.object.bake(type='EMIT')
+    return pixels(im)
+
+
+# How oily / wet the skin is, as a roughness per vertex: forehead, nose, shoulders and chest shine most.
+def ball(c, r):
+    return np.exp(-((np.linalg.norm(BV * [1, 1, 1] - c, axis=1) / r) ** 2)) + np.exp(-((np.linalg.norm(BV * [-1, 1, 1] - c, axis=1) / r) ** 2))
+
+
+ex, ey, ez = EYE['Left']
+oil = 0.9 * ball([0, ey - .01, ez + .045], .035) + 0.9 * ball([0, ey - .03, ez - .03], .018) + 0.5 * ball([.04, ey, ez - .025], .02)
+oil += 0.8 * ball(P['LeftArm'] + [0.03, 0, .04], .09) + 0.6 * ball([.09, -.15, 1.40], .10) + 0.5 * ball([0, -.12, 1.2], .10) + 0.5 * ball([.12, .12, 1.45], .12)
+rough = 0.60 - 0.20 * np.clip(oil, 0, 1)
+rough -= 0.16 * np.clip(ball([0.008, ey - .025, ez - .066], .014), 0, 1)  # lips
+a = body.data.attributes.new('one', 'FLOAT_VECTOR', 'POINT')
+a.data.foreach_set('vector', np.ones(len(BV) * 3, np.float32))
+a = body.data.attributes.new('rgh', 'FLOAT_VECTOR', 'POINT')
+a.data.foreach_set('vector', np.column_stack([rough, np.clip((BV[:, 2] - (ez - .12)) / .04, 0, 1), np.zeros(len(BV))]).astype(np.float32).ravel())
+
+scene.render.engine = 'CYCLES'
+scene.cycles.use_denoising = False
+rig.data.pose_position = 'REST'
+for p in body.data.polygons:
+    p.material_index = 0
+MASK = emit_attribute('one', TEX, 0)[:, :, 0] > 0.5
+RGH = emit_attribute('rgh', TEX, 16)
+
+# The photo skin has light and shade painted into it. Take the broad part out, so the only light on
+# the body is the light in the ring (the relief is real now and does not need paint).
+if skin_img.size[0] != TEX:
+    skin_img.scale(TEX, TEX)
+sk = pixels(skin_img)
+lum = sk[:, :, :3] @ np.array([.3, .59, .11], np.float32)
+w = MASK.astype(float)
+low_ = gauss(lum * w, 22) / np.maximum(gauss(w, 22), 0.02)
+target = np.median(lum[MASK])
+headm = RGH[:, :, 1]
+gain = np.clip(target / np.maximum(low_, 1e-3), 0.6, 1.8) ** (0.85 - 0.45 * headm)
+detail = lum - gauss(lum, 3.0)
+sk[:, :, :3] = np.clip(sk[:, :, :3] * gain[:, :, None], 0, 1)
+flat_img = bpy.data.images.new('skin_flat', TEX, TEX)
+flat_img.pixels.foreach_set(sk.astype(np.float32).ravel())
+flat_img.update()
+flat_img.pack()
+print('FLATTEN', target, gain.min(), gain.max())
+
+
+def bake_hi(kind, size, samples):
+    """Bake the dense sculpt onto the game mesh."""
+    im = bpy.data.images.new('hi_' + kind, size, size, float_buffer=True)
+    im.colorspace_settings.name = 'Non-Color'
+    m = bpy.data.materials.new('tmp')
+    m.use_nodes = True
+    t = m.node_tree.nodes.new('ShaderNodeTexImage')
+    t.image = im
+    m.node_tree.nodes.active = t
+    body.data.materials.clear()
+    body.data.materials.append(m)
+    hi.data.materials.clear()
+    hi.data.materials.append(bpy.data.materials.new('tmp_hi'))
+    for o in bpy.data.objects:
+        o.hide_render = o not in (body, hi, kit)
+    select_only(body, hi)
+    scene.cycles.samples = samples
+    b = scene.render.bake
+    b.margin, b.use_selected_to_active, b.cage_extrusion, b.max_ray_distance = 16, True, 0.010, 0.03
+    bpy.ops.object.bake(type=kind)
+    b.use_selected_to_active = False
+    for o in bpy.data.objects:
+        o.hide_render = False
+    return pixels(im)
+
+
+NRM_T = bake_hi('NORMAL', TEX, 8)[:, :, :3] * 2 - 1
+scene.world = scene.world or bpy.data.worlds.new('w')
+scene.world.light_settings.distance = 0.18
+AO_T = np.clip(bake_hi('AO', 1024, 160)[:, :, 0], 0, 1)
+hi.hide_render = True
+# skin texture: pores and fine lines from the photo, as tiny slopes only
+dx = (np.roll(detail, -1, 1) - np.roll(detail, 1, 1)) * w
+dy = (np.roll(detail, -1, 0) - np.roll(detail, 1, 0)) * w
+NRM_T[:, :, 0] -= np.clip(dx * 1.6, -.12, .12)
+NRM_T[:, :, 1] -= np.clip(dy * 1.6, -.12, .12)
+NRM_T /= np.maximum(1e-6, np.linalg.norm(NRM_T, axis=2, keepdims=True))
+print('NORMAL mean', NRM_T[MASK].mean(0), 'AO', AO_T.mean())
+
+
+def save_image(name, rgb, fmt):
+    h_, w_ = rgb.shape[:2]
+    im = bpy.data.images.new(name, w_, h_)
+    im.colorspace_settings.name = 'Non-Color'
+    im.pixels.foreach_set(np.dstack([rgb, np.ones((h_, w_))]).astype(np.float32).ravel())
+    im.filepath_raw = OUT + '.' + name + ('.jpg' if fmt == 'JPEG' else '.png')
+    im.file_format = fmt
+    im.save(quality=96) if fmt == 'JPEG' else im.save()
+    r = bpy.data.images.load(im.filepath_raw)
+    r.colorspace_settings.name = 'Non-Color'
+    r.name = name + '_tex'
+    r.pack()
+    return r
+
+
+IMG_N = save_image('skin_normal', NRM_T * 0.5 + 0.5, 'JPEG')
+half_ = lambda a: (a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2]) / 4
+fine_r = half_(np.clip(RGH[:, :, 0] - detail * 1.5 * w, .25, .9))
+IMG_ORM = save_image('skin_orm', np.dstack([AO_T, fine_r, np.zeros_like(AO_T)]), 'PNG')
+
+
 def skin_material(name, hair_top, fade, beard, tint):
     """Emission-only: skin photo x tint, with hair painted by position on the head."""
     m = bpy.data.materials.new(name)
@@ -978,7 +1181,7 @@ def skin_material(name, hair_top, fade, beard, tint):
     N, L = t.nodes.new, t.links.new
     out, em, img, at, sep = N('ShaderNodeOutputMaterial'), N('ShaderNodeEmission'), N('ShaderNodeTexImage'), N('ShaderNodeAttribute'), N('ShaderNodeSeparateXYZ')
     L(em.outputs[0], out.inputs[0])
-    img.image = skin_img
+    img.image = flat_img
     at.attribute_name = 'hp'
     L(at.outputs['Vector'], sep.inputs[0])
 
@@ -1043,10 +1246,7 @@ def skin_material(name, hair_top, fade, beard, tint):
     return m
 
 
-scene.render.engine = 'CYCLES'
-scene.cycles.use_denoising = False
-scene.render.bake.margin = 12
-rig.data.pose_position = 'REST'
+scene.render.bake.margin = 16
 
 
 def bake_skin(name, *a):
@@ -1069,8 +1269,6 @@ def bake_skin(name, *a):
     return im
 
 
-for p in body.data.polygons:
-    p.material_index = 0
 IMG_A = bake_skin('skin_boxer', 0.97, 0.45, 0.0, (1.0, 1.12, 0.94))
 IMG_B = bake_skin('skin_partner', 0.50, 0.30, 0.93, (1.02, 0.86, 1.0))
 
@@ -1080,7 +1278,7 @@ IMG_B = bake_skin('skin_partner', 0.50, 0.30, 0.93, (1.02, 0.86, 1.0))
 scene.cycles.samples = 96
 scene.world = scene.world or bpy.data.worlds.new('w')
 scene.world.light_settings.distance = 0.35
-for o in [body, kit] + extras:
+for o in [kit] + extras:
     a = o.data.color_attributes.new('AO', 'FLOAT_COLOR', 'POINT')
     o.data.color_attributes.active_color = a
     if not o.data.materials:
@@ -1099,10 +1297,10 @@ def bake_ao(objs, hide):
         o.select_set(False)
 
 
-bake_ao([body, kit], extras)
+bake_ao([kit], extras)
 bake_ao(gloves, mitts)
 bake_ao(mitts, gloves)
-for o in [body, kit] + extras:
+for o in [kit] + extras:
     o.hide_render = False
     a = o.data.color_attributes['AO']
     n = len(a.data)
@@ -1149,7 +1347,18 @@ def only_material(o, m):
         p.material_index = 0
 
 
-only_material(body, simple('skin', IMG_A))
+ms = simple('skin', IMG_A, ao=False)
+t = ms.node_tree
+bsdf = t.nodes.get('Principled BSDF')
+n_, nm, r_, sp = (t.nodes.new(k) for k in ('ShaderNodeTexImage', 'ShaderNodeNormalMap', 'ShaderNodeTexImage', 'ShaderNodeSeparateColor'))
+n_.image, r_.image = IMG_N, IMG_ORM  # ORM: red = ambient occlusion (the app reads it), green = roughness
+t.links.new(n_.outputs[0], nm.inputs['Color'])
+t.links.new(nm.outputs[0], bsdf.inputs['Normal'])
+t.links.new(r_.outputs[0], sp.inputs[0])
+t.links.new(sp.outputs[1], bsdf.inputs['Roughness'])
+t.links.new(sp.outputs[2], bsdf.inputs['Metallic'])
+only_material(body, ms)
+bpy.data.objects.remove(hi, do_unlink=True)
 mk = simple('kit')
 for o in [kit] + extras:
     only_material(o, mk)
@@ -1160,7 +1369,7 @@ for o in (eyes, brows, lashes):
 ref = new_object('skin_partner', [(0, 0, 0), (0.001, 0, 0), (0, 0, 0.001)], [(0, 1, 2)], uvs=[(0, 0), (1, 0), (0, 1)])
 only_material(ref, simple('skin_partner', IMG_B, ao=False))
 for img in bpy.data.images:
-    if img.size[0] > 1024 and img not in (IMG_A, IMG_B):
+    if img.size[0] > 1024 and img not in (IMG_A, IMG_B, IMG_N, IMG_ORM):
         img.scale(1024, int(1024 * img.size[1] / img.size[0]))
 
 tot = 0
