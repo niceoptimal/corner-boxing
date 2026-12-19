@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Flag, Pause, Play, Share2, SkipBack, SkipForward, Trash2, Video } from 'lucide-react';
+import { useStore } from '../app/store';
 import { db, type RecordingRecord } from '../data/db';
 import { BONES } from '../engine/landmarks';
 import { shareBlob } from '../lib/shareFile';
@@ -18,6 +19,7 @@ async function confirmDelete(id: number): Promise<boolean> {
 }
 
 export function Recordings() {
+  const { go } = useStore();
   const [list, setList] = useState<Item[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [free, setFree] = useState<number | null>(null);
@@ -42,7 +44,7 @@ export function Recordings() {
   return (
     <Page title="Recordings">
       {failed && <Empty icon={<Video size={30} />} title="Couldn’t read your recordings">Close the app fully and open it again.</Empty>}
-      {list?.length === 0 && <Empty icon={<Video size={30} />} title="No recordings yet">Switch on “Record” before pads, shadowboxing or a workout. You’ll get the video here with your skeleton drawn on it and every fault marked.</Empty>}
+      {list?.length === 0 && <Empty icon={<Video size={30} />} title="No recordings yet">Switch on “Record” before pads, shadowboxing or a workout. You’ll get the video here with your skeleton drawn on it and every fault marked.<br /><button className="btn primary" onClick={() => go({ name: 'shadow' })}>Go to shadowboxing</button></Empty>}
       {!!list?.length && (<>
         <p className="small muted">{plural(list.length, 'recording')}, {mb(total)}. They stay on this phone{free !== null ? `, which has about ${mb(free)} left for the app` : ''}.</p>
         <div className="card list">

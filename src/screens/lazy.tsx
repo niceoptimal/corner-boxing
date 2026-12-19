@@ -29,24 +29,36 @@ export function PadHolder(p: PadProps) {
     if (c && still) { c.width = still.width; c.height = still.height; c.getContext('2d')!.drawImage(still, 0, 0); }
   }, [on, p.height]);
   useEffect(() => {
-    if (!on || !active) return;
-    let raf = 0, tries = 0;
-    // A WebGL picture can only be copied in the same frame it was drawn, so keep trying until one lands.
-    const grab = () => {
-      const gl = slot.current?.querySelector<HTMLCanvasElement>('canvas.pad-preview');
+    const el = slot.current;
+    if (!on || !active || !el) return;
+    let raf = 0;
+    const t0 = performance.now(), probe = document.createElement('canvas');
+    probe.width = probe.height = 1;
+    const px = probe.getContext('2d', { willReadFrequently: true })!;
+    // A WebGL picture can only be copied in the same frame it was drawn, so look every frame until one
+    // lands: the first swaps the still for the live figure, a later one becomes the next still.
+    const look = (now: number) => {
+      const gl = el.querySelector<HTMLCanvasElement>('canvas.pad-preview');
       if (gl && gl.width > 1) {
-        const c = document.createElement('canvas');
-        c.width = gl.width; c.height = gl.height;
-        const x = c.getContext('2d', { willReadFrequently: true })!;
-        x.drawImage(gl, 0, 0);
-        if (x.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] > 0) { stills.set(p.height ?? 0, c); return; }
-        if (++tries > 40) return;
+        px.clearRect(0, 0, 1, 1);
+        px.drawImage(gl, gl.width >> 1, gl.height >> 1, 1, 1, 0, 0, 1, 1);
+        if (px.getImageData(0, 0, 1, 1).data[3] > 0) {
+          el.classList.add('live');
+          if (now - t0 > 1500) {
+            const c = document.createElement('canvas');
+            c.width = gl.width; c.height = gl.height;
+            c.getContext('2d')!.drawImage(gl, 0, 0);
+            stills.set(p.height ?? 0, c);
+            return;
+          }
+        }
       }
-      raf = requestAnimationFrame(grab);
+      if (now - t0 < 8000) raf = requestAnimationFrame(look); else el.classList.add('live');
     };
-    const t = setTimeout(() => { raf = requestAnimationFrame(grab); }, 1500);
-    return () => { clearTimeout(t); cancelAnimationFrame(raf); };
+    raf = requestAnimationFrame(look);
+    return () => { cancelAnimationFrame(raf); };
   }, [on, active, p.height]);
+  useEffect(() => { if (!on) slot.current?.classList.remove('live'); }, [on]);
   return <div ref={slot} className="pad-slot" style={{ height: p.height }}><canvas ref={under} className="pad-still" aria-hidden="true" />{on && <Pad {...p} />}</div>;
 }
 PadHolder.preload = Pad.preload;

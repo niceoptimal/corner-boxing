@@ -69,22 +69,22 @@ function Head({ value, caption, extra }: { value: string; caption: string; extra
 }
 
 /** One measure over time. At rest the header shows the latest value; while touched, the touched one. */
-export function LineChart({ points, height = 150, yMin, yMax, fmt, name, goal, extra, empty }:
-  { points: Point[]; height?: number; yMin?: number; yMax?: number; fmt: (v: number) => string; name: string; goal?: { y: number; label: string }; extra?: ReactNode; empty: ReactNode }) {
+export function LineChart({ points, height = 150, yMin, yMax, minSpan = 0, fmt, name, goal, extra, empty }:
+  { points: Point[]; height?: number; yMin?: number; yMax?: number; /** least height of the axis, so tiny wobbles don’t look like cliffs */ minSpan?: number; fmt: (v: number) => string; name: string; goal?: { y: number; label: string }; extra?: ReactNode; empty: ReactNode }) {
   const [box, w] = useWidth();
   const uid = useId().replace(/[^a-z0-9]/gi, '');
   const pl = 38, pr = 12, pt = 12, pb = 22;
   const g = useMemo(() => {
     if (!points.length || !w) return null;
     const ys = points.map((p) => p.y), lo0 = Math.min(...ys, goal?.y ?? Infinity), hi0 = Math.max(...ys, goal?.y ?? -Infinity);
-    const pad = Math.max((hi0 - lo0) * 0.15, hi0 * 0.04, 1e-3);
+    const pad = Math.max((hi0 - lo0) * 0.15, hi0 * 0.04, (minSpan - (hi0 - lo0)) / 2, 1e-3);
     const ticks = niceTicks(yMin ?? Math.max(0, lo0 - pad), yMax ?? hi0 + pad).filter((t) => yMax === undefined || t <= yMax);
     const lo = ticks[0], hi = ticks[ticks.length - 1];
     const X = (i: number) => (points.length === 1 ? (pl + w - pr) / 2 : pl + (i / (points.length - 1)) * (w - pl - pr));
     const Y = (y: number) => pt + (1 - (y - lo) / (hi - lo || 1)) * (height - pt - pb);
     const xy = points.map((p, i) => [X(i), Y(p.y)] as [number, number]);
     return { ticks, Y, xy, d: smoothPath(xy) };
-  }, [points, w, height, yMin, yMax, goal?.y]);
+  }, [points, w, height, yMin, yMax, minSpan, goal?.y]);
   const pick = usePick(points.length, (cx, r) => (points.length < 2 ? 0 : Math.round(((cx - r.left - pl) / (r.width - pl - pr)) * (points.length - 1))));
   if (!points.length) return <div className="chart-empty">{empty}</div>;
   const sel = pick.i ?? points.length - 1, cur = points[sel];
@@ -140,8 +140,10 @@ export function BarChart({ bars, height = 140, fmt, name, goal, extra, empty, cu
 }
 
 /** Tiny trend line next to a label. Decoration: the numbers beside it carry the meaning. */
-export function Spark({ ys, good }: { ys: number[]; good: boolean }) {
-  if (ys.length < 2) return null;
+export function Spark({ ys: all, good }: { ys: number[]; good: boolean }) {
+  if (all.length < 2) return null;
+  // At this size more than a dozen points is just noise: average them into 12.
+  const n = Math.min(12, all.length), ys = Array.from({ length: n }, (_, i) => { const part = all.slice(Math.floor((i * all.length) / n), Math.floor(((i + 1) * all.length) / n)); return part.reduce((a, b) => a + b, 0) / part.length; });
   const W = 84, H = 32, hi = Math.max(...ys), lo = Math.min(...ys);
   const p = ys.map((y, i) => [3 + (i / (ys.length - 1)) * (W - 9), 4 + (1 - (hi === lo ? 0.5 : (y - lo) / (hi - lo))) * (H - 8)] as [number, number]);
   const c = good ? 'var(--good)' : 'var(--bad)', e = p[p.length - 1];

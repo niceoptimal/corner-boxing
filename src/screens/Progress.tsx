@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Activity, BookOpen, Check, ChevronRight, Crosshair, Dumbbell, Flame, Gauge, Hand, Minus, Swords, Target, Timer as TimerIcon, Trash2, TrendingDown, TrendingUp, Zap, type LucideIcon } from 'lucide-react';
+import { Activity, BookOpen, Check, ChevronRight, Crosshair, Dumbbell, Flame, Gauge, Hand, Minus, HandFist, Target, Timer as TimerIcon, Trash2, TrendingDown, TrendingUp, Zap, type LucideIcon } from 'lucide-react';
 import { useStore } from '../app/store';
 import { avgGuardReturn, cleanPct, overallCleanPct, totalPunches } from '../engine/metrics';
 import { EXERCISES, type ExerciseId } from '../engine/repCounters';
@@ -9,11 +9,11 @@ import type { SessionRecord, SessionType } from '../data/db';
 import { deleteSession, personalBests, streak, weekSummary, type RecordKey } from '../data/progress';
 import { useCoachData } from '../data/coachData';
 import { BarChart, LineChart, Spark } from '../ui/charts';
-import { CountUp, Empty, Page, Seg, Stat, fmtAgo, fmtDate, fmtDur, pct, plural } from '../ui/components';
+import { CountUp, Empty, Page, Seg, Stat, fmtAgo, fmtDate, fmtDur, fmtTime, pct, plural } from '../ui/components';
 import { Sheet, askSheet, toast } from '../ui/sheet';
 import { PUNCH_LABEL, byMonth, cleanPoints, cleanReps, inRange, punches, returnPoints, trend, weakName, weakNow, weakShort, weekBars, type Range } from './progressStats';
 
-export const TYPE_ICON: Record<SessionType, LucideIcon> = { workout: Flame, pads: Crosshair, shadow: Swords, lesson: BookOpen, conditioning: Dumbbell, drill: Target, timer: TimerIcon, placement: Gauge, calibration: Gauge };
+export const TYPE_ICON: Record<SessionType, LucideIcon> = { workout: Flame, pads: Crosshair, shadow: HandFist, lesson: BookOpen, conditioning: Dumbbell, drill: Target, timer: TimerIcon, placement: Gauge, calibration: Gauge };
 const PUNCHES: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
 const sec = (v: number) => `${v.toFixed(2)} s`;
 
@@ -34,9 +34,9 @@ const RECORDS: Record<RecordKey, { icon: LucideIcon; label: string; fmt: (v: num
   clean: { icon: Target, label: 'Best clean rate', fmt: pct },
   combo: { icon: Crosshair, label: 'Best combo rate', fmt: pct },
   return: { icon: TimerIcon, label: 'Fastest guard return', fmt: (v) => sec(v / 1000) },
-  pushups: { icon: Dumbbell, label: 'Clean push-ups', fmt: (v) => String(v) },
-  plank: { icon: Hand, label: 'Longest plank', fmt: (v) => fmtDur(v) },
-  jumps: { icon: Activity, label: 'Rope jumps', fmt: (v) => String(v) },
+  pushups: { icon: Dumbbell, label: 'Most clean push-ups', fmt: (v) => String(v) },
+  plank: { icon: Hand, label: 'Longest plank', fmt: (v) => (v < 60 ? `${Math.round(v)} s` : fmtTime(v)) },
+  jumps: { icon: Activity, label: 'Most rope jumps', fmt: (v) => String(v) },
 };
 
 export function Progress() {
@@ -81,7 +81,7 @@ export function Progress() {
       <section className="card week-card">
         <div className="row">
           <div className="grow"><div className="eyebrow">This week</div><div className="week-total">{wk.sec ? fmtDur(wk.sec) : 'No training yet'}</div></div>
-          <span className={`chip ${left <= 0 ? 'good' : ''}`}>{left <= 0 && <Check size={12} strokeWidth={3} />}{wk.sessions} of {settings.weeklyGoal} sessions</span>
+          <span className={`chip ${left <= 0 ? 'good' : ''}`}>{left <= 0 && <Check size={12} strokeWidth={3} />}{wk.sessions > settings.weeklyGoal ? `${wk.sessions} sessions, goal ${settings.weeklyGoal}` : `${wk.sessions} of ${settings.weeklyGoal} sessions`}</span>
         </div>
         <div className="week-bars" role="img" aria-label={wk.days.filter((x) => x.sessions).map((x) => `${new Date(x.date).toLocaleDateString(undefined, { weekday: 'long' })} ${fmtDur(x.sec)}`).join(', ') || 'No sessions this week'}>
           {wk.days.map((x, i) => (
@@ -98,7 +98,7 @@ export function Progress() {
         <Stat v={<CountUp value={st.current} />} k="Day streak" /><Stat v={<CountUp value={st.best} />} k="Best streak" /><Stat v={<CountUp value={s.length} />} k="Sessions" /><Stat v={<CountUp value={d.difficulty.level} fmt={(v) => v.toFixed(1)} />} k="Level" />
       </div>
 
-      <h2>Work on</h2>
+      <h2>{weak.length && weak.every(([, h]) => h.resolved) ? 'Weak points' : 'Work on'}</h2>
       <section className="card">
         {weak.length === 0 && <div className="muted small">{s.length < 3 ? 'No weak points yet. It takes about three sessions with punches to find patterns.' : 'No weak points right now. Keep it clean.'}</div>}
         {weakShown.map(([id, h]) => {
@@ -127,7 +127,7 @@ export function Progress() {
         <LineChart name="Clean punches" points={clean} yMin={0} yMax={100} fmt={(v) => `${Math.round(v)}%`} extra={<Delta v={trend(clean)} fmt={(v) => `${Math.round(v)} pts`} />} empty={punch === 'all' ? emptyRange : `Not enough ${PUNCH_LABEL(punch).toLowerCase()}s in this period. A session needs at least 5.`} />
       </ChartCard>
       <ChartCard icon={Gauge} title="Guard return" sub="Time from landing to hand back home. Lower is better">
-        <LineChart name="Guard return" points={ret} fmt={sec} extra={<Delta v={trend(ret)} fmt={sec} lowerIsBetter />} empty={emptyRange} />
+        <LineChart name="Guard return" points={ret} minSpan={0.15} fmt={sec} extra={<Delta v={trend(ret)} fmt={sec} lowerIsBetter />} empty={emptyRange} />
       </ChartCard>
       <ChartCard icon={Zap} title="Punches per week"><BarChart name="Punches per week" bars={vol} fmt={(v) => v.toLocaleString()} empty={emptyRange} /></ChartCard>
       <ChartCard icon={Dumbbell} title="Conditioning per week" sub="Clean reps, rope not included"><BarChart name="Conditioning reps per week" bars={reps} fmt={(v) => `${v.toLocaleString()} reps`} empty={emptyRange} /></ChartCard>
@@ -144,7 +144,7 @@ export function Progress() {
             </div>
           );
         })}
-        {unrated.length > 0 && <div className="small muted" style={{ marginTop: skills.length ? 10 : 0 }}>Not rated yet: {unrated.map((k) => SKILL_LABEL[k].toLowerCase()).join(', ')}.</div>}
+        {unrated.length > 0 && <div className="small muted" style={{ marginTop: skills.length ? 10 : 0 }}>Not rated yet: {unrated.map((k) => SKILL_LABEL[k].toLowerCase().replace(' / ', ' and ')).join(', ')}.</div>}
       </section>
 
       <h2>Personal records</h2>
@@ -165,7 +165,7 @@ export function Progress() {
           </div>
         </section>
       ))}
-      {s.length > limit && <button className="btn block" onClick={() => setLimit((n) => n + 25)}>Show older sessions</button>}
+      {s.length > limit && <button className="btn block" style={{ marginTop: 12 }} onClick={() => setLimit((n) => n + 25)}>Show older sessions</button>}
       {openId && <SessionSheet x={openId} onClose={() => setOpenId(null)} />}
     </Page>
   );

@@ -1,5 +1,5 @@
 import { useMemo, type CSSProperties } from 'react';
-import { Activity, ArrowRight, BookOpen, Check, ChevronRight, Dumbbell, Flame, Lock, ScanLine, Settings as SettingsIcon, Swords, Timer, Video, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowRight, BookOpen, Check, ChevronRight, Dumbbell, Flame, Lock, ScanLine, Settings as SettingsIcon, HandFist, Timer, Video, type LucideIcon } from 'lucide-react';
 import { useStore, type Route } from '../app/store';
 import { useCoachData } from '../data/coachData';
 import { sameDay, streak, weekSummary } from '../data/progress';
@@ -10,7 +10,7 @@ import { nextLesson } from './nextStep';
 import { weakName } from './progressStats';
 
 const TILES: { r: Route; t: string; d: string; icon: LucideIcon; hue: string }[] = [
-  { r: { name: 'shadow' }, t: 'Shadowboxing', hue: '#ff7a5c', d: 'Free rounds, every punch counted', icon: Swords },
+  { r: { name: 'shadow' }, t: 'Shadowboxing', hue: '#ff7a5c', d: 'Free rounds, every punch counted', icon: HandFist },
   { r: { name: 'lessons' }, t: 'Lessons', hue: '#7ab2ff', d: 'Technique, defence, fixing faults', icon: BookOpen },
   { r: { name: 'conditioning' }, t: 'Conditioning', hue: '#2ee68a', d: 'Push-ups, squats, burpees, rope', icon: Dumbbell },
   { r: { name: 'timer' }, t: 'Round timer', hue: '#ffd400', d: 'Bell and rest, no camera', icon: Timer },

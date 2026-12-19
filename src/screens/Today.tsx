@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Crosshair, Dumbbell, Footprints, Hand, Shuffle, Swords, Target, Wind, type LucideIcon } from 'lucide-react';
+import { Check, Crosshair, Dumbbell, Footprints, Hand, Shuffle, HandFist, Target, Wind, type LucideIcon } from 'lucide-react';
 import { useStore } from '../app/store';
 import { blockMinutes, generateWorkout, type WorkoutPlan } from '../engine/adaptive';
 import { EXERCISES } from '../engine/repCounters';
@@ -16,7 +16,7 @@ const KIND: Record<Block['kind'], { icon: LucideIcon; label: string; color: stri
   rope: { icon: Footprints, label: 'Warm-up', color: 'var(--info)' },
   drill: { icon: Target, label: 'Drill', color: 'var(--accent)' },
   pads: { icon: Crosshair, label: 'Pads', color: 'var(--accent)' },
-  shadow: { icon: Swords, label: 'Shadow', color: 'var(--accent)' },
+  shadow: { icon: HandFist, label: 'Shadow', color: 'var(--accent)' },
   conditioning: { icon: Dumbbell, label: 'Conditioning', color: 'var(--warn)' },
   cooldown: { icon: Wind, label: 'Cool-down', color: 'var(--good)' },
 };
@@ -63,7 +63,7 @@ export function Today() {
               <div className="tl-rail"><span className="tl-dot" style={{ color: k.color }}><k.icon size={18} strokeWidth={2.2} /></span></div>
               <div className="tl-card">
                 <div className="row top">
-                  <div className="grow"><div className="tl-kind">{k.label}</div><div className="tl-title">{b.title}</div></div>
+                  <div className="grow">{!b.title.toLowerCase().includes(k.label.toLowerCase()) && <div className="tl-kind">{k.label}</div>}<div className="tl-title">{b.title}</div></div>
                   {b.kind === 'conditioning' && <button className="mini-btn" onClick={shuffle}><Shuffle size={15} /> Swap</button>}
                   <span className="tl-min num">{Math.max(1, Math.round(blockMinutes(b)))}<small>min</small></span>
                 </div>
@@ -74,7 +74,7 @@ export function Today() {
         })}
       </ol>
       <div className="card">
-        <Row label="Record the session" hint="Video and skeleton, saved on this phone only"><Toggle label="Record the session" on={settings.recordDrills} onChange={(v) => updateSettings({ recordDrills: v })} /></Row>
+        <Row label="Record the session" hint="Video and skeleton, kept on this phone"><Toggle label="Record the session" on={settings.recordDrills} onChange={(v) => updateSettings({ recordDrills: v })} /></Row>
       </div>
       <div className="card tight note-card"><Hand size={18} className="ic" /><div><b>No need to touch the phone.</b> Step out of view for 3 seconds to pause. Worn out? Hold both hands above your head for 2 seconds and the coach gives you a break.</div></div>
     </Page>
@@ -85,7 +85,7 @@ const mins = (s: number) => (s % 60 ? `${s} s` : `${s / 60} min`);
 function describe(b: Block): string {
   switch (b.kind) {
     case 'rope': return `${b.intervals} × ${b.workSec} s skipping, ${b.restSec} s rest. No rope? Bounce on your toes.`;
-    case 'drill': return `${b.drill.criteria}.`;
+    case 'drill': return `${b.drill.criteria.replace('crosss', 'crosses')}.`;
     case 'pads': case 'shadow': return `${b.rounds} × ${mins(b.roundSec)}, ${b.restSec} s rest`;
     case 'conditioning': return b.items.map((i) => `${EXERCISES[i.id].name} ${i.target}${i.id === 'plank' ? ' s' : ''}`).join(' · ');
     case 'cooldown': return b.stretches.map((s) => s.name).join(' · ');

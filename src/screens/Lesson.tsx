@@ -107,10 +107,11 @@ export function Lesson({ id }: { id: string }) {
       {done ? <><RotateCcw size={20} />{next ? '' : ' Practise again'}</> : result ? <><RotateCcw size={20} /> Try again</> : type === 'quiz' ? <><ListChecks size={20} /> Take the quiz</> : <><Target size={20} /> Start practice</>}</button>;
 
   return (
-    <Page title={track.title} right={<span className="small muted num nowrap">{li + 1} of {track.lessons.length}</span>} footer={<div className="row">{act}{done && goNext && <div className="grow">{goNext}</div>}</div>}>
+    <Page title={`Lesson ${li + 1} of ${track.lessons.length}`} footer={<div className="row">{act}{done && goNext && <div className="grow">{goNext}</div>}</div>}>
       <div ref={top} />
       <h2 className="lesson-title">{lesson.title}</h2>
       <div className="lesson-meta">
+        <span className="chip accent">{track.title}</span>
         {passedAt && !result && <span className="chip good"><Check size={12} strokeWidth={3} /> Passed {fmtAgo(passedAt).toLowerCase()}</span>}
         <span className="chip">{KIND_LABEL[type]}</span>
         {lesson.sources?.length ? <span className="chip"><FlaskConical size={12} /> {lesson.sources.length} source{lesson.sources.length > 1 ? 's' : ''}</span> : null}
