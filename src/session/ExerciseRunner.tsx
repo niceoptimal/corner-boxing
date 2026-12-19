@@ -36,7 +36,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
   const anyGassed = useRef(false);
   const done = useRef(false);
   const apiRef = useRef<StageApi | null>(null);
-  const cueRef = useRef({ text: null as string | null, since: 0, saidAt: -Infinity });
+  const cueRef = useRef({ text: null as string | null, since: 0, saidAt: -Infinity, n: 0 });
   const flawSaidAt = useRef(-Infinity);
   const later = useTimers();
   const coach = ctx.coach;
@@ -83,7 +83,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
       return;
     }
     counter.current = makeCounter(items[idx + 1].id);
-    held.current = 0; cueRef.current = { text: null, since: 0, saidAt: -Infinity };
+    held.current = 0; cueRef.current = { text: null, since: 0, saidAt: -Infinity, n: 0 };
     setIdx(idx + 1); setCount(0); setCue(null);
     setupLeft.current = BREATHER_SEC;
     ready.hold();
@@ -142,8 +142,8 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
     }
     // Form or framing problem that lasts: say it, then leave some space before saying it again.
     const c = cueRef.current;
-    if (u.cue !== c.text) { c.text = u.cue; c.since = out.t; }
-    else if (u.cue && out.t - c.since > 1300 && out.t - c.saidAt > 7000) { c.saidAt = out.t; coach.say(`${u.cue}.`, 'essential'); }
+    if (u.cue !== c.text) { if (u.cue) c.n = 0; c.text = u.cue; c.since = out.t; }
+    else if (u.cue && out.t - c.since > 1300 && out.t - c.saidAt > 7000 * Math.min(4, c.n + 1)) { c.saidAt = out.t; c.n++; coach.say(`${u.cue}.`, 'essential'); }
   };
 
   const onGassed = () => {
@@ -176,7 +176,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
               </div>
             </div>
           )}
-          {phase !== 'setup' && (
+          {phase !== 'setup' && (<>
             <div className="s-ringbox">
               <RingLive get={() => (hold ? held.current : count) / target} size={size} />
               <div className="in">
@@ -184,11 +184,11 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
                 <div className="s-sub">{hold ? (cue ? 'paused' : 'holding') : `of ${target}`}</div>
               </div>
             </div>
-          )}
+            <div className="s-under">{phase === 'work' && (fb ? <Feedback fb={fb} /> : cue && <div className="s-fb bad">{cue}</div>)}</div>
+          </>)}
         </div>
         <div className="hud-bot"><button className="btn ghost" onClick={next}>Skip ›</button></div>
       </div>
-      {phase === 'work' && <div className="s-low s-low-full">{fb ? <Feedback fb={fb} /> : cue && <div className="s-fb bad">{cue}</div>}</div>}
       {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={() => { setGassed(null); gassedRef.current = false; next(); }} />}
     </CameraStage>
   );

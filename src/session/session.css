@@ -82,3 +82,5 @@
   .s-low-full { left: calc(var(--sal) + 20px); right: calc(var(--sar) + 22vh + 84px); bottom: calc(var(--sab) + 18px); }
   .s-low-full .s-num { font-size: 42vh; }
 }
+.s-under { min-height: min(26vw, 14vh); margin-top: 14px; }
+@media (orientation: landscape) { .s-under { margin-top: 2px; } .s-under .s-fb { font-size: 12vh; } }
