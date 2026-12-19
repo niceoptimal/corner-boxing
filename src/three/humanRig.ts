@@ -274,7 +274,7 @@ export class HumanRig {
     const J = this.by;
     const ls = P[LM.leftShoulder], rs = P[LM.rightShoulder], lh = P[LM.leftHip], rh = P[LM.rightHip];
     const hipMid = t1.copy(lh).add(rh).multiplyScalar(0.5);
-    const shMid = t2.copy(ls).add(rs).multiplyScalar(0.5);
+    const shMid = kShMid.copy(ls).add(rs).multiplyScalar(0.5);
     const up = t3.copy(shMid).sub(hipMid).normalize();
 
     // --- hips ---
@@ -329,12 +329,12 @@ export class HumanRig {
     neck.d.slerpQuaternions(chest.d, head.d, 0.45);
     this.place(head);
     const earNow = t6.copy(this.earMid0).sub(head.restP).applyQuaternion(head.d).add(head.p);
-    const headOff = t4.copy(earNow).sub(ear).clampLength(0, 0.2); // how far the model's head is from the pose's
+    const headOff = kHeadOff.copy(earNow).sub(ear).clampLength(0, 0.2); // how far the model's head is from the pose's
 
     this.eyes(head);
 
     // --- arms ---
-    const shNow = t5.copy(this.shMid0).sub(chest.restP).applyQuaternion(chest.d).add(chest.p);
+    const shNow = kShNow.copy(this.shMid0).sub(chest.restP).applyQuaternion(chest.d).add(chest.p);
     for (let i = 0; i < 2; i++) this.arm(this.arms[i], P, hands[i], chest, shNow, shMid, headOff, breath, i);
 
     // --- legs ---
@@ -533,6 +533,8 @@ export class HumanRig {
     for (const t of this.texs) t.dispose();
   }
 }
+// inputs shared by both arms: never reuse these as scratch
+const kShMid = new THREE.Vector3(), kHeadOff = new THREE.Vector3(), kShNow = new THREE.Vector3();
 const fb2 = new THREE.Vector3(), fc2 = new THREE.Vector3();
 
 /** Skin: light bleeds a little past the shadow edge (red furthest), and creases stay dark and warm

@@ -113,10 +113,10 @@ export function build(b: Body): Pose {
   const headC = add(add(shC, v(0, -0.19 + b.tuck, -0.02)), b.head);
   const headYaw = b.chest * 0.25;
   for (const [k, o] of Object.entries(FACE)) p[+k] = add(headC, yaw(o, headYaw));
-  // guard positions relative to the face
+  // guard positions relative to the face: wrists below chin height, so the knuckles sit at eye level (lead) and cheekbone (rear)
   const nose = p[LM.nose];
-  const leadGuard = add(nose, yaw(v(0.06, 0.0, -0.16), headYaw));
-  const rearGuard = add(nose, yaw(v(-0.08, 0.05, -0.03), headYaw));
+  const leadGuard = add(nose, yaw(v(0.07, 0.105, -0.15), headYaw));
+  const rearGuard = add(nose, yaw(v(-0.085, 0.125, -0.035), headYaw));
   const lw = b.lw ?? leadGuard, rw = b.rw ?? rearGuard;
   const la = ik(p[LM.leftShoulder], lw, UPPER, FORE, b.lBend ?? v(0.35, 1, 0.1));
   const ra = ik(p[LM.rightShoulder], rw, UPPER, FORE, b.rBend ?? v(-0.35, 1, 0.1));
@@ -231,7 +231,7 @@ function leadUppercut(): Key[] {
   });
   const end = with_((b) => {
     b.drop = 0.005; b.chest = -56; b.hips = -50; b.lean = v(0.02, 0, -0.05); b.tuck = 0.045; b.liftL = 0.03; b.root = v(0.01, 0, -0.03);
-    b.leadPivot = -45; b.rearHeel = 0.07; b.lw = v(0.0, -0.58, -0.44); b.lBend = v(0.15, 1, 0.1);
+    b.leadPivot = -45; b.rearHeel = 0.07; b.lw = v(0.0, -0.5, -0.44); b.lBend = v(0.15, 1, 0.1);
   });
   return [{ u: 0, b: stance() }, { u: 0.42, b: dip, w: FLOW }, { u: 1, b: end, w: CHAIN }, { u: 2, b: stance(), w: HOME }];
 }
@@ -243,7 +243,7 @@ function rearUppercut(): Key[] {
   });
   const end = with_((b) => {
     b.drop = 0.005; b.chest = 20; b.hips = 4; b.lean = v(0.05, 0, -0.07); b.tuck = 0.045; b.liftR = 0.03; b.root = v(0.03, 0, -0.05);
-    b.rearPivot = -6; b.rearHeel = 0.1; b.rw = v(0.0, -0.58, -0.46); b.rBend = v(-0.15, 1, 0.1);
+    b.rearPivot = -6; b.rearHeel = 0.1; b.rw = v(0.0, -0.5, -0.46); b.rBend = v(-0.15, 1, 0.1);
   });
   return [{ u: 0, b: stance() }, { u: 0.42, b: dip, w: FLOW }, { u: 1, b: end, w: CHAIN }, { u: 2, b: stance(), w: HOME }];
 }

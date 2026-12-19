@@ -1,23 +1,14 @@
 import { Pause, Play } from 'lucide-react';
-// 3D lesson demo: a low-poly fighter performs the moves, with slow motion and freeze-frame
+// 3D lesson demo: the fighter performs the moves, with slow motion and freeze-frame
 // highlights (pause, glow the body parts that matter, show the coaching point). Drag to rotate.
 import { useEffect, useRef, useState } from 'react';
-import { Figure3D } from '../three/figure';
-import { blend, type Pose } from '../engine/synthPose';
+import { Figure3D, type HandStyle } from '../three/figure';
 import type { DemoMove } from './StickFigure';
-import { techniqueKeys } from '../three/technique';
+import { moveTiming, palmUp, sampleMove } from '../three/technique';
 import { DEMO_NOTES, mirrorIdx, type DemoNote } from '../content/demoNotes';
 
-const OUT = 700, HOLD = 300, BACK = 600, REST = 450;
 const PAUSE_MS = 2200;
-const ease = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
-
-function poseAt(keys: Pose[], u: number): Pose {
-  const n = keys.length - 1;
-  if (n <= 0) return keys[0];
-  if (u <= 1) { const s = ease(u) * n; const i = Math.min(n - 1, Math.floor(s)); return blend(keys[i], keys[i + 1], s - i); }
-  return blend(keys[n], keys[0], ease(u - 1));
-}
+const NO_JOINTS = new Set<number>();
 
 const LABEL: Record<DemoMove, string> = {
   guard: 'Guard', jab: 'Jab (1)', cross: 'Cross (2)', leadHook: 'Lead hook (3)', rearHook: 'Rear hook (4)', leadUppercut: 'Lead uppercut (5)', rearUppercut: 'Rear uppercut (6)',
@@ -34,29 +25,39 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false 
   const [note, setNote] = useState<{ text: string; move: string } | null>(null);
   const [moveLabel, setMoveLabel] = useState(LABEL[moves[0]]);
   const [failed, setFailed] = useState(false);
-  const ctl = useRef({ speed, highlights, playing, az: 28, drag: null as null | { x: number; az: number }, skip: false });
+  const ctl = useRef({ speed, highlights, playing, az: -32, drag: null as null | { x: number; az: number }, skip: false });
   ctl.current.speed = speed; ctl.current.highlights = highlights && !compact; ctl.current.playing = playing;
+  // callers often pass a fresh array each render: only a real change restarts the demo
+  const key = moves.join();
 
   useEffect(() => {
     const cv = canvasRef.current!;
     let fig: Figure3D;
     try { fig = new Figure3D(cv, { mirror: true, lowPower: compact }); } catch { setFailed(true); return; }
     if (compact) fig.setDetail(1.5);
-    let lastDraw = 0;
-    const seq = moves.map((m) => ({ m, keys: techniqueKeys(m, southpaw), notes: (DEMO_NOTES[m] ?? []).map((n): DemoNote => ({ ...n, joints: southpaw ? n.joints.map(mirrorIdx) : n.joints })) }));
-    let mi = 0, local = 0, lastNow = performance.now(), pauseUntil = 0, pausedNote: DemoNote | null = null, lastU = 0;
+    let lastDraw = 0, w = 0, h = 0, az = ctl.current.az, visible = true, life = 0;
+    const io = new IntersectionObserver((e) => { visible = e[e.length - 1].isIntersecting; });
+    io.observe(cv);
+    const left: HandStyle = { kind: 'glove' }, right: HandStyle = { kind: 'glove' }, hands = { left, right };
+    const seq = (key.split(',') as DemoMove[]).map((m) => ({ m, time: moveTiming(m), notes: (DEMO_NOTES[m] ?? []).map((n) => ({ ...n, set: new Set(southpaw ? n.joints.map(mirrorIdx) : n.joints) })) }));
+    let mi = 0, local = 0, lastNow = performance.now(), pauseUntil = 0, pausedNote: (DemoNote & { set: Set<number> }) | null = null, lastU = 0;
     let raf = 0;
     const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
       const dt = Math.min(100, now - lastNow); lastNow = now;
+      if (!visible || document.hidden) return;
       const c = ctl.current;
       const W = cv.clientWidth, H = cv.clientHeight;
-      if (cv.width !== Math.round(W * Math.min(compact ? 1.5 : 2, devicePixelRatio || 1))) fig.resize(W, H);
-      if (compact) fig.setView(-24, 3.0, 1.3, 1.02); else fig.setView(c.az, 3.3, 1.15, 0.92);
+      if (W !== w || H !== h) { w = W; h = H; fig.resize(W, H); }
+      az += (c.az - az) * (c.drag ? 1 : Math.min(1, dt / 140)); // the angle buttons swing the camera round
+      if (compact) fig.setView(-24, 3.0, 1.3, 1.02); else fig.setView(az, 3.55, 1.3, 0.9);
       const cur = seq[mi];
       if (c.skip) { c.skip = false; pauseUntil = 0; }
       if (pausedNote && now >= pauseUntil) { pausedNote = null; setNote(null); }
-      if (c.playing && !pausedNote) local += dt * c.speed;
+      const running = c.playing && !pausedNote;
+      if (running) local += dt * c.speed;
       // time → progress u (0..1 out, 1 hold, 1..2 back)
+      const { out: OUT, hold: HOLD, back: BACK, rest: REST } = cur.time;
       let u: number;
       if (local < OUT) u = local / OUT;
       else if (local < OUT + HOLD) u = 1;
@@ -68,9 +69,15 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false 
         if (n) { pausedNote = n; pauseUntil = now + PAUSE_MS; setNote({ text: n.text, move: LABEL[cur.m] }); }
       }
       lastU = u;
-      const pose = poseAt(cur.keys, u);
-      const hi = new Set<number>(pausedNote ? pausedNote.joints : []);
-      fig.setPose(pose, { left: { kind: 'glove' }, right: { kind: 'glove' } }, hi);
+      // between moves he keeps breathing and bouncing; during a move the body belongs to the move
+      const idle = u <= 0 || u >= 2 || cur.m === 'guard' ? 1 : 0;
+      life += (idle - life) * Math.min(1, dt / 160);
+      const pose = sampleMove(cur.m, u, southpaw, { t: now / 1000, amount: pausedNote ? 0 : life });
+      const up = palmUp(cur.m, u), lead = cur.m.startsWith('lead') !== southpaw; // uppercuts: palm faces you
+      for (const [st, s, on] of [[left, 1, lead], [right, -1, !lead]] as const) {
+        st.palm = on && up > 0 ? { x: -s * 0.85 * (1 - up), y: 0.1, z: 0.55 + 0.45 * up } : undefined;
+      }
+      fig.setPose(pose, hands, pausedNote ? pausedNote.set : NO_JOINTS);
       // compact demos share the GPU with live tracking: ~30 fps is plenty
       if (!compact || now - lastDraw > 32) { lastDraw = now; fig.render(); }
       if (local >= OUT + HOLD + BACK + REST) {
@@ -78,11 +85,10 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false 
         mi = (mi + 1) % seq.length;
         setMoveLabel(LABEL[seq[mi].m]);
       }
-      raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
-    return () => { cancelAnimationFrame(raf); fig.dispose(); };
-  }, [moves, southpaw, compact]);
+    return () => { cancelAnimationFrame(raf); io.disconnect(); fig.dispose(); };
+  }, [key, southpaw, compact]);
 
   if (failed) return <div className="small muted" style={{ padding: 20, textAlign: 'center' }}>3D isn’t available on this device.</div>;
 
@@ -112,7 +118,7 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false 
           <button key={s} className={`btn ${speed === s ? 'primary' : ''}`} onClick={() => setSpeed(s)}>{s === 1 ? '1×' : s === 0.5 ? '½×' : '¼×'}</button>
         ))}
         <button className={`btn ${highlights ? 'primary' : ''}`} onClick={() => setHighlights((h) => !h)}>Highlights</button>
-        <button className="btn" onClick={() => { ctl.current.az = ctl.current.az > 60 ? 0 : 90; }}>{'Side / front'}</button>
+        <button className="btn" onClick={() => { ctl.current.az = Math.abs(ctl.current.az) > 60 ? 0 : -90; }}>{'Side / front'}</button>
       </div>
     </div>
   );
