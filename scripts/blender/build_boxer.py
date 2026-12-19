@@ -117,6 +117,38 @@ PARTNER = capture([('head/head-age-incr', 0.5), ('head/head-fat-incr', 0.25), ('
                    ('forehead/forehead-scale-vert-incr', 0.4), ('mouth/mouth-lowerlip-volume-incr', 0.3),
                    ('eyes/l-eye-bag-incr', 0.4), ('eyes/r-eye-bag-incr', 0.4), ('neck/neck-scale-horiz-incr', 0.3)])
 
+
+
+# One smooth subdivision of the body, applied to every captured shape alike, so limbs have round
+# outlines in close-up. (The shorts and boots stay light: the triangles go where the form is.)
+def subdivide_body(shapes):
+    if body.data.shape_keys:
+        body.shape_key_clear()
+    mw = np.array(body.matrix_world.inverted())
+    for mod in list(body.modifiers):
+        body.modifiers.remove(mod)
+    body.modifiers.new('s', 'SUBSURF').levels = 1
+    res, mesh = [], None
+    for a in shapes:
+        body.data.vertices.foreach_set('co', (a @ mw[:3, :3].T + mw[:3, 3]).astype(np.float32).ravel())
+        body.data.update()
+        bpy.context.view_layer.update()
+        dg = bpy.context.evaluated_depsgraph_get()
+        me = bpy.data.meshes.new_from_object(body.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+        c = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get('co', c)
+        w_ = np.array(body.matrix_world)
+        res.append(c.reshape(-1, 3) @ w_[:3, :3].T + w_[:3, 3])
+        mesh = mesh or me
+    body.modifiers.clear()
+    body.data = mesh
+    return res
+
+
+SHAPES = (REST, BLINK, EFFORT, PARTNER)
+for d, a in zip(SHAPES, subdivide_body([d[body.name] for d in SHAPES])):
+    d[body.name] = a
+
 P = {b.name.replace('mixamorig:', ''): np.array(rig.matrix_world @ b.head_local) for b in rig.data.bones}
 V = REST[body.name].copy()
 print('HEIGHT', V[:, 2].max() - V[:, 2].min())
@@ -163,8 +195,8 @@ def lap_smooth(x, e, it, lam=0.5, mask=None):
 # Muscle definition: push detail away from its own smoothed surface (an unsharp mask on the
 # geometry), on the torso and limbs only.
 E = edges_of(body.data)
-low = lap_smooth(V, E, 26)
-fine = lap_smooth(V, E, 2)
+low = lap_smooth(V, E, 90)
+fine = lap_smooth(V, E, 6)
 z = V[:, 2]
 neck_z = P['Neck'][2]
 keep = (1 - smoothstep(neck_z - 0.03, neck_z + 0.04, z)) * smoothstep(0.16, 0.24, z)
@@ -290,7 +322,7 @@ if hi.data.shape_keys:
     hi.shape_key_clear()
 hi.data.vertices.foreach_set('co', V.astype(np.float32).ravel())
 sub = hi.modifiers.new('s', 'SUBSURF')
-sub.levels = sub.render_levels = 2
+sub.levels = sub.render_levels = 1
 bpy.context.view_layer.update()
 hm = bpy.data.meshes.new_from_object(hi.evaluated_get(bpy.context.evaluated_depsgraph_get()))
 hi.modifiers.clear()
@@ -316,7 +348,7 @@ HV = HV + HN * hd_[:, None]
 hm.vertices.foreach_set('co', HV.astype(np.float32).ravel())
 hm.update()
 NRM = vertex_normals(V, POLYS)
-V = V + NRM * (lap_smooth(relief.field(V, NRM), E, 1, 0.4) * GAIN)[:, None]
+V = V + NRM * (lap_smooth(relief.field(V, NRM), E, 2, 0.4) * GAIN)[:, None]
 NRM = vertex_normals(V, POLYS)
 
 
@@ -588,7 +620,7 @@ bpy.data.objects.remove(col, do_unlink=True)
 print('SHORTS', sv.min(0), sv.max(0), len(sv), len(sf))
 es = face_edges(sf)
 sv = lap_smooth(sv, es, 2, 0.4)
-W_s = lap_smooth(weights_from_body(sv, 14), es, 14, 0.5)
+W_s = lap_smooth(weights_from_body(sv, 24), es, 14, 0.5)
 for s in ('Left', 'Right'):  # cloth never follows the shin
     W_s[:, BI[s + 'UpLeg']] += W_s[:, BI[s + 'Leg']]
     W_s[:, BI[s + 'Leg']] = 0
@@ -640,6 +672,7 @@ emit_shorts(groups_['band'], band_uv)
 emit_shorts(groups_['trim'], flat('trim'))
 emit_shorts(groups_['shorts'], flat('shorts'))
 # turned-in hems, so the cloth has an edge and an inside
+hem_c = {q: np.mean([sv[i] for i in range(len(sv)) if row_of[i] == NR and np.sign(sv[i][0]) == q], axis=0) for q in (-1, 1)}
 E2 = {}
 for f in sf:
     for i in range(len(f)):
@@ -650,7 +683,7 @@ for lst in E2.values():
         continue
     a, b = lst[0]
     top_edge = row_of[a] == 0
-    ca = ctr if top_edge else np.array([0.15 * np.sign(sv[a][0]), ctr[1], 0])
+    ca = ctr if top_edge else hem_c[1 if sv[a][0] > 0 else -1]
     ins = []
     for i in (b, a):
         d = sv[i] - ca
@@ -701,12 +734,12 @@ for s, sx in (('Left', 1), ('Right', -1)):
     along = (foot_v - toe) @ fwd
     mid = foot_v[along > 0.0].mean(0)
     # a toe box over the toes, so it reads as leather and not as a bare foot
-    box = ellipsoid(np.array([mid[0], mid[1], 0.026]) + fwd * 0.004, (fwd, side_v, UP), (along.max() * 0.72, 0.054, 0.034))
+    box = ellipsoid(np.array([mid[0], mid[1], 0.021]) + fwd * 0.002, (fwd, side_v, UP), (along.max() * 0.70, 0.049, 0.026))
     bv, bf = voxel(*merge([(lv, lf), box]), 0.0048, smooth=4)
     m_toe = smoothstep(-0.05, 0.01, (bv - toe) @ fwd) * (bv[:, 2] < 0.12)
     bv = lap_smooth(bv, face_edges(bf), 22, 0.5, 0.12 + 0.88 * m_toe)
     bv[:, 2] = np.maximum(bv[:, 2], 0.006)
-    bv, bf = decimated(bv, bf, 0.27)
+    bv, bf = decimated(bv, bf, 0.22)
     bm = bmesh.new()  # clean collar edges
     add_faces(bm, bv, bf)
     for cut, clear in ((BOOT_TOP, True), (BOOT_TOP - 0.02, False)):
@@ -738,7 +771,7 @@ for s, sx in (('Left', 1), ('Right', -1)):
     ring = np.stack([np.interp(tt, dist, hp[:, 0]), np.interp(tt, dist, hp[:, 1])], 1)
     ring = (ring + np.roll(ring, 1, 0) + np.roll(ring, -1, 0)) / 3
     c2, n = ring.mean(0), len(ring)
-    prof = [(0.99, -0.004), (1.035, 0.0), (1.04, 0.013), (0.985, 0.019)]
+    prof = [(0.97, -0.004), (1.015, -0.001), (1.02, 0.008), (0.975, 0.013)]
     so_v = np.concatenate([np.column_stack([c2 + (ring - c2) * k, np.full(n, zz)]) for k, zz in prof] + [np.array([[*c2, -0.004]])])
     so_f = [(i + r * n, (i + 1) % n + r * n, (i + 1) % n + (r + 1) * n, i + (r + 1) * n) for r in range(len(prof) - 1) for i in range(n)]
     so_f += [((i + 1) % n, i, n * len(prof)) for i in range(n)]
@@ -765,7 +798,7 @@ for s, sx in (('Left', 1), ('Right', -1)):
         return (np.array(hit) + np.array(no) * 0.0022, np.array(no)) if hit else None
     for k in range(9):
         for sg in (-1, 1):
-            strip = [on(k + q / 5 * 0.999, sg * (-0.016 + 0.032 * q / 5)) for q in range(6)]
+            strip = [on(k + 0.15 + q / 5 * 0.7, sg * (-0.017 + 0.034 * q / 5)) for q in range(6)]
             strip = [h for h in strip if h]
             if len(strip) < 3:
                 continue
@@ -781,7 +814,7 @@ for s, sx in (('Left', 1), ('Right', -1)):
                 lf_ = [tuple(reversed(f)) for f in lf_]
             emit(lv_, lf_, 'lace')
     bo = np.array(bo)
-    Wb = weights_from_body(bo, 8)
+    Wb = weights_from_body(bo, 16)
     t = smoothstep(-0.02, 0.025, (bo - toe) @ fwd)  # bend at the ball of the foot
     lowb = bo[:, 2] < 0.06
     Wb[lowb] = 0
@@ -846,14 +879,14 @@ def mitt():
         return r * c * L, y
 
     def bend(x, y):  # curls round the palm like a catcher's hand
-        return 0.030 * (x / L) ** 2 + 0.012 * (y / WD) ** 2
+        return 0.016 * (x / L) ** 2 + 0.007 * (y / WD) ** 2
     fv, fuv = [], []
     for i in range(M + 1):
         q = (i / M) ** 0.9
         for j in range(N if i else 1):
             x, y = outline(2 * math.pi * j / N)
             x, y = x * q * 0.955, y * q * 0.955
-            dish = 0.006 * (1 - q * q) - 0.006 * smoothstep(0.8, 1.0, q)
+            dish = -0.007 * (1 - q * q) + 0.002 * smoothstep(0.8, 1.0, q)
             fv.append((CX + x, y, CZ - bend(x, y) + dish))
             fuv.append((0.5 + 0.49 * y / WD, 0.5 + 0.49 * x / L))
     ff = [(0, 1 + (j + 1) % N, 1 + j) for j in range(N)]
@@ -870,7 +903,7 @@ def mitt():
     for i, (q, h) in enumerate(prof):
         for j in range(N):
             x, y = outline(2 * math.pi * j / N)
-            sv_.append((CX + x * q, y * q, CZ - bend(x * q, y * q) + h + (-0.006 if i == 0 else -0.0045 if i == 1 else 0)))
+            sv_.append((CX + x * q, y * q, CZ - bend(x * q, y * q) + h + (0.002 if i == 0 else -0.002 if i == 1 else 0)))
     for i in range(len(prof) - 1):
         for j in range(N):
             a, b = i * N + j, i * N + (j + 1) % N
@@ -925,7 +958,7 @@ def place_hand(parts, s, name):
         au.append(uv)
         n += len(v)
     av, au = np.concatenate(av), np.concatenate(au)
-    t = smoothstep(-0.055, -0.005, (av - h['w']) @ h['f'])
+    t = smoothstep(-0.078, 0.004, (av - h['w']) @ h['f'])
     W = np.zeros((len(av), len(BONES)))
     W[:, BI[s + 'Hand']] = t
     W[:, BI[s + 'ForeArmTwist2']] = 1 - t
@@ -1076,8 +1109,10 @@ def ball(c, r):
 ex, ey, ez = EYE['Left']
 oil = 0.9 * ball([0, ey - .01, ez + .045], .035) + 0.9 * ball([0, ey - .03, ez - .03], .018) + 0.5 * ball([.04, ey, ez - .025], .02)
 oil += 0.8 * ball(P['LeftArm'] + [0.03, 0, .04], .09) + 0.6 * ball([.09, -.15, 1.40], .10) + 0.5 * ball([0, -.12, 1.2], .10) + 0.5 * ball([.12, .12, 1.45], .12)
-rough = 0.60 - 0.20 * np.clip(oil, 0, 1)
+rough = 0.66 - 0.19 * np.clip(oil, 0, 1)
 rough -= 0.16 * np.clip(ball([0.008, ey - .025, ez - .066], .014), 0, 1)  # lips
+crown = np.clip((BV[:, 2] - (ez + .075)) / .02, 0, 1) + np.clip((BV[:, 1] - (ey + .095)) / .03, 0, 1) * (BV[:, 2] > ez - .05)
+rough = rough + (0.85 - rough) * np.clip(crown, 0, 1)
 a = body.data.attributes.new('one', 'FLOAT_VECTOR', 'POINT')
 a.data.foreach_set('vector', np.ones(len(BV) * 3, np.float32))
 a = body.data.attributes.new('rgh', 'FLOAT_VECTOR', 'POINT')
@@ -1227,7 +1262,7 @@ def skin_material(name, hair_top, fade, beard, tint):
     dens = op('ADD', op('MULTIPLY', ss(0.10, 0.62, hz), hair_top - fade), fade)  # skin fade at the sides
     hair = op('MULTIPLY', op('MULTIPLY', hair, dens), op('ADD', 0.80, op('MULTIPLY', grain, 0.42)), True)
     # beard: jaw and chin, moustache, leaving the lips free
-    jaw = op('MULTIPLY', ss(-0.46, -0.60, op('ADD', hz, op('MULTIPLY', op('SUBTRACT', hx, 0.28), -0.55))), ss(-1.42, -1.20, hz))
+    jaw = op('MULTIPLY', ss(-0.46, -0.60, op('ADD', hz, op('MULTIPLY', op('SUBTRACT', hx, 0.28), -0.30))), ss(-1.42, -1.20, hz))
     jaw = op('MULTIPLY', jaw, ss(0.98, 0.80, hy))
     lip = op('MULTIPLY', op('MULTIPLY', ss(-0.50, -0.55, hz), ss(-0.72, -0.64, hz)), ss(0.34, 0.26, hx))
     mouth = op('MULTIPLY', op('MULTIPLY', ss(-0.645, -0.68, hz), ss(-0.90, -0.85, hz)), ss(0.30, 0.24, hx))
@@ -1241,7 +1276,7 @@ def skin_material(name, hair_top, fade, beard, tint):
     mix.data_type = 'RGBA'
     L(op('MAXIMUM', hair, b_, True), mix.inputs['Factor'])
     L(gam.outputs[0], mix.inputs[6])
-    mix.inputs[7].default_value = (0.010, 0.0085, 0.008, 1)
+    mix.inputs[7].default_value = (0.0065, 0.0055, 0.005, 1)
     L(mix.outputs[2], em.inputs[0])
     return m
 
@@ -1270,7 +1305,7 @@ def bake_skin(name, *a):
 
 
 IMG_A = bake_skin('skin_boxer', 0.97, 0.45, 0.0, (1.0, 1.12, 0.94))
-IMG_B = bake_skin('skin_partner', 0.50, 0.30, 0.93, (1.02, 0.86, 1.0))
+IMG_B = bake_skin('skin_partner', 0.86, 0.35, 0.80, (1.02, 0.90, 1.0))
 
 # --------------------------------------------------------------------------------------------
 # Ambient occlusion into vertex colours
