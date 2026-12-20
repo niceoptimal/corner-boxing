@@ -19,7 +19,7 @@ type Q = THREE.Quaternion;
 export interface Kit {
   skin: number; shorts: number; trim: number; boots: number; headgear: number | null;
   /** which of the two men this is: face, hair, beard and skin texture */
-  look?: 'boxer' | 'partner';
+  look?: 'boxer' | 'partner' | 'rival';
   glove?: number;
 }
 export const KITS: Record<'boxer' | 'partner', Kit> = {
@@ -44,6 +44,8 @@ export interface HandPose {
   palm: V;
   /** gloves: pull the middle of the glove towards this point (rig space) by weight 0..1 */
   reach?: V; pull?: number;
+  /** gloves: offset added to where the pose puts the hand (rig space) */
+  shift?: V;
 }
 
 interface Joint { name: string; bone: THREE.Object3D; parent: Joint | null; restP: V; restQ: Q; parentRestInv: Q; d: Q; p: V }
@@ -105,6 +107,8 @@ export class HumanRig {
   private life = { t: 0, blinkAt: 1.4, blink: 0, saccadeAt: 0, sx: 0, sy: 0 };
   /** 0..1: brows down, jaw set (while swinging or taking a hit) */
   effort = 0;
+  /** how far the upper lids rest over the eyes */
+  lid = 0.11;
   /** 0..1 how hard he is breathing */
   exertion = 0.35;
   /** point he looks at (three coordinates), and how much the head follows it */
@@ -114,6 +118,8 @@ export class HumanRig {
   /** centre of each mitt face / knuckles of each glove [left, right] */
   fists: [V, V] = [new THREE.Vector3(), new THREE.Vector3()];
   readonly hasGloves = true;
+  private gloveFade = { value: 0 };
+  private hot = { hotA: { value: new THREE.Vector3() }, hotB: { value: new THREE.Vector3() }, hotC: { value: new THREE.Vector3() }, hotR: { value: 0.1 }, hotCol: { value: new THREE.Color(0) }, nearFade: { value: 0 } };
 
   static async create(url: string, kit: Kit = KITS.boxer): Promise<HumanRig> {
     return new HumanRig(cloneSkinned(await loadModel(url)) as THREE.Group, kit);
@@ -188,7 +194,7 @@ export class HumanRig {
     }
 
     // --- materials ---
-    const partner = kit.look === 'partner';
+    const rival = kit.look === 'rival', partner = kit.look === 'partner' || rival;
     const keep = <T extends THREE.Material>(m: T) => { this.mats.push(m); return m; };
     const tex = <T extends THREE.Texture>(t: T) => { this.texs.push(t); return t; };
     const all: THREE.Mesh[] = [];
@@ -213,7 +219,8 @@ export class HumanRig {
     // The model ships its own tangents, so the green channel is used as baked. Without them three derives
     // tangents in a flipped v, and normalScale.y would have to be negative.
     if (skin.map) skin.map.anisotropy = 4;
-    softSkin(skin);
+    softSkin(skin, this.hot);
+    if (rival) { this.lid = 0.26; skin.defines = { ...skin.defines, RIVAL: '' }; this.restAttribute(this.meshes.body); }
     this.meshes.body.material = skin;
     const colors: KitColors = {
       shorts: kit.shorts, trim: kit.trim, boots: kit.boots, bootTrim: kit.trim, sole: 0xd8d2c4, lace: 0xe9e5da, glove: kit.glove ?? 0xb5121f, gloveTrim: 0xeeeae0,
@@ -225,6 +232,7 @@ export class HumanRig {
     const hard = keep(new THREE.MeshStandardMaterial({ map: atlas, roughnessMap: rough, roughness: 1, vertexColors: true }));
     this.meshes.mitt_L.material = this.meshes.mitt_R.material = hard;
     this.gloveMat = { L: keep(hard.clone()), R: keep(hard.clone()) };
+    for (const g of [this.gloveMat.L, this.gloveMat.R]) g.onBeforeCompile = (sh) => { sh.uniforms.nearFade = this.gloveFade; sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float nearFade;').replace('#include <map_fragment>', `${NEAR}\n#include <map_fragment>`); };
     this.meshes.glove_L.material = this.gloveMat.L; this.meshes.glove_R.material = this.gloveMat.R;
     const mf = mittFaceTextures();
     tex(mf.map); tex(mf.bump); tex(mf.glow);
@@ -234,14 +242,14 @@ export class HumanRig {
     const eye = keep(new THREE.MeshStandardMaterial({ map: src('eyes').map, roughness: 0.06, metalness: 0, color: 0xc9c4bf, envMapIntensity: 1.6 }));
     this.meshes.eyes.material = eye;
     for (const n of ['brows', 'lashes']) {
-      this.meshes[n].material = keep(new THREE.MeshStandardMaterial({ map: src(n).map, color: 0x1a1512, roughness: 0.9, alphaTest: n === 'brows' ? 0.35 : 0.4, side: THREE.DoubleSide, alphaToCoverage: true }));
+      this.meshes[n].material = keep(new THREE.MeshStandardMaterial({ map: src(n).map, color: rival ? 0x2c211a : 0x1a1512, roughness: 0.9, alphaTest: n === 'brows' ? 0.35 : 0.4, side: THREE.DoubleSide, alphaToCoverage: true }));
     }
     for (const [n, m] of Object.entries(this.meshes)) { m.castShadow = !/eyes|brows|lashes|mitt/.test(n); m.receiveShadow = !/brows|lashes|mitt/.test(n); } // the pads stay clean, and cast no blobs over the muscles
     // face morphs: the pad holder's different features are folded in once; blink and effort stay live
     for (const n of ['body', 'brows', 'lashes', 'eyes']) {
       const m = this.meshes[n], dict = m.morphTargetDictionary;
       if (!dict || !m.morphTargetInfluences) continue;
-      if (dict.partner !== undefined) m.morphTargetInfluences[dict.partner] = partner ? 1 : 0;
+      if (dict.partner !== undefined) m.morphTargetInfluences[dict.partner] = rival ? 1.12 : partner ? 1 : 0;
       this.morphs.push({ mesh: m, blink: dict.blink ?? -1, effort: dict.effort ?? -1 });
     }
   }
@@ -261,6 +269,24 @@ export class HumanRig {
       g.emissiveIntensity = glow * 0.35;
     }
   }
+
+  /** Arms and gloves dissolve when they hang closer to the camera than this (m); 0 = never. */
+  fadeNear(skin: number, glove: number) { this.hot.nearFade.value = skin; this.gloveFade.value = glove; }
+
+  /** Every vertex' place at rest, measured from between the eyes: hair and beard are drawn from it. */
+  private restAttribute(m: THREE.SkinnedMesh) {
+    const g = m.geometry.clone(), n = g.attributes.position.count, out = new Float32Array(n * 3), p = new THREE.Vector3();
+    m.updateMatrixWorld(true); m.skeleton.update();
+    for (let i = 0; i < n; i++) { p.fromBufferAttribute(m.geometry.attributes.position as THREE.BufferAttribute, i); m.applyBoneTransform(i, p); p.applyMatrix4(m.matrixWorld).sub(this.eyeMid0); out.set([p.x, p.y, p.z], i * 3); }
+    g.setAttribute('atRest', new THREE.BufferAttribute(out, 3)); m.geometry = g;
+  }
+
+  /** Light up the skin along a-b-c (rig space), e.g. the arm that made a mistake. */
+  setHot(a: V, b: V, c: V, world: THREE.Matrix4, radius: number, amount: number, color: THREE.Color) {
+    const h = this.hot; h.hotA.value.copy(a).applyMatrix4(world); h.hotB.value.copy(b).applyMatrix4(world); h.hotC.value.copy(c).applyMatrix4(world);
+    h.hotR.value = radius; h.hotCol.value.copy(color).multiplyScalar(amount);
+  }
+  glowGlove(side: 'L' | 'R', color: THREE.Color, amount: number) { const g = this.gloveMat[side]; g.emissive.copy(color); g.emissiveIntensity = amount; }
 
   /** Where a counter lands: a point on the skin of the last solved pose (rig space). */
   spot(name: string, out: V): V {
@@ -453,16 +479,17 @@ export class HumanRig {
       T.addScaledVector(grip, -0.052).addScaledVector(palm, -0.010);
     }
     const pull = !hp.mitt && hp.reach ? hp.pull ?? 0 : 0;
-    if (pull > 0) { // natural length first, then towards the target
+    const free = pull > 0 || (!hp.mitt && !!hp.shift && hp.shift.lengthSq() > 1e-10);
+    if (free) { // natural length first, then towards the target
       t2.copy(T).sub(sh); const l0 = t2.length(), l1 = clamp(l0 + (ext * reach - l0) * e, 0.16, reach * 0.992);
       T.copy(sh).addScaledVector(t2, l1 / Math.max(1e-4, l0));
-      t2.copy(A.lastFore).multiplyScalar(-0.1).add(hp.reach!);
-      T.lerp(t2, pull);
+      if (hp.shift) T.add(hp.shift);
+      if (pull > 0) T.lerp(t2.copy(A.lastFore).multiplyScalar(-0.1).add(hp.reach!), pull);
     }
     const d = t2.copy(T).sub(sh);
     let dl = d.length();
     d.multiplyScalar(1 / Math.max(1e-4, dl));
-    if (!hp.mitt && pull <= 0) dl += (ext * reach - dl) * e;
+    if (!hp.mitt && !free) dl += (ext * reach - dl) * e;
     dl = clamp(dl, 0.16, reach * 0.992);
 
     // --- elbow ---
@@ -542,7 +569,7 @@ export class HumanRig {
     for (const m of this.morphs) {
       const inf = m.mesh.morphTargetInfluences!;
       // upper lids rest slightly lowered: wide-open eyes look startled
-      if (m.blink >= 0) inf[m.blink] = clamp(0.11 + 0.89 * b, 0, 1);
+      if (m.blink >= 0) inf[m.blink] = clamp(Math.max(this.lid + 0.12 * eff, b), 0, 1);
       if (m.effort >= 0) inf[m.effort] = 0.02 + 0.75 * eff;
     }
   }
@@ -566,15 +593,52 @@ const fb2 = new THREE.Vector3(), fc2 = new THREE.Vector3();
 
 /** Skin: light bleeds a little past the shadow edge (red furthest), and creases stay dark and warm
  * under direct light too. Costs a few instructions, not an extra pass. */
-function softSkin(mat: THREE.MeshStandardMaterial) {
+const NEAR = `if ( nearFade > 0.0 ) { // screen-door fade, cheaper than real transparency
+	float far = smoothstep( nearFade * 0.75, nearFade, length( vViewPosition ) ), n = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+	if ( n >= far ) discard;
+}`;
+function softSkin(mat: THREE.MeshStandardMaterial, hot: Record<string, THREE.IUniform>) {
   mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, hot);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHot;\n#ifdef RIVAL\nattribute vec3 atRest; varying vec3 vRest;\n#endif').replace('#include <project_vertex>', '#ifdef RIVAL\nvRest = atRest;\n#endif\n#include <project_vertex>\nvHot = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
     sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vHot; uniform vec3 hotA, hotB, hotC, hotCol; uniform float hotR, nearFade;
+#ifdef RIVAL
+varying vec3 vRest;
+float vRival = 0.0;
+float grain( vec3 p ) { return fract( sin( dot( floor( p ), vec3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 ); }
+#endif
+float hotSeg( vec3 a, vec3 b ) { vec3 d = b - a; return distance( vHot, a + d * clamp( dot( vHot - a, d ) / max( dot( d, d ), 1e-5 ), 0.0, 1.0 ) ); }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+	if ( hotCol.r > 0.0 ) { // strongest towards the outline, so the muscles stay readable
+		float q = 1.0 - smoothstep( hotR * 0.75, hotR * 1.5, min( hotSeg( hotA, hotB ), hotSeg( hotB, hotC ) ) ), rim = 1.0 - abs( dot( normalize( vViewPosition ), normal ) );
+		totalEmissiveRadiance += hotCol * q * ( 0.10 + 1.5 * rim * rim );
+	}`)
       .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment
         .replace('reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );', `vec3 wrap = vec3( 0.22, 0.08, 0.045 );
 	vec3 softNL = clamp( ( dot( geometryNormal, directLight.direction ) + wrap ) / ( 1.0 + wrap ), 0.0, 1.0 );
 	reflectedLight.directDiffuse += softNL * directLight.color * diffuseBRDF * ( 1.0 - F );`))
-      .replace('#include <map_fragment>', `#include <map_fragment>
+      .replace('#include <map_fragment>', `${NEAR}
+#include <map_fragment>
 	{ float cav = texture2D( aoMap, vAoMapUv ).r;
-	diffuseColor.rgb *= mix( vec3( 1.0 ), pow( vec3( cav ), vec3( 0.75, 1.05, 1.15 ) ), 0.62 ); }`);
+	diffuseColor.rgb *= mix( vec3( 1.0 ), pow( vec3( cav ), vec3( 0.75, 1.05, 1.15 ) ), 0.62 ); }
+	#ifdef RIVAL
+	{ // lighter skin, short dark hair, full beard
+		vec3 r = vRest; float x = abs( r.x ), g = grain( r * 1400.0 ) * 0.5 + grain( r * 620.0 ) * 0.5;
+		diffuseColor.rgb = pow( diffuseColor.rgb, vec3( 0.80, 0.83, 0.86 ) ) * vec3( 1.62, 1.66, 1.72 );
+		float top = r.y - mix( 0.062, 0.028, smoothstep( -0.02, -0.07, r.z ) ) + 0.10 * smoothstep( -0.085, -0.15, r.z );
+		float hair = smoothstep( -0.006, 0.012, top + ( g - 0.5 ) * 0.012 );
+		float line = mix( -0.052, -0.004, smoothstep( -0.025, -0.075, r.z ) ) - 0.012 * smoothstep( 0.02, 0.045, x ) * smoothstep( -0.06, -0.01, r.z );
+		float beard = smoothstep( 0.005, -0.008, r.y - line + ( g - 0.5 ) * 0.010 ) * smoothstep( -0.142, -0.118, r.y ) * smoothstep( -0.098, -0.084, r.z );
+		float lips = 1.0 - smoothstep( 0.7, 1.15, length( vec2( x / 0.027, ( r.y + 0.072 ) / 0.0125 ) ) );
+		beard *= 1.0 - lips; vRival = max( hair * 0.94, beard * 0.86 );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.016, 0.012, 0.010 ) * ( 0.6 + 0.9 * g ), vRival );
+	}
+	#endif`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+	#ifdef RIVAL
+	roughnessFactor = mix( roughnessFactor, 0.85, vRival );
+	#endif`);
   };
 }

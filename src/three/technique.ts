@@ -102,6 +102,15 @@ export function stance(): Body {
 /** The ball of the lead foot: what a pivot spins on. */
 const turnCentre = (b: Body) => add(b.leadFoot, yaw(v(0, 0, -0.1), b.leadPivot));
 
+/** One leg of a pose whose hips are known: ankle, toe direction (deg) and how far the heel is up (m). */
+export function addLeg(p: Pose, left: boolean, ankle: Vec3, pivotDeg: number, heelUp: number) {
+  const dir = yaw(v(0, 0, -1), pivotDeg);
+  const [h, k, a, hl, t] = left ? [LM.leftHip, LM.leftKnee, LM.leftAnkle, LM.leftHeel, LM.leftFoot] : [LM.rightHip, LM.rightKnee, LM.rightAnkle, LM.rightHeel, LM.rightFoot];
+  const l = ik(p[h], add(ankle, v(0, -heelUp * 0.6, 0)), THIGH, SHIN, v(left ? 0.25 : -0.15, 0, -1));
+  p[k] = l.mid; p[a] = l.end;
+  p[hl] = add(ankle, add(mul(dir, -0.06), v(0, 0.04 - heelUp, 0))); p[t] = add(ankle, add(mul(dir, 0.15), v(0, 0.06, 0)));
+}
+
 /** Builds a full 33-point pose from body parameters. */
 export function build(b: Body): Pose {
   const p: Pose = {};
@@ -126,16 +135,8 @@ export function build(b: Body): Pose {
   p[LM.leftElbow] = la.mid; p[LM.leftWrist] = la.end;
   p[LM.rightElbow] = ra.mid; p[LM.rightWrist] = ra.end;
   // legs
-  const foot = (ankle: Vec3, pivotDeg: number, heelUp: number) => {
-    const dir = yaw(v(0, 0, -1), pivotDeg);
-    return { heel: add(ankle, add(mul(dir, -0.06), v(0, 0.04 - heelUp, 0))), toe: add(ankle, add(mul(dir, 0.15), v(0, 0.06, 0))) };
-  };
-  const leadA = add(b.leadFoot, v(0, -(b.leadLift ?? 0), 0)), rearA = add(b.rearFoot, v(0, -(b.rearLift ?? 0), 0));
-  const lf = foot(leadA, b.leadPivot, b.leadHeel ?? 0), rf = foot(rearA, b.rearPivot, b.rearHeel);
-  const lk = ik(p[LM.leftHip], add(leadA, v(0, -(b.leadHeel ?? 0) * 0.6, 0)), THIGH, SHIN, v(0.25, 0, -1));
-  const rk = ik(p[LM.rightHip], add(rearA, v(0, -b.rearHeel * 0.6, 0)), THIGH, SHIN, v(-0.15, 0, -1));
-  p[LM.leftKnee] = lk.mid; p[LM.leftAnkle] = lk.end; p[LM.leftHeel] = lf.heel; p[LM.leftFoot] = lf.toe;
-  p[LM.rightKnee] = rk.mid; p[LM.rightAnkle] = rk.end; p[LM.rightHeel] = rf.heel; p[LM.rightFoot] = rf.toe;
+  addLeg(p, true, add(b.leadFoot, v(0, -(b.leadLift ?? 0), 0)), b.leadPivot, b.leadHeel ?? 0);
+  addLeg(p, false, add(b.rearFoot, v(0, -(b.rearLift ?? 0), 0)), b.rearPivot, b.rearHeel);
   // MediaPipe's pinky/index/thumb points: put them on the fist
   for (const [w, e, ids] of [[LM.leftWrist, LM.leftElbow, [17, 19, 21]], [LM.rightWrist, LM.rightElbow, [18, 20, 22]]] as const) {
     const d = norm(sub(p[w], p[e]));
