@@ -250,6 +250,8 @@ export class PunchDetector {
   /** this person's own corrections (personalModel.ts); null = the general model */
   adjuster: StrokeAdjuster | null = null;
   private shift = new Float64Array(3);
+  /** extra certainty a punch needs while the landmarks shake (log-odds; see noiseMeter.ts) */
+  strictness = 0;
   constructor(
     private calib: CalibrationProfile | null,
     public thresholds: Thresholds = DEFAULT_THRESHOLDS,
@@ -432,9 +434,7 @@ export class PunchDetector {
     const f = strokeFeatures(start, path, peak, s, role, pre);
     const probs = runPunchModel(f, new Float64Array(4));
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
-    let sure = 1 - probs[0];
-    const shift = this.adjuster?.acceptShift(role, f) ?? 0;
-    if (shift) sure = 1 / (1 + Math.exp(-shift) * (probs[0] / Math.max(1e-9, sure)));
+    const sure = shifted(1 - probs[0], (this.adjuster?.acceptShift(role, f) ?? 0) - this.strictness);
     if (forced === false || (forced === undefined && sure < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) {
       this.adjuster?.rejected(role, peak.t, f, probs);
       return turned;
@@ -529,6 +529,9 @@ function reach(s: Sample, start: Sample) {
   return Math.min(dist3(s.rel, start.rel), dist3(s.arm, start.arm))
     + 0.2 * Math.abs(s.forearmUp - start.forearmUp) + 0.25 * Math.abs(s.elbowAngle - start.elbowAngle) / 90;
 }
+
+/** probability p moved by `by` log-odds */
+function shifted(p: number, by: number) { return by ? 1 / (1 + Math.exp(-by) * ((1 - p) / Math.max(1e-9, p))) : p; }
 
 function dist3(a: Vec3, b: Vec3) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
 

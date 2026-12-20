@@ -3,11 +3,9 @@
 // Only RECOGNITION adapts ("was that a punch, and which one?"). Grading standards (guard, return
 // time, shoulder turn) live in Thresholds/judgePunch and nothing here can touch them.
 //
-// Three parts, each bounded:
-//  1. noise  how much the landmarks shake right now → how sure the detector must be. No labels
-//            needed, forgotten when the session ends, can only make the detector stricter.
-//  2. type   a small correction to straight / hook / uppercut per hand, from labelled punches.
-//  3. count  a small correction to punch / not a punch, so this person's kind of punch isn't missed.
+// Two parts, each bounded:
+//  1. type   a small correction to straight / hook / uppercut per hand, from labelled punches.
+//  2. count  a small correction to punch / not a punch, so this person's kind of punch isn't missed.
 //
 // Labels come from outside the detector only: calibration, the tracking check, pads (the call is
 // known) and the "that wasn't a mistake" button. What the detector thinks it saw is never a label.
@@ -48,7 +46,7 @@ export const PERSONAL = {
   drillTolMs: 330,
   checkMs: 2000,
   bodyTol: 0.18, // how different the body may look before we assume it's somebody else
-  noiseFrom: 13, noiseSpan: 8, noiseMax: 2,
+  minMissed: 0.2, // only if at least this share of their called punches went uncounted
 };
 const WEIGHT: Record<LabelSource, number> = { calibration: 1.3, check: 1.5, correction: 1.5, drill: 1 };
 const DISAGREE = 0.35; // a pad call the general model disagrees with
@@ -69,7 +67,7 @@ export interface PersonalState {
 export interface PersonalStatus {
   /** false while the person in front of the camera doesn't seem to be the one this belongs to */
   active: boolean; reason: 'ok' | 'stance' | 'body' | 'labels';
-  noiseShift: number; examples: number; sessions: number; typeLearned: HandRole[]; countLearned: boolean;
+  examples: number; sessions: number; typeLearned: HandRole[]; countLearned: boolean;
 }
 
 const none = (): Params => ({ type: { lead: null, rear: null }, count: null });
@@ -89,11 +87,7 @@ export class PersonalModel implements StrokeAdjuster {
   private calls: Call[] = [];
   private events: PunchEvent[] = [];
   private near: { role: HandRole; t: number; f: number[]; p: number[] }[] = [];
-  private noise = new Float64Array(90);
-  private noiseN = 0;
-  private noiseShift = 0;
-  private a: PoseFrame | null = null;
-  private b: PoseFrame | null = null;
+  private frames = 0;
   private bodyNow: number[][] = [[], [], [], []];
   private bodySeen = 0;
   private reason: PersonalStatus['reason'] = 'ok';
@@ -129,14 +123,14 @@ export class PersonalModel implements StrokeAdjuster {
 
   get status(): PersonalStatus {
     return {
-      active: this.reason === 'ok', reason: this.reason, noiseShift: this.noiseShift, examples: this.ex.length + this.fresh.length, sessions: this.sessions,
+      active: this.reason === 'ok', reason: this.reason, examples: this.ex.length + this.fresh.length, sessions: this.sessions,
       typeLearned: ROLES.filter((h) => this.now.type[h]), countLearned: !!this.now.count,
     };
   }
 
   // ------------------------------------------------------------------ what the detector asks ---
   acceptShift(_role: HandRole, f: ArrayLike<number>): number {
-    return (this.reason === 'ok' && this.now.count ? countShift(this.now.count, f) : 0) - this.noiseShift;
+    return this.reason === 'ok' && this.now.count ? countShift(this.now.count, f) : 0;
   }
   typeShift(role: HandRole, f: ArrayLike<number>, out: Float64Array) {
     const w = this.reason === 'ok' ? this.now.type[role] : null;
@@ -200,24 +194,12 @@ export class PersonalModel implements StrokeAdjuster {
     if (this.fresh.length > 160) this.fresh.shift();
   }
 
-  // ---------------------------------------------------------------------- noise and body -------
+  // ---------------------------------------------------------------------------- whose body ----
   private measure(raw: PoseFrame | null) {
-    const A = this.a, B = this.b;
-    this.a = B; this.b = raw;
-    if (!A || !B || !raw || raw.t <= A.t || raw.t - A.t > 250) return;
-    const a = A.world, b = B.world, c = raw.world, u = (B.t - A.t) / (raw.t - A.t);
-    const sw = d3(b[11], b[12]);
+    if (!raw) return;
+    const b = raw.world, sw = d3(b[11], b[12]);
     if (!(sw > 0.1)) return;
-    // How far the middle of three frames sits off the line between its neighbours: shake, not movement.
-    let s = 0;
-    for (const j of JOINTS) s += Math.abs(b[j].x - a[j].x - (c[j].x - a[j].x) * u) + Math.abs(b[j].y - a[j].y - (c[j].y - a[j].y) * u);
-    this.noise[this.noiseN++ % this.noise.length] = (s * 100) / sw;
-    if (this.noiseN >= 60 && this.noiseN % 30 === 0) {
-      const v = Float64Array.from(this.noiseN < 90 ? this.noise.subarray(0, this.noiseN) : this.noise).sort();
-      const want = clamp((v[v.length >> 1] - PERSONAL.noiseFrom) / PERSONAL.noiseSpan, 0, 1) * PERSONAL.noiseMax;
-      this.noiseShift += (want - this.noiseShift) * (this.noiseN < 100 ? 1 : 0.4);
-    }
-    if (this.noiseN % 4 === 0 && this.bodySeen < 400) {
+    if (this.frames++ % 4 === 0 && this.bodySeen < 400) {
       this.bodySeen++;
       const B4 = this.bodyNow;
       B4[0].push(sw);
@@ -256,7 +238,7 @@ export class PersonalModel implements StrokeAdjuster {
   }
 
   private newSession() {
-    this.fresh = []; this.calls = []; this.events = []; this.near = []; this.noiseN = 0; this.noiseShift = 0; this.a = this.b = null;
+    this.fresh = []; this.calls = []; this.events = []; this.near = []; this.frames = 0;
     this.bodyNow = [[], [], [], []]; this.bodySeen = 0; this.reason = 'ok';
   }
 
@@ -288,7 +270,7 @@ export class PersonalModel implements StrokeAdjuster {
       if (l < loss(null) - 0.01 && l <= loss(cur) + 0.01 && refMistakes(w, cap) <= refMistakes(null, 0) + 4) { next.type[h] = w; changed = true; }
     }
     const c = all.filter((e) => !e.anchor);
-    if (c.length >= PERSONAL.minCount) {
+    if (c.length >= PERSONAL.minCount && c.filter((e) => e.missed).length < c.length * PERSONAL.minMissed) { if (next.count) { next.count = null; changed = true; } } else if (c.length >= PERSONAL.minCount) {
       const w = fitCount(c.filter((e) => !e.held));
       const test = c.filter((e) => e.held), gain = (m: number[] | null) => { let s = 0; for (const e of test) s += countLoss(e.p, m ? countShift(m, e.f) : 0, 1); return s / Math.max(1, test.length); };
       if (test.length >= PERSONAL.minHeldOut && gain(w) < gain(null) - 0.01 && gain(w) <= gain(this.now.count) + 0.01 && refFalse(w) <= refFalse(null)) { next.count = w; changed = true; }
@@ -297,7 +279,6 @@ export class PersonalModel implements StrokeAdjuster {
   }
 }
 
-const JOINTS = [0, 11, 12, 23, 24];
 const d3 = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const medians = (a: number[][]) => a.map((v) => [...v].sort((x, y) => x - y)[v.length >> 1]);
 const bodyDiff = (a: number[], b: number[]) => Math.hypot(...a.map((v, i) => Math.log(v / b[i])));
