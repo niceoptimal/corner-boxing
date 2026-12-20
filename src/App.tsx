@@ -1,61 +1,98 @@
-import { Component, useEffect, type ReactNode } from 'react';
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { hideSplash } from './lib/native';
-import { StoreProvider, useStore } from './app/store';
+import { StoreProvider, useStore, type Entry, type Route } from './app/store';
 import { Home } from './screens/Home';
-import { Today } from './screens/Today';
-import { Pads } from './screens/Pads';
-import { Shadow } from './screens/Shadow';
-import { Timer } from './screens/Timer';
-import { Lessons } from './screens/Lessons';
-import { Lesson } from './screens/Lesson';
-import { Numbers } from './screens/Numbers';
-import { Conditioning } from './screens/Conditioning';
-import { Progress } from './screens/Progress';
-import { Recordings } from './screens/Recordings';
-import { Settings } from './screens/Settings';
-import { Onboarding } from './screens/Onboarding';
-import { Calibrate } from './screens/Calibrate';
-import { TrackCheck } from './screens/TrackCheck';
+import { Demo3D, PadHolder, loadSessions } from './screens/lazy';
+import { Page } from './ui/components';
+import { lazyView, type LazyView } from './ui/lazyView';
+import { ScreenStack } from './ui/screen';
+import { Overlays } from './ui/sheet';
 
-function Router() {
+const loading = (title: string) => () => <Page title={title}><div className="page-loading"><span className="spinner" role="progressbar" aria-label="Loading" /></div></Page>;
+const plain = () => <div className="overlay-screen solid"><span className="spinner" role="progressbar" aria-label="Loading" /></div>;
+
+// Home is in the first download; every other screen is its own chunk, fetched while Home is idle.
+const SCREENS: Record<Exclude<Route['name'], 'home'>, LazyView<{ id: string }>> = {
+  onboarding: lazyView(() => import('./screens/Onboarding').then((m) => m.Onboarding), plain),
+  calibrate: lazyView(() => import('./screens/Calibrate').then((m) => m.Calibrate), plain),
+  today: lazyView(() => import('./screens/Today').then((m) => m.Today), loading('Today’s workout')),
+  pads: lazyView(() => import('./screens/Pads').then((m) => m.Pads), loading('Virtual pads')),
+  shadow: lazyView(() => import('./screens/Shadow').then((m) => m.Shadow), loading('Shadowboxing')),
+  timer: lazyView(() => import('./screens/Timer').then((m) => m.Timer), loading('Round timer')),
+  lessons: lazyView(() => import('./screens/Lessons').then((m) => m.Lessons), loading('Lessons')),
+  lesson: lazyView(() => import('./screens/Lesson').then((m) => m.Lesson), loading('Lesson')),
+  numbers: lazyView(() => import('./screens/Numbers').then((m) => m.Numbers), loading('Punch numbers')),
+  trackcheck: lazyView(() => import('./screens/TrackCheck').then((m) => m.TrackCheck), plain),
+  conditioning: lazyView(() => import('./screens/Conditioning').then((m) => m.Conditioning), loading('Conditioning')),
+  progress: lazyView(() => import('./screens/Progress').then((m) => m.Progress), loading('Progress')),
+  recordings: lazyView(() => import('./screens/Recordings').then((m) => m.Recordings), loading('Recordings')),
+  settings: lazyView(() => import('./screens/Settings').then((m) => m.Settings), loading('Settings')),
+};
+
+const view = (e: Entry): ReactNode => {
+  if (e.route.name === 'home') return <Home />;
+  const V = SCREENS[e.route.name];
+  return <V id={e.route.name === 'lesson' ? e.route.id : ''} />;
+};
+/** Null when the screen can be shown right now. */
+const readyFor = (e: Entry) => {
+  if (e.route.name === 'home') return null;
+  const V = SCREENS[e.route.name];
+  return V.isLoaded() ? null : V.preload();
+};
+
+/** Fetch the rest in small steps once the first screen is up, so opening anything is instant. */
+function usePreload(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    let stop = false;
+    const idle = () => new Promise<void>((r) => { if ('requestIdleCallback' in window) requestIdleCallback(() => r(), { timeout: 1500 }); else setTimeout(r, 150); });
+    const t = setTimeout(async () => {
+      const S = SCREENS;
+      for (const load of [PadHolder.preload, S.today.preload, S.lessons.preload, S.lesson.preload, S.progress.preload, S.pads.preload, S.shadow.preload, S.timer.preload,
+        S.settings.preload, S.conditioning.preload, S.numbers.preload, S.recordings.preload, Demo3D.preload, loadSessions, S.calibrate.preload, S.trackcheck.preload]) {
+        if (stop) return;
+        await idle();
+        await load().catch(() => {});
+      }
+    }, 900);
+    return () => { stop = true; clearTimeout(t); };
+  }, [on]);
+}
+
+function Shell() {
   const { ready, route } = useStore();
-  useEffect(() => { if (ready) requestAnimationFrame(() => hideSplash()); }, [ready]);
-  if (!ready) return <div className="overlay-screen solid"><div className="callout accent">Corner</div></div>;
-  switch (route.name) {
-    case 'home': return <Home />;
-    case 'onboarding': return <Onboarding />;
-    case 'calibrate': return <Calibrate />;
-    case 'today': return <Today />;
-    case 'pads': return <Pads />;
-    case 'shadow': return <Shadow />;
-    case 'timer': return <Timer />;
-    case 'lessons': return <Lessons />;
-    case 'lesson': return <Lesson key={route.id} id={route.id} />;
-    case 'numbers': return <Numbers />;
-    case 'trackcheck': return <TrackCheck />;
-    case 'conditioning': return <Conditioning />;
-    case 'progress': return <Progress />;
-    case 'recordings': return <Recordings />;
-    case 'settings': return <Settings />;
-  }
+  const [boot, setBoot] = useState(false);
+  useEffect(() => {
+    if (!ready || boot) return;
+    // First launch opens on the welcome screen, which is its own chunk: wait for it behind the splash.
+    if (route.name === 'home') setBoot(true);
+    else SCREENS.onboarding.preload().catch(() => {}).then(() => setBoot(true));
+  }, [ready, boot, route.name]);
+  useEffect(() => { if (boot) requestAnimationFrame(() => hideSplash()); }, [boot]);
+  usePreload(boot);
+  const render = useCallback((e: Entry) => <ErrorBoundary>{view(e)}</ErrorBoundary>, []);
+  if (!boot) return <div className="boot"><div className="wordmark">CORNER<i>.</i></div></div>;
+  return <div id="app-shell"><ScreenStack render={render} ready={readyFor} /></div>;
 }
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
   state = { err: null as Error | null };
   static getDerivedStateFromError(err: Error) { return { err }; }
-  componentDidCatch(err: Error) { console.error(err); }
+  componentDidCatch(err: Error) { console.error(err); hideSplash(); }
   render() {
     if (!this.state.err) return this.props.children;
     return (
-      <div className="overlay-screen solid">
-        <div className="callout bad" style={{ fontSize: 36 }}>Something broke</div>
-        <p className="muted" style={{ maxWidth: 480 }}>{this.state.err.message}</p>
-        <button className="btn primary" onClick={() => { this.setState({ err: null }); location.reload(); }}>Reload</button>
+      <div className="overlay-screen solid" role="alert">
+        <div className="lesson-title">Something broke</div>
+        <p className="muted" style={{ maxWidth: 420, margin: 0 }}>Everything already saved is still on this phone. Restart the app to carry on.</p>
+        <details className="err-detail"><summary>Technical detail</summary><code>{this.state.err.message}</code></details>
+        <button className="btn primary big" onClick={() => location.reload()}>Restart</button>
       </div>
     );
   }
 }
 
 export default function App() {
-  return <ErrorBoundary><StoreProvider><Router /></StoreProvider></ErrorBoundary>;
+  return <ErrorBoundary><StoreProvider><Shell /><Overlays /></StoreProvider></ErrorBoundary>;
 }

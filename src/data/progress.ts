@@ -1,15 +1,45 @@
 // Session completion: persist, update skills/difficulty/weak points, streaks and PRs.
 import { adaptLevel, type Difficulty } from '../engine/adaptive';
-import { avgGuardReturn, cleanPct, emptyMetrics, overallCleanPct, totalPunches } from '../engine/metrics';
-import { emptySkillModel, findWeakPoints, updateSkills, type SkillModel, type WeakPoint } from '../engine/skillModel';
-import { db, getKV, setKV, type SessionRecord } from './db';
+import { avgGuardReturn, cleanPct, emptyMetrics, overallCleanPct, totalPunches, type SessionMetrics } from '../engine/metrics';
+import { findWeakPoints, updateSkills, type SkillModel, type WeakPoint } from '../engine/skillModel';
+import { dataChanged, db, getKV, setKV, type SessionRecord } from './db';
+import { isObj, normalizeLevel, normalizeMetrics, normalizeSkills } from './normalize';
 
 export interface WeakHistory { [id: string]: { label: string; points: { date: number; rate: number }[]; resolved?: boolean } }
 
-export const loadSkills = () => getKV<SkillModel>('skills', emptySkillModel());
-export const loadDifficulty = () => getKV<Difficulty>('difficulty', { level: 5 });
-export const loadWeakPoints = () => getKV<WeakPoint[]>('weakPoints', []);
-export const loadWeakHistory = () => getKV<WeakHistory>('weakHistory', {});
+export const loadSkills = async () => normalizeSkills(await getKV<unknown>('skills', null));
+export const loadDifficulty = async (): Promise<Difficulty> => normalizeLevel(await getKV<unknown>('difficulty', null));
+export const loadWeakPoints = async (): Promise<WeakPoint[]> => {
+  const w = await getKV<WeakPoint[]>('weakPoints', []);
+  return Array.isArray(w) ? w.filter((x) => isObj(x) && typeof x.label === 'string') : [];
+};
+export const loadWeakHistory = async (): Promise<WeakHistory> => {
+  const h = await getKV<WeakHistory>('weakHistory', {});
+  return isObj(h) ? Object.fromEntries(Object.entries(h).filter(([, v]) => isObj(v) && Array.isArray(v.points))) as WeakHistory : {};
+};
+
+const hasPunchWork = (m: SessionMetrics) => m.head.called > 0 || m.combos.total > 0 || Object.values(m.punches).some((p) => p.clean + p.flawed > 0);
+
+/**
+ * A weak point only counts as fixed when it was actually tested again: enough judged punches of that
+ * kind (or head-movement calls, or a skill rating back over the line). A week of push-ups fixes nothing.
+ */
+export function hasEvidence(id: string, recent: SessionMetrics[], skills: SkillModel): boolean {
+  const [a, b] = id.split(':');
+  if (a === 'skill') {
+    if (b === 'headMovement') return recent.reduce((n, m) => n + m.head.called, 0) >= 6;
+    return (skills[b as keyof SkillModel]?.rating ?? 0) >= 60;
+  }
+  return recent.reduce((n, m) => { const p = m.punches[a as keyof SessionMetrics['punches']]; return n + (p ? p.clean + p.flawed : 0); }, 0) >= 8;
+}
+
+/** The last 6 sessions with punch work: a timer or push-up session says nothing about technique. */
+async function recentPunchWork(): Promise<SessionMetrics[]> {
+  const out: SessionMetrics[] = [];
+  const all = await db.sessions.orderBy('date').reverse().limit(60).toArray();
+  for (const s of all) { const m = normalizeMetrics(s.metrics); if (hasPunchWork(m)) out.push(m); if (out.length >= 6) break; }
+  return out;
+}
 
 export async function finishSession(rec: Omit<SessionRecord, 'id'>, opts: { adapt?: boolean } = {}) {
   const hasData = totalPunches(rec.metrics) > 0 || Object.keys(rec.metrics.reps).length > 0 || rec.metrics.combos.total > 0 || rec.metrics.plankSec > 0;
@@ -18,7 +48,7 @@ export async function finishSession(rec: Omit<SessionRecord, 'id'>, opts: { adap
   const skills = updateSkills(await loadSkills(), rec.metrics, rec.date);
   await setKV('skills', skills);
   if (opts.adapt !== false) await setKV('difficulty', adaptLevel(await loadDifficulty(), rec.metrics));
-  const recent = (await db.sessions.orderBy('date').reverse().limit(6).toArray()).map((s) => s.metrics);
+  const recent = await recentPunchWork();
   const weak = findWeakPoints(recent, skills);
   await setKV('weakPoints', weak);
   const hist = await loadWeakHistory();
@@ -28,10 +58,15 @@ export async function finishSession(rec: Omit<SessionRecord, 'id'>, opts: { adap
     h.points.push({ date: rec.date, rate: w.rate });
     if (h.points.length > 60) h.points.shift();
   }
-  for (const [k, h] of Object.entries(hist)) if (!weak.some((w) => w.id === k) && !h.resolved) { h.resolved = true; h.points.push({ date: rec.date, rate: 0 }); }
+  for (const [k, h] of Object.entries(hist)) {
+    if (!weak.some((w) => w.id === k) && !h.resolved && hasEvidence(k, recent, skills)) h.resolved = true;
+  }
   await setKV('weakHistory', hist);
   return id;
 }
+
+/** Delete one session from the history. Skills and level keep what they learned from it. */
+export async function deleteSession(id: number) { await db.sessions.delete(id); dataChanged(); }
 
 const day = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
@@ -63,6 +98,61 @@ export function personalRecords(sessions: SessionRecord[]): Records {
     if (m.combos.total >= 10) r.bestCombo = Math.max(r.bestCombo ?? 0, m.combos.clean / m.combos.total);
   }
   return r;
+}
+
+export type RecordKey = 'punches' | 'clean' | 'return' | 'combo' | 'pushups' | 'plank' | 'jumps';
+export interface PersonalBest { key: RecordKey; value: number; date: number }
+
+/** Every record that exists, with the day it was first set (same rules as personalRecords). */
+export function personalBests(sessions: SessionRecord[]): PersonalBest[] {
+  const best = new Map<RecordKey, PersonalBest>();
+  const offer = (key: RecordKey, value: number | null | undefined, date: number, lower = false) => {
+    if (!value) return;
+    const b = best.get(key);
+    if (!b || (lower ? value < b.value : value > b.value)) best.set(key, { key, value, date });
+  };
+  for (const s of [...sessions].sort((a, b) => a.date - b.date)) {
+    const m = s.metrics, tp = totalPunches(m);
+    offer('punches', tp, s.date);
+    if (tp >= 30) offer('clean', overallCleanPct(m), s.date);
+    if (m.guardReturnN >= 20) offer('return', avgGuardReturn(m), s.date, true);
+    if (m.combos.total >= 10) offer('combo', m.combos.clean / m.combos.total, s.date);
+    offer('pushups', m.reps.pushup?.clean, s.date);
+    offer('plank', m.plankSec, s.date);
+    offer('jumps', m.reps.jumpRope?.clean, s.date);
+  }
+  return [...best.values()];
+}
+
+// ---------- Weeks ----------
+
+/** Monday 00:00 of the week containing t, in local time (safe across clock changes). */
+export function weekStart(t: number): number {
+  const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d.getTime();
+}
+export function addDays(t: number, n: number): number { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); }
+export const sameDay = (a: number, b: number) => day(a) === day(b);
+
+export interface WeekSummary {
+  start: number;
+  /** Monday..Sunday */
+  days: { date: number; sessions: number; sec: number; isToday: boolean; isFuture: boolean }[];
+  sessions: number; sec: number; punches: number; prevSec: number; prevSessions: number;
+}
+
+export function weekSummary(sessions: SessionRecord[], now = Date.now()): WeekSummary {
+  const start = weekStart(now), end = addDays(start, 7), prev = addDays(start, -7), today = day(now);
+  const days = Array.from({ length: 7 }, (_, i) => { const date = addDays(start, i); return { date, sessions: 0, sec: 0, isToday: date === today, isFuture: date > today }; });
+  const out: WeekSummary = { start, days, sessions: 0, sec: 0, punches: 0, prevSec: 0, prevSessions: 0 };
+  for (const s of sessions) {
+    if (s.date >= start && s.date < end) {
+      out.sessions++; out.sec += s.durationSec; out.punches += totalPunches(s.metrics);
+      const d = days.find((x) => x.date === day(s.date));
+      if (d) { d.sessions++; d.sec += s.durationSec; }
+    } else if (s.date >= prev && s.date < start) { out.prevSessions++; out.prevSec += s.durationSec; }
+  }
+  return out;
 }
 
 export { cleanPct, emptyMetrics };
