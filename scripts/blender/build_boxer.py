@@ -1273,11 +1273,14 @@ def skin_material(name, hair_top, fade, beard, tint):
     hair = ss(-0.07, 0.10, op('SUBTRACT', op('ADD', hz, wob), limit))
     dens = op('ADD', op('MULTIPLY', ss(0.10, 0.62, hz), hair_top - fade), fade)  # skin fade at the sides
     hair = op('MULTIPLY', op('MULTIPLY', hair, dens), op('ADD', 0.80, op('MULTIPLY', grain, 0.42)), True)
-    # beard: jaw and chin, moustache, leaving the lips free
-    jaw = op('MULTIPLY', ss(-0.46, -0.60, op('ADD', hz, op('MULTIPLY', op('SUBTRACT', hx, 0.28), -0.30))), ss(-1.42, -1.20, hz))
-    jaw = op('MULTIPLY', jaw, ss(0.98, 0.80, hy))
-    lip = op('MULTIPLY', op('MULTIPLY', ss(-0.50, -0.55, hz), ss(-0.72, -0.64, hz)), ss(0.34, 0.26, hx))
-    mouth = op('MULTIPLY', op('MULTIPLY', ss(-0.645, -0.68, hz), ss(-0.90, -0.85, hz)), ss(0.30, 0.24, hx))
+    # stubble: soft-edged shadow on jaw and chin, a thin moustache, lips left free (measured in metres
+    # from the pupils: nose base -.046, mouth -.066, under the lip -.079, chin -.095)
+    mz = op('MULTIPLY', hz, float(top_z - eyeC[2]))
+    mz = op('ADD', mz, op('MULTIPLY', op('SUBTRACT', noise(14, 2), 0.5), 0.012))
+    jaw = op('MULTIPLY', ss(-0.038, -0.078, op('SUBTRACT', mz, op('MULTIPLY', hy, 0.020))), ss(-1.42, -1.15, hz))
+    jaw = op('MULTIPLY', jaw, ss(1.0, 0.72, hy))
+    mouth = op('MULTIPLY', op('MULTIPLY', ss(-0.050, -0.057, mz), ss(-0.084, -0.077, mz)), ss(0.30, 0.17, hx))
+    lip = op('MULTIPLY', op('MULTIPLY', ss(-0.044, -0.049, mz), ss(-0.060, -0.054, mz)), ss(0.28, 0.14, hx))
     b_ = op('MULTIPLY', op('MAXIMUM', op('MULTIPLY', jaw, op('SUBTRACT', 1.0, mouth)), op('MULTIPLY', lip, ss(0.25, 0.0, hy))), beard)
     b_ = op('MULTIPLY', b_, op('ADD', 0.65, op('MULTIPLY', grain, 0.6)), True)
     hsv, gam, mix = N('ShaderNodeHueSaturation'), N('ShaderNodeGamma'), N('ShaderNodeMix')
@@ -1317,7 +1320,7 @@ def bake_skin(name, *a):
 
 
 IMG_A = bake_skin('skin_boxer', 0.97, 0.45, 0.0, (1.0, 1.12, 0.94))
-IMG_B = bake_skin('skin_partner', 0.86, 0.35, 0.80, (1.02, 0.90, 1.0))
+IMG_B = bake_skin('skin_partner', 0.84, 0.35, 0.50, (1.0, 1.06, 0.97))
 
 # --------------------------------------------------------------------------------------------
 # Ambient occlusion into vertex colours
