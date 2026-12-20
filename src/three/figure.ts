@@ -105,7 +105,7 @@ export class Figure3D {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.12;
+    r.toneMappingExposure = 1.2;
     this.mirror = !!opts.mirror;
     this.setView(0, 3.3, 1.3, 0.95); // he looks at the camera, so it needs a place before the first pose
     this.env = studioEnvironment(r);

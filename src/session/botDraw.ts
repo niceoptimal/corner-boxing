@@ -138,6 +138,7 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   const bounce = (idleBetween ? 0.007 : 0.015) * (0.5 - 0.5 * Math.cos(beat));
   const sway = 0.016 * Math.sin(t * 0.37 * TAU) + 0.008 * Math.sin(t * 0.91 * TAU + 1);
   const root = wander(t);
+  root.z += 0.1; // a little deeper in the ring, so his front boot stays in the picture
   root.z -= (tell === 'step' ? 0.2 * amp * (1 - after) : 0) + 0.26 * thrown;
   root.x += sway + (tell === 'weight' ? atk * 0.07 * amp * (1 - after) : 0);
   let hips = -20, chest = -14 + 3 * Math.sin(t * 0.21 * TAU), drop = 0.035 + bounce, tilt = 0, lift = 0;

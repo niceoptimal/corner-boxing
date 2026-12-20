@@ -352,7 +352,10 @@ export interface Life { t: number; amount: number }
 
 /** The fighter at progress u (0 → 1 out, 1 → 2 back) of a move. */
 export function sampleMove(move: DemoMove, u: number, southpaw = false, life?: Life): Pose {
-  const tr = motionOf(move), b = stance();
+  // slips are named by direction (left is left, as the engine grades it), not by lead and rear side:
+  // mirroring a southpaw's slip left means mirroring the orthodox slip right
+  const m = !southpaw ? move : move === 'slipLeft' ? 'slipRight' : move === 'slipRight' ? 'slipLeft' : move;
+  const tr = motionOf(m), b = stance();
   b.root = v(0, 0, 0);
   for (let i = 0; i < CH.length; i++) CH[i][2](b, at(tr[i], u));
   // a foot that travels comes off the floor, in proportion to its speed

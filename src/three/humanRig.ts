@@ -516,7 +516,7 @@ export class HumanRig {
     for (const m of this.morphs) {
       const inf = m.mesh.morphTargetInfluences!;
       // upper lids rest slightly lowered: wide-open eyes look startled
-      if (m.blink >= 0) inf[m.blink] = clamp(0.20 + 0.8 * b, 0, 1);
+      if (m.blink >= 0) inf[m.blink] = clamp(0.11 + 0.89 * b, 0, 1);
       if (m.effort >= 0) inf[m.effort] = 0.02 + 0.75 * eff;
     }
   }

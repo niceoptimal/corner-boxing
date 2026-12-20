@@ -80,8 +80,8 @@ export class Ring {
     this.group.add(floor);
 
     const arena = own(arenaTexture());
-    arena.wrapS = THREE.MirroredRepeatWrapping; arena.repeat.set(2, 1); arena.offset.set(0.5, 0);
-    const bg = new THREE.Mesh(own(new THREE.PlaneGeometry(17, 8.5)), own(new THREE.MeshBasicMaterial({ map: arena, fog: false, toneMapped: false, depthWrite: false })));
+    arena.wrapS = THREE.MirroredRepeatWrapping; arena.repeat.set(3, 1);
+    const bg = new THREE.Mesh(own(new THREE.PlaneGeometry(27, 8.5)), own(new THREE.MeshBasicMaterial({ map: arena, fog: false, toneMapped: false, depthWrite: false })));
     bg.position.set(0, 2.2, -6.5); bg.renderOrder = -10;
     this.group.add(bg);
     this.group.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); });

@@ -30,10 +30,18 @@ describe('lesson moves', () => {
   });
   it('southpaw is the exact mirror', () => {
     for (const m of MOVES) {
+      if (m.startsWith('slip')) continue;
       const a = sampleMove(m, 0.8), b = sampleMove(m, 0.8, true);
       for (const [l, r] of [[LM.leftWrist, LM.rightWrist], [LM.leftElbow, LM.rightElbow], [LM.leftFoot, LM.rightFoot]]) {
         expect(a[l].x).toBeCloseTo(-b[r].x); expect(a[l].y).toBeCloseTo(b[r].y); expect(a[l].z).toBeCloseTo(b[r].z);
       }
+    }
+  });
+  it('slips go to the named side in both stances, as the engine grades them', () => {
+    for (const south of [false, true]) {
+      const x = (m: DemoMove, u: number) => sampleMove(m, u, south)[LM.nose].x;
+      expect(x('slipLeft', 1) - x('slipLeft', 0)).toBeGreaterThan(0.1); // the fighter's left is +x
+      expect(x('slipRight', 1) - x('slipRight', 0)).toBeLessThan(-0.1);
     }
   });
   it('power punches start from the hips, the jab from the hand', () => {
