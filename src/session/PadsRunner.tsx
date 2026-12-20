@@ -20,6 +20,7 @@ import { flawLine, flawShort, praise, vary } from './coachLines';
 import { BotCanvas } from './BotCanvas';
 import type { BotScene } from './botDraw';
 import { fmtTime } from '../ui/components';
+import { teachCombo } from './personal';
 import { FormWatch, fromAttack, fromGuard, fromMitt, fromPunch } from './review/report';
 
 export interface PadsConfig {
@@ -137,6 +138,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
         setReport(d);
         if (e.round < clock.current.cfg.rounds) {
           coach.say('Time.', 'essential', 'urgent');
+          later(() => { if (clock.current.phase === 'rest') apiRef.current?.personal?.endRound(); }, 1200);
           const t = corner.rest(title, e.round, reviewLog(ctx.metrics.m).roundCounts(title, e.round), d, cfg.restSec);
           setTalk(t);
           // after the bell, with a breath in between
@@ -213,6 +215,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
 
   const onComboDone = (b: BotCombo, now: number) => {
     const r = b.result!;
+    teachCombo(apiRef.current?.personal ?? null, b);
     if (b.noShow) apiRef.current?.takeBack(b); // resting isn't a mistake
     setCombo(null);
     redraw();

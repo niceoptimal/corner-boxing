@@ -7,18 +7,21 @@ import { dataChanged, db } from '../../data/db';
 import { Demo3D } from '../../ui/Demo3D';
 import type { DemoMove } from '../../ui/StickFigure';
 import { Empty, Page, Seg, plural } from '../../ui/components';
-import { toast } from '../../ui/sheet';
+import type { PunchBase } from '../../engine/types';
+import { addFix, dropFix } from '../personal';
+import { dismissAsk, sheetIsOpen, toast } from '../../ui/sheet';
+import { askWrongCall, fixFor } from './wrongCall';
 import { useScreen } from '../../ui/screen';
 import { analyse, groupMoments, spreadText, type Group } from './analyse';
 import { Clip } from './clip';
 import { ClipPlayer, type Film } from './ClipPlayer';
 import { sessionStories } from './counter';
 import { CounterView } from './CounterView';
-import type { Moment } from './moments';
+import type { Moment, WrongCall } from './moments';
 import '../session.css';
 
 export function MistakeReview({ moments, onClose, inSession = false }: { moments: Moment[]; onClose: () => void; /** opened from the summary of a running session */ inSession?: boolean }) {
-  const { go, replace, holdBack } = useStore();
+  const { go, replace, holdBack, settings } = useStore();
   const [version, setVersion] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const groups = useMemo(() => groupMoments(moments), [moments, version]);
@@ -27,18 +30,27 @@ export function MistakeReview({ moments, onClose, inSession = false }: { moments
   const back = useRef(() => {});
   back.current = () => (group ? setOpen(null) : onClose());
   // The session underneath would ask "Leave this session?", but this is only a step back.
-  useEffect(() => (inSession ? holdBack(() => back.current()) : undefined), [inSession, holdBack]);
-  const mark = async (list: Moment[], on: boolean) => {
+  useEffect(() => (inSession ? holdBack(() => { if (sheetIsOpen()) dismissAsk(); else back.current(); }) : undefined), [inSession, holdBack]);
+  const mark = async (list: Moment[], on: boolean, why?: WrongCall, really?: PunchBase) => {
     for (const m of list) {
-      if (on) m.dismissed = 1; else delete m.dismissed;
-      if (m.id !== undefined) await db.moments.update(m.id, { dismissed: on ? 1 : undefined }).catch(() => toast('Couldn’t save that. Try again.', 'bad'));
+      delete m.why; delete m.really; delete m.dismissed;
+      if (on) { m.dismissed = 1; if (why) m.why = why; if (really) m.really = really; }
+      const fix = on ? fixFor(m) : null;
+      if (fix) addFix(m.stance, fix).catch(() => {}); else dropFix(m.stance, m.at).catch(() => {});
+      if (m.id !== undefined) await db.moments.update(m.id, { dismissed: m.dismissed, why: m.why, really: m.really }).catch(() => toast('Couldn’t save that. Try again.', 'bad'));
     }
     setVersion((v) => v + 1);
     dataChanged();
   };
   const leave = (to: Route) => { if (inSession) replace(to); else go(to); };
 
-  if (group) return <MomentView key={group.key} group={group} all={moments} onBack={() => setOpen(null)} onDismiss={(m) => { mark([m], true); toast('Removed. The app keeps it on this phone as a wrong call.'); }} onGo={leave} />;
+  if (group) return <MomentView key={group.key} group={group} all={moments} onBack={() => setOpen(null)} onDismiss={async (m) => {
+    const a = await askWrongCall(m);
+    if (!a) return false;
+    await mark([m], true, a.why, a.really);
+    toast(fixFor(m) && settings.learnStyle ? 'Removed. The app learns from it.' : 'Removed. Kept on this phone as a wrong call.');
+    return true;
+  }} onGo={leave} />;
   return (
     <Page title="Your mistakes" onBack={onClose}>
       {!groups.length ? (
@@ -76,7 +88,7 @@ function Rounds({ g }: { g: Group }) {
 type Tab = 'you' | 'punished' | 'fixed' | 'compare';
 const heightNow = () => (innerWidth > innerHeight ? Math.max(200, innerHeight - 190) : Math.min(380, Math.round(innerHeight * 0.42)));
 
-function MomentView({ group, all, onBack, onDismiss, onGo }: { group: Group; all: Moment[]; onBack: () => void; onDismiss: (m: Moment) => void; onGo: (r: Route) => void }) {
+function MomentView({ group, all, onBack, onDismiss, onGo }: { group: Group; all: Moment[]; onBack: () => void; onDismiss: (m: Moment) => Promise<boolean>; onGo: (r: Route) => void }) {
   const [i, setI] = useState(0);
   const [tab, setTab] = useState<Tab>('you');
   const [again, setAgain] = useState<Record<number, number>>({});
@@ -137,7 +149,7 @@ function MomentView({ group, all, onBack, onDismiss, onGo }: { group: Group; all
             <h3><Dumbbell size={15} /> Drill: {a.drill.name}</h3><p>{a.drill.how}</p>
           </div>
           <button className="btn primary block" onClick={() => onGo(a.practise.to)}>{a.practise.label}</button>
-          <button className="btn ghost block" onClick={() => { onDismiss(m); setTab('you'); if (i >= n - 1) setI(0); }}><ThumbsUp size={17} /> This wasn’t a mistake</button>
+          <button className="btn ghost block" onClick={async () => { if (await onDismiss(m)) { setTab('you'); if (i >= n - 1) setI(0); } }}><ThumbsUp size={17} /> This wasn’t a mistake</button>
         </div>
       </div>
     </Page>

@@ -49,6 +49,9 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
       const ph = punchHint.current;
       for (const p of out.punches) {
         ph.at = out.t;
+        // Asked for means known, whether or not it was good enough for the profile.
+        const asked = cal.currentPunch;
+        if (asked) api.personal?.label(p, asked, 'calibration');
         if (cal.addPunch(p)) {
           ph.wrong = 0;
           say.sfx.pop({ base: label, speed: 0.9 });

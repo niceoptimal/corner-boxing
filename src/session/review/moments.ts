@@ -39,6 +39,8 @@ export interface Measures {
   chinLim?: number; headLim?: number;
 }
 
+export type WrongCall = 'otherPunch' | 'noPunch' | 'fine';
+
 export interface Moment {
   id?: number;
   sessionId?: number;
@@ -62,6 +64,8 @@ export interface Moment {
   confidence: number;
   /** the detector's own numbers, so a wrong call can be studied later */
   features?: number[];
+  /** what the general model made of the punch: [none, straight, hook, uppercut] */
+  model?: number[];
   clip: Int16Array | null;
   /** when it goes wrong, ms into the clip */
   badFrom: number; badTo: number;
@@ -75,6 +79,10 @@ export interface Moment {
   total?: number; rounds?: Record<string, number>;
   /** 1 = the user said it wasn't a mistake. Kept, hidden, as a label for tuning detection. */
   dismissed?: 1;
+  /** what they said was wrong about it: the app misread the punch, saw one that wasn't there, or judged it wrongly */
+  why?: WrongCall;
+  /** the punch it really was */
+  really?: PunchBase;
 }
 
 /** Below this the moment is shown as "not certain". */

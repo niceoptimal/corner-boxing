@@ -23,6 +23,8 @@ import { Clip, PoseRing } from './review/clip';
 import { measureClip, seenWell } from './review/measure';
 import { reviewLog, type Mistake, type Moment } from './review/moments';
 import { saveVideo } from './review/store';
+import { holdPersonal } from './personal';
+import type { PersonalModel } from '../engine/personalModel';
 import { download } from '../data/backup';
 import { Ring } from '../ui/components';
 
@@ -31,6 +33,8 @@ export type Project = (x: number, y: number) => { x: number; y: number };
 export interface StageApi {
   tracker: Tracker;
   recorder: SessionRecorder | null;
+  /** learns how this person punches; null while loading or switched off */
+  readonly personal: PersonalModel | null;
   flag: (label: string) => void;
   /** something went wrong: keep the movement around it for the review after the session */
   mistake: (x: Mistake | null) => void;
@@ -122,6 +126,10 @@ export function CameraStage(p: Props) {
     const log = p.review ? reviewLog(p.review.metrics) : null;
     const films: SessionRecorder[] = [];
     let aspect = 0.75, slowSince = 0;
+    const style = holdPersonal(settings.stance, settings.learnStyle && p.boxing !== false);
+    let personal: PersonalModel | null = null, toldOff = false;
+    style.ready.then((pm) => { if (!cancelled && pm) { personal = pm; tracker.setPersonal(pm); } });
+    const finals = new Map<number, PunchEvent>();
 
     /** The moment itself, cut out of the last seconds once what follows has been seen. */
     const finish = (x: Mistake): Moment | null => {
@@ -136,7 +144,10 @@ export function CameraStage(p: Props) {
       };
       if (x.hitT !== undefined) m.hit = rel(x.hitT);
       for (const k of ['round', 'hand', 'base', 'exercise', 'called', 'thrown', 'attack', 'tell', 'move', 'also'] as const) if (x[k] !== undefined) (m as unknown as Record<string, unknown>)[k] = x[k];
-      if (x.features) m.features = x.features.map((v) => Math.round(v * 1000) / 1000);
+      // what was reported at impact may have been read again once the punch was over
+      const ev = x.punchId === undefined ? undefined : finals.get(x.punchId), features = ev?.features ?? x.features;
+      if (features) m.features = features.map((v) => Math.round(v * 1000) / 1000);
+      if (ev?.model && x.base) m.model = ev.model.map((v) => Math.round(v * 1000) / 1000);
       measureClip(m, c);
       if (!m.confidence) return null; // the recorded movement says it didn't happen
       m.confidence = Math.round(seenWell(m, c, analyse(m).parts) * 100) / 100;
@@ -177,6 +188,7 @@ export function CameraStage(p: Props) {
 
     const api: StageApi = {
       tracker,
+      get personal() { return personal; },
       get recorder() { return recorderRef.current; },
       flag: (label) => recorderRef.current?.flag(label),
       mistake,
@@ -250,6 +262,7 @@ export function CameraStage(p: Props) {
       const out = tracker.process(frame, t, loop.brightness);
       lastOut.current = out;
       if (out.punches.length) lastPunch.current = out.punches[out.punches.length - 1];
+      for (const e of out.punches) if (e.id !== undefined) { finals.set(e.id, e); if (finals.size > 40) finals.delete(finals.keys().next().value!); }
       recorderRef.current?.addPose(frame?.image ?? null, t);
       if (log) { ring.push(out.frame, out.ff); log.tick(t); }
       const v = videoRef.current;
@@ -275,6 +288,10 @@ export function CameraStage(p: Props) {
       badMask.current = formMask(out, settings.stance === 'orthodox');
       if (t - lastUi > 100) {
         lastUi = t;
+        if (personal && !toldOff) {
+          const s = personal.status;
+          if (!s.active && s.learned.length) { toldOff = true; toast('Using the general punch recognition today. What was learned about your style is kept.'); }
+        }
         const show = propsRef.current.messages !== false && out.quality.issue !== 'ok';
         showUi({ msg: show ? out.quality.message : null, gassed: step(out.gesture.gassedProgress), resume: step(out.gesture.resumeProgress), away: step(out.gesture.awayProgress), paused: out.gesture.paused });
         if (settings.debug) setDebugText(debugReadout(frame, out, lastPunch.current));
@@ -282,6 +299,8 @@ export function CameraStage(p: Props) {
     }
 
     return () => {
+      tracker.setPersonal(null);
+      style.release();
       log?.flush(); // before the recorder stops: the flags belong in its video
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisible);

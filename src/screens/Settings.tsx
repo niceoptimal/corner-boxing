@@ -4,6 +4,7 @@ import { useStore, type Route } from '../app/store';
 import { useCoachData } from '../data/coachData';
 import { db } from '../data/db';
 import { exportAll, parseBackup, resetAll, restoreBackup, type Backup } from '../data/backup';
+import { loadPersonal, resetPersonal, styleLine } from '../session/personal';
 import { VIDEO_LIMITS } from '../data/settings';
 import { shareBlob } from '../lib/shareFile';
 import { voice } from '../lib/speech';
@@ -61,8 +62,15 @@ export function Settings() {
     } catch (e) { console.error(e); toast('Couldn’t restore it. Nothing on this phone was changed.', 'bad'); } finally { setBusy(null); }
   };
 
+  const [style, setStyle] = useState<Awaited<ReturnType<typeof loadPersonal>> | null>(null);
+  useEffect(() => { let on = true; loadPersonal(s.stance).then((x) => { if (on) setStyle(x); }, () => {}); return () => { on = false; }; }, [s.stance]);
+  const forget = async () => {
+    const a = await askSheet({ title: 'Forget your style?', body: <p>The app goes back to its general punch recognition and starts learning again. Your calibration and history stay.</p>, actions: [{ value: 'yes', label: 'Forget my style', tone: 'danger' }] });
+    if (!a) return;
+    try { await resetPersonal(); setStyle(await loadPersonal(s.stance)); toast('Forgotten'); } catch { toast('Couldn’t do that. Try again.', 'bad'); }
+  };
   const reset = async () => {
-    const a = await askSheet({ title: 'Delete everything?', body: <p>This erases {plural(d.sessions.length, 'session')}{recs?.n ? `, ${plural(recs.n, 'recording')}` : ''}, your saved mistakes, calibration, lessons and settings. There is no copy anywhere else.</p>, actions: [{ value: 'export', label: 'Save a backup first', tone: 'plain' }, { value: 'go', label: 'Continue', tone: 'danger' }] });
+    const a = await askSheet({ title: 'Delete everything?', body: <p>This erases {plural(d.sessions.length, 'session')}{recs?.n ? `, ${plural(recs.n, 'recording')}` : ''}, your saved mistakes, learned style, calibration, lessons and settings. There is no copy anywhere else.</p>, actions: [{ value: 'export', label: 'Save a backup first', tone: 'plain' }, { value: 'go', label: 'Continue', tone: 'danger' }] });
     if (a === 'export') { doExport(); return; }
     if (a !== 'go') return;
     const b = await askSheet({ title: 'Last check', body: <p>Your training history will be gone for good.</p>, actions: [{ value: 'yes', label: 'Delete everything', tone: 'danger' }], cancel: 'Keep my data' });
@@ -97,6 +105,9 @@ export function Settings() {
         <Link label="Calibration" hint={!calib ? 'Teaches the app your reach and guard' : calib.stance !== s.stance ? 'Made for your other stance: do it again' : undefined} to={{ name: 'calibrate' }} value={calib ? fmtDate(calib.createdAt) : 'Not done'} />
         <Link label="Tracking check" hint="18 called punches: how well does it read you here?" to={{ name: 'trackcheck' }} value={d.lastCheck ? `${d.lastCheck.score}/100` : undefined} />
         <Link label="Placement test" hint="Sets your level and skips lessons you know" to={{ name: 'onboarding' }} value={`Level ${d.difficulty.level.toFixed(1)}`} />
+        <Row label="Learns your style" hint={styleLine(s.learnStyle, s.stance, style)}><Toggle label="Learns your style" on={s.learnStyle} onChange={(v) => u({ learnStyle: v })} /></Row>
+        <p className="small muted" style={{ margin: '0 0 10px' }}>Helps the app tell your punches apart, mostly if you throw them in an unusual way. For an average style it changes little. Your form is judged just as strictly. Stays on this phone.</p>
+        {!!style && (style.status.examples > 0 || style.waiting > 0) && <button className="btn ghost block" style={{ marginBottom: 10 }} onClick={forget}>Forget my style</button>}
         <Row label="Show skeleton" hint="Green is good, red is the part to fix"><Toggle label="Show skeleton" on={s.overlay} onChange={(v) => u({ overlay: v })} /></Row>
         <Row stack label="Tracking model" hint={s.model === 'lite' ? 'Smoothest. Best for most phones' : 'More precise, but slower and uses more battery'}><Seg label="Tracking model" value={s.model} options={[{ v: 'lite', l: 'Fast' }, { v: 'full', l: 'Precise' }]} onChange={(v) => u({ model: v })} /></Row>
         <Row stack label="Distances in"><Seg label="Distances in" value={s.units} options={[{ v: 'metric', l: 'Metres' }, { v: 'imperial', l: 'Feet' }]} onChange={(v) => u({ units: v })} /></Row>

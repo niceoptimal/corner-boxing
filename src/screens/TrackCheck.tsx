@@ -4,7 +4,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Check, Lightbulb, Minus, RotateCcw, Send, X } from 'lucide-react';
 import { useStore } from '../app/store';
-import { CameraStage } from '../session/CameraStage';
+import { CameraStage, type StageApi } from '../session/CameraStage';
 import { StartGate } from '../session/StartGate';
 import { Coach } from '../session/coach';
 import { makeCalls, scoreCheck, WINDOW_MS, type Call, type CheckScore } from '../engine/trackCheck';
@@ -67,7 +67,7 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>)
       world: f.world.map((p) => ({ x: r4(p.x), y: r4(p.y), z: r4(p.z), visibility: Math.round((p.visibility ?? 1) * 100) / 100 })) });
   };
 
-  const onOutput = (out: TrackerOutput) => {
+  const onOutput = (out: TrackerOutput, api: StageApi) => {
     if (done.current) return;
     if (!calls.current) {
       if (!out.quality.upperBodyOk) return;
@@ -81,6 +81,7 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>)
     const idx = next === -2 ? cs.length - 1 : next;
     if (idx >= 0 && idx !== said.current && out.t >= cs[idx].t) {
       said.current = idx;
+      api.personal?.called(cs[idx].base, cs[idx].t, 'check');
       coach.sfx.beep();
       coach.say(`${PUNCH_NAME[cs[idx].base]}`, 'essential', 'urgent');
     }

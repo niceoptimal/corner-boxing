@@ -18,6 +18,7 @@ import { ExerciseRunner } from './ExerciseRunner';
 import { RopeRunner } from './RopeRunner';
 import { CooldownRunner } from './CooldownRunner';
 import { Summary } from './Summary';
+import { holdPersonal } from './personal';
 import { capital, Live, useTick, type SessionCtx } from './common';
 import { keepAwake } from '../lib/wakeLock';
 
@@ -42,6 +43,8 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   const startedAt = useRef(0);
   const ended = useRef(false);
   const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record: record ?? settings.recordDrills, last: idx === blocks.length - 1 }), [metrics, coach, intensity, level, record, settings.recordDrills, idx, blocks.length]);
+  // One session for the learning too, from the first part to the end of the review.
+  useEffect(() => holdPersonal(settings.stance, settings.learnStyle).release, [settings.stance, settings.learnStyle]);
   const onStart = useCallback(() => { startedAt.current ||= Date.now(); }, []);
 
   const save = async () => {

@@ -18,6 +18,8 @@ export interface Settings {
   /** old videos are removed above this; see videoLimit() */
   videoLimitMB: number;
   onboarded: boolean;
+  /** adapt punch recognition to this person (session/personal.ts) */
+  learnStyle: boolean;
   /** sessions per week the user is aiming for, 1..7 */
   weeklyGoal: number;
 }
@@ -38,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   recordDrills: false,
   videoLimitMB: 1000,
   onboarded: false,
+  learnStyle: true,
   weeklyGoal: 3,
 };
 
