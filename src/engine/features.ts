@@ -27,6 +27,8 @@ export interface ArmFeatures {
   /** wrist in the IMAGE, relative to the image shoulder mid, in image torso lengths (x = image right, y = down) */
   img: { x: number; y: number };
   visible: boolean;
+  /** good enough to follow a punch: the fist may leave the picture or blur as long as the elbow is seen */
+  usable: boolean;
 }
 
 export interface FrameFeatures {
@@ -51,6 +53,8 @@ export interface FrameFeatures {
   rear: ArmFeatures;
   /** foot width / shoulder width (lateral) */
   footRatio: number;
+  /** distance between the feet on the floor / shoulder width, whichever way the person faces */
+  footSpan: number;
   /** lead foot closer to the camera than rear foot (rough) */
   leadFootForward: boolean | null;
   /** hip mid lateral position between feet: 0 = over rear foot, 1 = over lead foot */
@@ -138,6 +142,7 @@ export function computeFeatures(
       forearmUp: (eT.y - wT.y) / fl,
       imgY: P(ix.wrist).y,
       img: { x: (P(ix.wrist).x - sMidI.x) / torsoImg, y: (P(ix.wrist).y - sMidI.y) / torsoImg },
+      usable: vis(im[ix.elbow]) > ARM_VIS && vis(im[ix.wrist]) > 0.1,
       visible: vis(im[ix.wrist]) > ARM_VIS && vis(im[ix.elbow]) > ARM_VIS,
     };
   };
@@ -149,13 +154,20 @@ export function computeFeatures(
   const raIm = im[leadSide === 'left' ? LM.rightAnkle : LM.leftAnkle];
   const feetVisible = vis(laIm) > VIS && vis(raIm) > VIS && laIm.y < 1 && raIm.y < 1;
   const footRatio = Math.abs(la.x - ra.x) / sw;
+  const footSpan = Math.hypot(la.x - ra.x, la.z - ra.z) / sw;
   let leadFootForward: boolean | null = null;
   let weightLateral: number | null = null;
   if (feetVisible) {
-    // Closer to camera => smaller world z, and lower in the image when camera is above the feet.
-    const depthVote = ra.z - la.z; // >0 when lead is closer
+    // "Forward" is where the face points, not the camera: a boxer turned side-on still leads with
+    // the lead foot. Facing the camera, the lead foot is also lower in the image.
+    let fx = nose.x - earMid.x, fz = nose.z - earMid.z;
+    const fl = Math.hypot(fx, fz);
+    if (fl > 0.03) { fx /= fl; fz /= fl; } else { fx = 0; fz = -1; }
+    const depthVote = (la.x - ra.x) * fx + (la.z - ra.z) * fz; // >0 when lead is in front
     const imageVote = laIm.y - raIm.y; // >0 when lead is lower in image
-    leadFootForward = depthVote * 4 + imageVote * 10 > 0;
+    const vote = depthVote * 4 + imageVote * 10 * Math.max(0, -fz);
+    // Feet level: no opinion, rather than flickering between right and wrong.
+    leadFootForward = Math.abs(vote) < 0.2 ? null : vote > 0;
     const span = la.x - ra.x;
     if (Math.abs(span) > 0.05) weightLateral = (hipMid.x - ra.x) / span;
   }
@@ -179,6 +191,7 @@ export function computeFeatures(
     lead: arm('lead'),
     rear: arm('rear'),
     footRatio,
+    footSpan,
     leadFootForward,
     weightLateral,
     feetVisible,
@@ -193,4 +206,33 @@ export function yawDiff(a: number, b: number): number {
   while (d > 180) d -= 360;
   while (d < -180) d += 360;
   return d;
+}
+
+/** Learns the person's size while they move, for anyone who hasn't calibrated. A single frame is a
+ * poor ruler: turned side-on or with depth under-read, the shoulders and arms look shorter than
+ * they are, so this follows the long end of what it sees and keeps it in human proportion. */
+export class BodyScale {
+  private sw = 0;
+  private arm = 0;
+  private torso = 0;
+  private lastT = 0;
+  reset() { this.sw = this.arm = this.torso = 0; }
+  update(frame: PoseFrame): { shoulderWidth: number; armLength: number } {
+    const w = frame.world, im = frame.image;
+    const dt = Math.min(100, Math.max(1, frame.t - this.lastT)) / 33;
+    this.lastT = frame.t;
+    const sw = dist(w[LM.leftShoulder], w[LM.rightShoulder]);
+    const limb = (s: number, e: number, h: number) => dist(w[s], w[e]) + dist(w[e], w[h]);
+    const arm = Math.max(limb(LM.leftShoulder, LM.leftElbow, LM.leftWrist), limb(LM.rightShoulder, LM.rightElbow, LM.rightWrist));
+    const hips = vis(im[LM.leftHip]) > VIS && vis(im[LM.rightHip]) > VIS;
+    const torso = dist(mid(w[LM.leftShoulder], w[LM.rightShoulder]), mid(w[LM.leftHip], w[LM.rightHip]));
+    // asymmetric steps settle at roughly the 80th percentile
+    const follow = (cur: number, x: number) => (cur ? cur + (x > cur ? 0.02 : -0.005) * cur * dt * Math.min(1, Math.abs(x - cur) / (0.03 * cur)) : x);
+    this.sw = follow(this.sw, sw); this.arm = follow(this.arm, arm);
+    if (hips) this.torso = this.torso ? this.torso + 0.03 * dt * (torso - this.torso) : torso;
+    let width = this.sw;
+    if (this.torso > 0.25) width = Math.min(0.95 * this.torso, Math.max(0.62 * this.torso, width));
+    width = Math.max(0.2, width);
+    return { shoulderWidth: width, armLength: Math.min(2.1 * width, Math.max(1.35 * width, this.arm)) };
+  }
 }

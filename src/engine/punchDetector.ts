@@ -1,73 +1,98 @@
 // Punch detection + classification from wrist/elbow trajectories.
-// Per-arm state machine: GUARD -> ACTIVE (wrist leaves chin fast) -> peak -> return.
+//
+// How it works, per arm and per frame:
+//  1. STROKE. Fists move in strokes: they speed up and slow down. Whenever a hand has been fast
+//     and is now braking (or turning round), the stroke that just ended is looked up: from the
+//     point the hand set off from to the furthest point it reached. No fixed "guard" is needed, so
+//     a long guard, a low lead hand or the second jab of a double jab all start fine.
+//  2. GATES. Physical minimums (speed, travel, not both hands at once...) throw out most of it.
+//  3. MODEL. A very small network (punchModel.ts) says straight / hook / uppercut / not a punch
+//     from the shape of the stroke. The person's own calibration punches then vote on the type.
+//  4. IMPACT is reported immediately, at the moment the fist brakes. The same punch is reported
+//     again as a finished event once the hand is home (or clearly isn't coming home).
+// All timing is in ms and all distances in shoulder widths (sw).
 import { clamp } from './landmarks';
 import { yawDiff, type ArmFeatures, type FrameFeatures } from './features';
 import { Knn } from './knn';
-import type { CalibrationProfile, HandRole, PunchBase, PunchEvent, RepVerdict, Thresholds } from './types';
+import { runPunchModel } from './punchModel';
+import type { CalibrationProfile, HandRole, PunchBase, PunchEvent, RepVerdict, Thresholds, Vec3 } from './types';
 import { DEFAULT_THRESHOLDS } from './types';
 
-interface Sample {
+export interface Sample {
   t: number;
-  rel: { x: number; y: number; z: number };
-  elbowRel: { x: number; y: number; z: number };
+  /** wrist and elbow in the torso frame; the lead side is always +x (southpaws are mirrored) */
+  rel: Vec3;
+  elbowRel: Vec3;
+  /** shoulder→wrist in the world's own axes: unlike `rel` it doesn't shake when the torso estimate does */
+  arm: Vec3;
   elbowAngle: number;
   forearmUp: number;
   ext: number;
   guardDist: number;
-  otherGuardDist: number;
-  img: { x: number; y: number };
   /** wrist & shoulder-mid heights in the image, and the image torso length (level changes) */
+  img: { x: number; y: number };
   imgY: number; shImgY: number; torsoImg: number;
   shoulderYaw: number;
   hipYaw: number;
   headPitch: number;
+  /** fist speed at this moment, sw/s */
+  speed: number;
+  /** the other hand in the same frame */
+  other: Sample | null;
 }
 
+interface Live {
+  ev: PunchEvent;
+  start: Sample;
+  pre: Sample;
+  path: Sample[];
+  peak: Sample;
+  peakReach: number;
+  probs: Float64Array;
+  /** least reach since the landing: how far the hand has come back so far */
+  low: number;
+  /** still close enough to the landing to move the peak */
+  open: boolean;
+  quietSince: number;
+  /** when the hand was first home again (0 = not yet) */
+  homeAt: number;
+}
 interface ArmState {
-  phase: 'guard' | 'active' | 'returning';
-  start: Sample | null;
-  samples: Sample[];
-  peakIdx: number;
-  peakDisp: number;
-  refractoryUntil: number;
-  history: Sample[]; // short rolling window for velocity + start point
-  /** provisional event emitted at impact (null = rejected / none yet) */
-  impact: PunchEvent | null;
-  impactDone: boolean;
+  history: Sample[];
+  /** strokes may only start after this (the last punch's landing) */
+  notBefore: number;
+  live: Live | null;
+  /** a stroke that was still speeding up in the last frame. At 15 fps that frame can be the landing. */
+  hot: { start: Sample; peak: Sample; reach: number } | null;
 }
 
 export const PUNCH_LABELS: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
 
-const START_DISP = 0.28; // sw: wrist displacement from guard to call it a punch start
-const MIN_PEAK_DISP = 0.28; // sw (hooks and uppercuts are short-range)
-// ...or less travel when the elbow clearly snapped straight (the camera under-reads depth for
-// punches thrown straight at it, and low frame rates miss the true peak).
-const MIN_PEAK_DISP_EXTENDED = 0.3;
-const SNAP_ANGLE_GAIN = 50; // deg
-const MIN_SPEED = 1.9; // sw/s, sustained over ~2 frames
-const MIN_MEAN_SPEED = 1.25; // sw/s, start → peak
-// Real-movement checks (a held arm + tracking jitter must never count as a punch):
-const MIN_ANGLE_GAIN = 25; // deg: straights must actually extend the elbow
-const MAX_ACTIVE_MS = 900; // start->peak
-const MAX_RETURN_WAIT = 1200; // peak->give up waiting for the hand to come home
+const HISTORY_MS = 700;
+const GAP_MS = 400; // tracking lost this long: start afresh
+export const GATES = {
+  peakSpeed: 2.2, // sw/s: the fist must get this fast
+  reach: 0.28, // sw (incl. change of arm shape): and get this far from where it set off
+  brake: 0.62, // evaluated once the speed is below this share of the stroke's top speed
+  accept: 0.65, // model probability that this is a punch
+  acceptUpper: 0.5, // ...for uppercuts, the rarest and shortest: same evidence, lower prior
+  acceptFinal: 0.35, // ...and when looked at again with the whole stroke known
+};
+const RELOAD = 0.25; // share of its reach a hand must give back before it can throw again
+const MIN_REPEAT_MS = 230; // one hand can't land twice faster than this: it's a wind-up and its punch
+const PEAK_WINDOW = 130; // ms after the first impact report in which the furthest point may still move
+const MAX_RETURN_WAIT = 1200; // landing → give up waiting for the hand to come home
+const QUIET_MS = 280; // hand parked away from the chin this long: it isn't coming home
 const BODY_TARGET_Y = 0.4; // wrist this far below shoulder line (sw, torso frame) at peak = body shot
 const BODY_LEVEL_DROP = 0.33; // or: fist this far below the STANDING shoulder line in the image (torso lengths)
-// Arm-vs-torso movement (torso frame, shoulder widths). Body turns/steps/bounces don't move the
-// arm in this frame, so these must be met by the arm itself:
-const MIN_ARM_CHANGE = 0.36; // wrist + half the elbow travel + change of arm shape, start → peak
-const MIN_FORWARD = 0.3; // straights: fist travels out in front of the chest
-const MIN_HOOK_TRAVEL = 0.32; // hooks: fist travel
-const MIN_ELBOW_LIFT = 0.12; // hooks: elbow comes up toward shoulder height
-const MIN_RISE = 0.15; // uppercuts: rise from the lowest point
+const ROLES: HandRole[] = ['lead', 'rear'];
 
 const sig = (x: number) => 1 / (1 + Math.exp(-x));
 const gauss = (x: number, mu: number, s: number) => Math.exp(-0.5 * ((x - mu) / s) ** 2);
 
-/** Feature vector used by both the rules and the kNN. All in shoulder widths / normalised. */
+/** Stored with every punch (and in saved calibrations: never reorder or redefine these 11). */
 export function trajectoryFeatures(start: Sample, samples: Sample[], peak: Sample, role: HandRole): number[] {
   // lateral sign: + = toward the body midline from the punching side.
-  // rel.x is + toward person's left. For a left arm, moving toward midline is -x.
-  // The detector mirrors x for southpaws, so the lead arm is always on the +x (left) side here.
   const inward = (x: number) => (role === 'lead' ? -x : x);
   const d = { x: peak.rel.x - start.rel.x, y: peak.rel.y - start.rel.y, z: peak.rel.z - start.rel.z };
   let maxOut = 0, lowest = start.rel.y;
@@ -79,7 +104,7 @@ export function trajectoryFeatures(start: Sample, samples: Sample[], peak: Sampl
   const rise = lowest - peak.rel.y; // dip-and-drive: rise from the lowest point to the peak
   return [
     peak.elbowAngle / 180, // 0 elbow angle at peak
-    -d.z, // 1 forward travel (toward camera)
+    -d.z, // 1 forward travel (out of the chest)
     -d.y, // 2 upward travel
     inward(d.x), // 3 travel toward midline
     peak.elbowRel.y, // 4 elbow height vs shoulder line (+ = below)
@@ -90,6 +115,63 @@ export function trajectoryFeatures(start: Sample, samples: Sample[], peak: Sampl
     peak.forearmUp, // 9 forearm upright (uppercut) vs level (hook)
     (peak.elbowAngle - start.elbowAngle) / 180, // 10 how much the elbow opened
   ];
+}
+const N_STORED = 11;
+
+/** Highest point of the hand in the moments before a stroke (the stroke's own start if it didn't dip). */
+function beforeDip(h: Sample[], fi: number): Sample {
+  let pre = h[fi];
+  for (let i = fi - 1; i >= 0 && h[fi].t - h[i].t < DIP_MS; i--) if (h[i].rel.y < pre.rel.y) pre = h[i];
+  return pre;
+}
+const DIP_MS = 350;
+
+/** The full description of a stroke that the model reads: the 11 stored features plus speed,
+ * timing, what the other hand and the shoulders did, and the same motion seen in the image. */
+export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now: Sample, role: HandRole, pre: Sample): number[] {
+  const f = trajectoryFeatures(start, path, peak, role);
+  const side = role === 'lead' ? 1 : -1;
+  let top = 0, length = 0, prev = start;
+  for (const s of path) {
+    top = Math.max(top, s.speed);
+    if (s.t <= peak.t) { length += dist3(s.arm, prev.arm); prev = s; }
+  }
+  const o0 = start.other, o1 = peak.other;
+  const dArm = dist3(peak.arm, start.arm), dRel = dist3(peak.rel, start.rel);
+  const turn = yawDiff(peak.shoulderYaw, start.shoulderYaw) * side;
+  f.push(
+    start.ext, // 11
+    peak.ext - start.ext, // 12
+    start.guardDist, // 13
+    peak.guardDist, // 14
+    peak.rel.z, // 15
+    side * peak.rel.x, // 16 + = outside
+    side * peak.elbowRel.x, // 17
+    start.elbowRel.y - peak.elbowRel.y, // 18 elbow lift
+    start.elbowRel.z - peak.elbowRel.z, // 19 elbow forward
+    (peak.t - start.t) / 300, // 20
+    top / 10, // 21
+    now.speed / Math.max(0.5, top), // 22
+    peak.forearmUp - start.forearmUp, // 23
+    Math.hypot(peak.img.x - start.img.x, peak.img.y - start.img.y), // 24
+    peak.img.y - start.img.y, // 25
+    o0 && o1 ? reach(o1, o0) : 0, // 26 other hand's movement
+    o0 && o1 ? o0.rel.y - o1.rel.y : 0, // 27 ...upwards
+    o1 ? o1.guardDist : 0.5, // 28
+    clamp(turn, -90, 90) / 45, // 29 shoulder turn
+    dArm, // 30
+    dRel, // 31
+    dArm / Math.max(0.1, length), // 32 straightness of the path
+    start.rel.y, // 33 how low the hand set off from
+    -peak.arm.y, // 34 height above its own shoulder, world vertical
+    // A drive up out of a dip is an uppercut; a hand that was resting low is just coming home.
+    start.rel.y - pre.rel.y, // 35 how far the hand dipped just before
+    pre.rel.z - peak.rel.z, // 36 further out than before the dip?
+    peak.guardDist - pre.guardDist, // 37
+    pre.rel.y - peak.rel.y, // 38
+  );
+  for (let i = N_STORED; i < f.length; i++) f[i] = clamp(f[i], -4, 4);
+  return f;
 }
 
 export interface RuleScores { straight: number; hook: number; upper: number }
@@ -130,40 +212,40 @@ export function labelFor(kind: keyof RuleScores, role: HandRole): PunchBase {
 
 export interface ClassifyResult { base: PunchBase | 'unclear'; confidence: number; probs: Record<string, number> }
 
-export function classify(f: number[], role: HandRole, knn: Knn | null): ClassifyResult {
-  const r = ruleScores(f);
-  const sum = r.straight + r.hook + r.upper + 0.08;
-  const best = Math.max(r.straight, r.hook, r.upper);
+/** Turns the model's straight/hook/uppercut split into a punch name, letting the person's own
+ * calibration punches vote. `p` = [none, straight, hook, upper]. */
+export function classify(f: number[], p: ArrayLike<number>, role: HandRole, knn: Knn | null): ClassifyResult {
+  const total = p[1] + p[2] + p[3] || 1e-6;
   const probs: Record<string, number> = {
-    [labelFor('straight', role)]: r.straight / sum,
-    [labelFor('hook', role)]: r.hook / sum,
-    [labelFor('upper', role)]: r.upper / sum,
+    [labelFor('straight', role)]: p[1] / total,
+    [labelFor('hook', role)]: p[2] / total,
+    [labelFor('upper', role)]: p[3] / total,
   };
-  // Rule confidence: share of the winner, damped when even the winner looks weak.
-  const strength = clamp(best / 0.35, 0, 1);
-  let combined = { ...probs };
   const k = knn?.predict(f);
   if (k) {
     // Only consider kNN labels for this hand.
-    const own = Object.fromEntries(Object.entries(k.probs).filter(([l]) => l in probs));
-    const ownTotal = Object.values(own).reduce((a, b) => a + b, 0);
-    if (ownTotal > 0) {
-      const trust = clamp(1.6 - k.nearestDist / 2.5, 0.15, 0.55);
-      for (const l of Object.keys(combined)) combined[l] = (1 - trust) * combined[l] + trust * ((own[l] ?? 0) / ownTotal);
+    let own = 0;
+    for (const l in probs) own += k.probs[l] ?? 0;
+    if (own > 0) {
+      const trust = clamp(KNN_TRUST.base - k.nearestDist * KNN_TRUST.fall, KNN_TRUST.min, KNN_TRUST.max);
+      for (const l in probs) probs[l] = (1 - trust) * probs[l] + (trust * (k.probs[l] ?? 0)) / own;
     }
   }
-  const [label, p] = Object.entries(combined).sort((a, b) => b[1] - a[1])[0];
-  const confidence = clamp(p * (0.45 + 0.55 * strength), 0, 1);
-  if (best < 0.12 && !k) return { base: 'unclear', confidence, probs: combined };
-  return { base: label as PunchBase, confidence, probs: combined };
+  let base: PunchBase | 'unclear' = 'unclear', best = 0;
+  for (const l in probs) if (probs[l] > best) { best = probs[l]; base = l as PunchBase; }
+  return { base, confidence: clamp(best, 0, 1), probs };
 }
+export const KNN_TRUST = { base: 0.9, fall: 0.25, min: 0, max: 0.45 };
 
 export class PunchDetector {
   private arms: Record<HandRole, ArmState> = { lead: this.fresh(), rear: this.fresh() };
   private knn: Knn | null = null;
   private nextId = 1;
+  private lastT = -Infinity;
   /** provisional events from the last update() (emitted at impact, before the return is known) */
   impacts: PunchEvent[] = [];
+  /** training/diagnostics: sees every stroke the model is asked about; returning a boolean overrides the decision */
+  onStroke: ((role: HandRole, t: number, features: number[], probs: Float64Array, start: number) => boolean | void) | null = null;
   constructor(
     private calib: CalibrationProfile | null,
     public thresholds: Thresholds = DEFAULT_THRESHOLDS,
@@ -186,14 +268,17 @@ export class PunchDetector {
     } else this.knn = null;
   }
 
-  private fresh(): ArmState {
-    return { phase: 'guard', start: null, samples: [], peakIdx: 0, peakDisp: 0, refractoryUntil: 0, history: [], impact: null, impactDone: false };
-  }
+  private fresh(): ArmState { return { history: [], notBefore: -Infinity, live: null, hot: null }; }
 
-  reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; this.pending = []; }
+  reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; this.pending = []; this.lastT = -Infinity; }
 
   /** Is this arm mid-punch right now (so a guard check should ignore it)? */
-  isActive(role: HandRole): boolean { return this.arms[role].phase !== 'guard'; }
+  isActive(role: HandRole): boolean {
+    const st = this.arms[role];
+    if (st.live) return true;
+    const s = st.history[st.history.length - 1];
+    return !!s && s.speed > GATES.peakSpeed;
+  }
 
   guardThreshold(role: HandRole): number {
     const base = this.calib ? (role === 'lead' ? this.calib.guardDistLead : this.calib.guardDistRear) : 0.45;
@@ -207,156 +292,186 @@ export class PunchDetector {
    * longer to come home than the cross thrown after it). */
   update(ff: FrameFeatures): PunchEvent[] {
     this.impacts = [];
-    for (const role of ['lead', 'rear'] as HandRole[]) {
-      const ev = this.updateArm(role, ff);
-      if (ev) this.pending.push(ev);
-    }
+    if (ff.t - this.lastT > GAP_MS) for (const role of ROLES) this.interrupt(role);
+    this.lastT = ff.t;
+    const lead = this.push('lead', ff), rear = this.push('rear', ff);
+    if (lead && rear) { lead.other = rear; rear.other = lead; }
+    if (lead) this.step('lead', lead, ff);
+    if (rear) this.step('rear', rear, ff);
     if (!this.pending.length) return [];
-    // Earliest landing time still in progress on either hand.
-    let open = Infinity;
-    for (const role of ['lead', 'rear'] as HandRole[]) {
-      const st = this.arms[role];
-      if (st.phase === 'active' && st.start) open = Math.min(open, st.start.t);
-      else if (st.phase === 'returning' && st.impact) open = Math.min(open, st.impact.tPeak);
-    }
+    // Earliest landing still waiting for its hand to come home.
+    const open = Math.min(this.arms.lead.live?.peak.t ?? Infinity, this.arms.rear.live?.peak.t ?? Infinity);
     this.pending.sort((a, b) => a.tPeak - b.tPeak);
     const out: PunchEvent[] = [];
     while (this.pending.length && (this.pending[0].tPeak < open || ff.t - this.pending[0].tEnd > 1500)) out.push(this.pending.shift()!);
     return out;
   }
 
-  private sample(arm: ArmFeatures, other: ArmFeatures, ff: FrameFeatures): Sample {
-    return {
-      t: ff.t,
-      rel: arm.rel,
-      elbowRel: arm.elbowRel,
-      imgY: arm.imgY, shImgY: ff.shoulderImgY, torsoImg: ff.torsoImg,
-      elbowAngle: arm.elbowAngle,
-      forearmUp: arm.forearmUp,
-      ext: arm.ext,
-      guardDist: arm.guardDist,
-      otherGuardDist: other.guardDist,
-      shoulderYaw: ff.shoulderYaw,
-      hipYaw: ff.hipYaw,
-      headPitch: ff.headPitch,
-      img: arm.img,
-    };
-  }
-
-  private updateArm(role: HandRole, ff: FrameFeatures): PunchEvent | null {
+  /** Tracking was lost: finish what's open (we can't know how the hand came back) and forget the past. */
+  private interrupt(role: HandRole) {
     const st = this.arms[role];
-    const arm = role === 'lead' ? ff.lead : ff.rear;
-    const other = role === 'lead' ? ff.rear : ff.lead;
-    if (!arm.visible) {
-      if (st.phase !== 'guard' && ff.t - (st.start?.t ?? ff.t) > MAX_ACTIVE_MS + MAX_RETURN_WAIT) this.arms[role] = this.fresh();
-      return null;
-    }
-    // Southpaw: rel.x sign semantics for "inward" are mirrored. Normalise so lead arm is always on the +x side.
-    const s = this.sample(arm, other, ff);
-    if (this.stance === 'southpaw') {
-      s.rel = { ...s.rel, x: -s.rel.x };
-      s.elbowRel = { ...s.elbowRel, x: -s.elbowRel.x };
-    }
-    st.history.push(s);
-    while (st.history.length && s.t - st.history[0].t > 400) st.history.shift();
-    const gThr = this.guardThreshold(role);
-
-    if (st.phase === 'guard') {
-      if (s.t < st.refractoryUntil) return null;
-      // Reference = most "guarded" sample in the recent window.
-      const ref = st.history.reduce((a, b) => (b.guardDist < a.guardDist ? b : a), st.history[0]);
-      const disp = reach(s, ref);
-      // Speed over ~2 frames (one jittery frame can't start a punch).
-      const prev = st.history[Math.max(0, st.history.length - 3)];
-      const speed = prev && prev !== s ? reach(s, prev) / Math.max(1, s.t - prev.t) * 1000 : 0;
-      // Must start from the guard: a hand that's already out can't "throw" a punch.
-      if (disp > START_DISP * this.scale && speed > MIN_SPEED && ref.guardDist < gThr) {
-        st.phase = 'active';
-        st.start = ref;
-        st.samples = st.history.filter((h) => h.t >= ref.t);
-        st.peakIdx = st.samples.length - 1;
-        st.peakDisp = reach(s, ref);
-      }
-      return null;
-    }
-
-    const start = st.start!;
-    st.samples.push(s);
-    const disp = reach(s, start);
-    if (st.phase === 'active') {
-      if (disp >= st.peakDisp) { st.peakDisp = disp; st.peakIdx = st.samples.length - 1; }
-      const peak = st.samples[st.peakIdx];
-      // Peak passed once displacement drops clearly below the max.
-      // An uppercut dips first: a drop in reach while the hand is still below its start isn't the peak.
-      const dipping = peak.rel.y > start.rel.y + 0.08 && s.rel.y < peak.rel.y - 0.02 && peak.elbowAngle - start.elbowAngle < 30;
-      if ((disp < st.peakDisp * 0.8 && !dipping) || s.t - start.t > MAX_ACTIVE_MS) {
-        const snapped = peak.elbowAngle - start.elbowAngle >= SNAP_ANGLE_GAIN;
-        if (st.peakDisp < (snapped ? MIN_PEAK_DISP_EXTENDED : MIN_PEAK_DISP) * this.scale || peak.t - start.t > MAX_ACTIVE_MS) { this.endArm(st, s.t); return null; }
-        st.phase = 'returning';
-        // Impact: emit a provisional event right away so pads can react at the moment of contact.
-        const imp = this.buildEvent(role, start, st.samples, st.peakIdx, null, false, s.t, ff, true);
-        st.impactDone = true;
-        st.impact = imp;
-        if (imp) this.impacts.push(imp);
-      }
-      return null;
-    }
-
-    // returning
-    const peak = st.samples[st.peakIdx];
-    const back = s.guardDist <= gThr;
-    // Chained punch with the same hand: displacement rises again before reaching the chin.
-    const minSince = Math.min(...st.samples.slice(st.peakIdx).map((x) => reach(x, start)));
-    const chained = !back && minSince < st.peakDisp * 0.55 && disp > minSince + START_DISP * 0.8;
-    const timedOut = s.t - peak.t > MAX_RETURN_WAIT;
-    if (back || chained || timedOut) {
-      // Final event only if the impact was accepted; same id as the provisional one.
-      const ev = st.impact ? this.buildEvent(role, start, st.samples, st.peakIdx, back ? s.t - peak.t : null, chained, s.t, ff, false, st.impact.id) : null;
-      this.endArm(st, chained ? s.t - 120 : s.t);
-      // Hand never came home and the read was weak: more likely an arm movement than a punch.
-      if (ev && timedOut && !back && ev.confidence < 0.6) return null;
-      return ev;
-    }
-    return null;
+    if (st.live) this.finish(st, st.live.path[st.live.path.length - 1], null, true);
+    st.history = []; st.notBefore = -Infinity; st.hot = null;
   }
 
-  private endArm(st: ArmState, t: number) {
-    st.phase = 'guard';
-    st.start = null;
-    st.samples = [];
-    st.peakDisp = 0;
-    st.refractoryUntil = t + 120;
-    st.impact = null;
-    st.impactDone = false;
+  private push(role: HandRole, ff: FrameFeatures): Sample | null {
+    const a: ArmFeatures = role === 'lead' ? ff.lead : ff.rear;
+    const st = this.arms[role];
+    if (!a.usable) return null;
+    const m = this.stance === 'southpaw' ? -1 : 1;
+    const s: Sample = {
+      t: ff.t,
+      rel: { x: a.rel.x * m, y: a.rel.y, z: a.rel.z },
+      elbowRel: { x: a.elbowRel.x * m, y: a.elbowRel.y, z: a.elbowRel.z },
+      arm: { x: ((a.wrist.x - a.shoulder.x) / ff.sw) * m, y: (a.wrist.y - a.shoulder.y) / ff.sw, z: (a.wrist.z - a.shoulder.z) / ff.sw },
+      elbowAngle: a.elbowAngle, forearmUp: a.forearmUp, ext: a.ext, guardDist: a.guardDist,
+      img: a.img, imgY: a.imgY, shImgY: ff.shoulderImgY, torsoImg: ff.torsoImg,
+      shoulderYaw: ff.shoulderYaw * m, hipYaw: ff.hipYaw * m, headPitch: ff.headPitch,
+      speed: 0, other: null,
+    };
+    const h = st.history;
+    // Speed over at least ~25 ms, so 60 fps isn't noisier than 30.
+    let k = h.length - 1;
+    while (k > 0 && s.t - h[k].t < 25) k--;
+    if (k >= 0 && s.t - h[k].t < 200) s.speed = (reach(s, h[k]) / Math.max(8, s.t - h[k].t)) * 1000;
+    h.push(s);
+    let drop = 0;
+    while (s.t - h[drop].t > HISTORY_MS) drop++;
+    if (drop) { for (let i = 0; i < drop; i++) h[i].other = null; h.splice(0, drop); }
+    return s;
   }
 
-  private buildEvent(
-    role: HandRole, start: Sample, samples: Sample[], peakIdx: number,
-    returnMs: number | null, chained: boolean, tEnd: number, ff: FrameFeatures,
-    provisional = false, id?: number,
-  ): PunchEvent | null {
-    const peak = samples[peakIdx];
-    const features = trajectoryFeatures(start, samples, peak, role);
-    const cls = classify(features, role, this.knn);
-    // A hand dropping down and away is not a punch.
-    const rs = ruleScores(features);
-    if (features[2] < -0.5 && rs.straight < 0.3 && rs.upper < 0.3 && rs.hook < 0.3) return null;
-    if (!realMovement(start, samples, peak, cls.base, reach(peak, start), this.scale)) return null;
+  private step(role: HandRole, s: Sample, ff: FrameFeatures) {
+    const st = this.arms[role];
+    if (st.live) {
+      const L = st.live;
+      L.path.push(s);
+      const r = reach(s, L.start);
+      if (L.open) {
+        if (r > L.peakReach && s.t - L.ev.tPeak < PEAK_WINDOW) { L.peak = s; L.peakReach = r; L.low = r; st.notBefore = s.t; }
+        else if (r < L.peakReach * 0.9 || s.t - L.peak.t > PEAK_WINDOW) { L.open = false; if (!this.settle(role, L, ff)) { st.live = null; return; } }
+      }
+    }
+    // The same hand can't land again until it has come part of the way back.
+    const L0 = st.live;
+    if (L0) L0.low = Math.min(L0.low, reach(s, L0.start));
+    const next = L0 && (L0.open || L0.low > L0.peakReach * (1 - RELOAD)) ? null : this.stroke(role, st, s, ff);
+    if (next) {
+      if (st.live && next.peak.t - st.live.peak.t < MIN_REPEAT_MS) {
+        // The dip of an uppercut or the wind-up of a hook was taken for the punch itself: this is
+        // still the same punch, already announced, so correct it rather than count two.
+        const id = st.live.ev.id;
+        st.live = next; next.ev.id = id; st.notBefore = next.peak.t;
+        return;
+      }
+      // Same hand again before it got home: the first punch was chained into this one.
+      if (st.live) this.finish(st, s, null, true);
+      st.live = next;
+      st.notBefore = next.peak.t;
+      this.impacts.push(next.ev);
+      return;
+    }
+    const L = st.live;
+    if (!L || L.open) return;
+    const back = s.guardDist <= this.guardThreshold(role) && reach(s, L.start) < L.peakReach * 0.7;
+    if (back && !L.homeAt) L.homeAt = s.t;
+    // Stay correctable until a wind-up can no longer be mistaken for the punch (see MIN_REPEAT_MS).
+    if (L.homeAt) { if (s.t - L.peak.t >= MIN_REPEAT_MS) this.finish(st, s, L.homeAt - L.peak.t, false); return; }
+    // Parked somewhere else (came back low, or stayed out).
+    if (s.speed < 1) { if (!L.quietSince) L.quietSince = s.t; } else L.quietSince = 0;
+    const parked = L.quietSince > 0 && s.t - L.quietSince > QUIET_MS && s.t - L.peak.t > this.thresholds.guardReturnMs;
+    if (parked || s.t - L.peak.t > MAX_RETURN_WAIT) this.finish(st, s, null, false);
+  }
+
+  /** Did a punch just land? Looks at the stroke that is ending right now. */
+  private stroke(role: HandRole, st: ArmState, s: Sample, ff: FrameFeatures): Live | null {
+    const h = st.history, n = h.length;
+    if (n < 3) return null;
+    const hot = st.hot;
+    st.hot = null;
+    // Where did this stroke set off from? Walk back to the furthest point...
+    let far = 0, fi = -1;
+    for (let i = n - 2; i >= 0 && h[i].t >= st.notBefore; i--) {
+      const r = reach(s, h[i]);
+      if (r > far) { far = r; fi = i; } else if (r < far - 0.2) break;
+    }
+    if (fi < 0) return null;
+    // ...then forward to the last moment the hand was still sitting there.
+    while (fi < n - 2 && reach(s, h[fi + 1]) > far * 0.94) fi++;
+    // The hand was flying out a frame ago and is already on its way back: the turning point was the
+    // landing. (Looking back from here would only find the way home.)
+    if (hot && hot.start.t >= st.notBefore && reach(s, hot.start) < hot.reach * 0.97) {
+      const i = h.indexOf(hot.start);
+      if (i >= 0) fi = i;
+    }
+    const first = this.examine(role, st, s, ff, fi);
+    if (first instanceof Object) return first;
+    // That wasn't a punch, but the hand has since gone somewhere else: dip, then drive. Look at the
+    // second leg on its own (first = index of the turning point).
+    if (first === null) return null;
+    const second = this.examine(role, st, s, ff, first);
+    return second instanceof Object ? second : null;
+  }
+
+  /** One stroke, from history index `fi` to its furthest point. Returns the punch, or the index of
+   * the turning point if a new stroke started there, or null. */
+  private examine(role: HandRole, st: ArmState, s: Sample, ff: FrameFeatures, fi: number): Live | number | null {
+    const h = st.history, n = h.length, start = h[fi];
+    let peak = s, pi = n - 1, peakReach = 0, top = s.speed;
+    for (let i = fi + 1; i < n; i++) { top = Math.max(top, h[i].speed); const r = reach(h[i], start); if (r >= peakReach) { peakReach = r; peak = h[i]; pi = i; } }
+    if (top < GATES.peakSpeed) return null;
+    const turned = peak !== s && reach(s, peak) >= GATES.reach * this.scale ? pi : null;
+    if (peakReach < GATES.reach * this.scale) return null;
+    if (s.speed > top * GATES.brake && peak === s) { st.hot = { start, peak: s, reach: peakReach }; return null; } // still accelerating
+    if (s.t - peak.t > PEAK_WINDOW) return turned;
+    const path = h.slice(fi), pre = beforeDip(h, fi);
+    const f = strokeFeatures(start, path, peak, s, role, pre);
+    const probs = runPunchModel(f, new Float64Array(4));
+    const forced = this.onStroke?.(role, s.t, f, probs, start.t);
+    if (forced === false || (forced === undefined && 1 - probs[0] < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) return turned;
+    const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
+    return { ev, start, pre, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
+  }
+
+  /** The stroke is complete: look once more with its true end point. Returns false to withdraw it. */
+  private settle(role: HandRole, L: Live, ff: FrameFeatures): boolean {
+    const f = strokeFeatures(L.start, L.path, L.peak, L.peak, role, L.pre);
+    const p = runPunchModel(f, new Float64Array(4));
+    if (!this.onStroke && Math.max(1 - p[0], 1 - L.probs[0]) < GATES.acceptFinal) return false;
+    for (let i = 0; i < 4; i++) L.probs[i] = (L.probs[i] + p[i]) / 2;
+    const id = L.ev.id;
+    L.ev = { ...this.describe(role, L.start, L.path, L.peak, f, L.probs, L.peak.t, ff, id), provisional: false };
+    return true;
+  }
+
+  private finish(st: ArmState, s: Sample, returnMs: number | null, chained: boolean) {
+    const L = st.live!;
+    st.live = null;
+    const ev: PunchEvent = { ...L.ev, provisional: false, guardReturnMs: returnMs, tEnd: s.t };
+    ev.verdict = this.judge(ev, L.peak, chained);
+    this.pending.push(ev);
+  }
+
+  private judge(ev: PunchEvent, peak: Sample, chained: boolean) {
+    return judgePunch(ev, { thresholds: this.thresholds, stance: this.stance, chained, chinUp: this.calib ? peak.headPitch < this.calib.headPitch - 0.12 : false });
+  }
+
+  private describe(role: HandRole, start: Sample, path: Sample[], peak: Sample, f: number[], probs: Float64Array, tEnd: number, ff: FrameFeatures, id?: number): PunchEvent {
+    const stored = f.slice(0, N_STORED);
+    const cls = classify(stored, probs, role, this.knn);
     // Body shot: aimed down relative to the torso, or thrown level after dropping with the knees
     // (then the fist ends well below where the shoulders were when standing).
     const levelDrop = (peak.imgY - start.shImgY) / Math.max(0.02, start.torsoImg);
     const target = peak.rel.y > BODY_TARGET_Y || levelDrop > BODY_LEVEL_DROP ? 'body' : 'head';
-    const otherThr = this.guardThreshold(role === 'lead' ? 'rear' : 'lead');
     // The other hand must be home around the moment of impact (peak ± a little).
-    const around = samples.filter((x) => x.t >= peak.t - 80 && x.t <= peak.t + 150);
-    const downCount = around.filter((x) => x.otherGuardDist > otherThr).length;
-    const otherHandUp = downCount < 2;
-    const shoulderTurnDeg = ff.rotationVisible ? Math.abs(yawDiff(peak.shoulderYaw, start.shoulderYaw)) : null;
-    const hipTurnDeg = ff.rotationVisible ? Math.abs(yawDiff(peak.hipYaw, start.hipYaw)) : null;
+    const otherRole: HandRole = role === 'lead' ? 'rear' : 'lead', otherThr = this.guardThreshold(otherRole);
+    let down = 0;
+    // (a hand that is itself on its way back from a punch isn't "dropped")
+    if (!this.arms[otherRole].live) for (const x of path) if (x.t >= peak.t - 80 && x.t <= peak.t + 150 && x.other && x.other.guardDist > otherThr) down++;
     const ev: PunchEvent = {
       kind: 'punch',
       id: id ?? this.nextId++,
-      provisional,
+      provisional: true,
       base: cls.base,
       target,
       hand: role,
@@ -364,57 +479,17 @@ export class PunchDetector {
       tStart: start.t,
       tPeak: peak.t,
       tEnd,
-      guardReturnMs: returnMs,
-      otherHandUp,
-      shoulderTurnDeg,
-      hipTurnDeg,
-      features,
+      guardReturnMs: null,
+      otherHandUp: down < 2,
+      shoulderTurnDeg: ff.rotationVisible ? Math.abs(yawDiff(peak.shoulderYaw, start.shoulderYaw)) : null,
+      hipTurnDeg: ff.rotationVisible ? Math.abs(yawDiff(peak.hipYaw, start.hipYaw)) : null,
+      features: stored,
       probs: cls.probs,
       verdict: { status: 'clean' },
     };
-    ev.verdict = judgePunch(ev, {
-      thresholds: this.thresholds,
-      stance: this.stance,
-      chained: chained || provisional,
-      chinUp: this.calib ? peak.headPitch < this.calib.headPitch - 0.12 : false,
-    });
+    ev.verdict = this.judge(ev, peak, true);
     return ev;
   }
-}
-
-/** Did the ARM really throw something — or did the body move (turn, step, bounce, slip) with
- * the hands in guard, or is it tracking jitter / an arm that was already out?
- * Everything here is measured in the torso's own frame, so body motion doesn't count. */
-export function realMovement(start: Sample, samples: Sample[], peak: Sample, base: PunchBase | 'unclear', peakReach: number, scale = 1): boolean {
-  const ARM_CHANGE = MIN_ARM_CHANGE * scale, HOOK_TRAVEL = MIN_HOOK_TRAVEL * scale;
-  // Time from when the hand actually started moving (the start sample can be a held guard frame).
-  const moveStart = samples.find((s) => reach(s, start) > peakReach * 0.15) ?? start;
-  const ms = Math.max(60, peak.t - moveStart.t);
-  if ((peakReach / ms) * 1000 < MIN_MEAN_SPEED) return false;
-  const wristTravel = dist3(peak.rel, start.rel);
-  const elbowTravel = dist3(peak.elbowRel, start.elbowRel);
-  const shapeChange = 0.35 * Math.abs(peak.forearmUp - start.forearmUp) + 0.25 * Math.abs(peak.elbowAngle - start.elbowAngle) / 90;
-  if (wristTravel + 0.5 * elbowTravel + shapeChange < ARM_CHANGE) return false;
-  const angleGain = peak.elbowAngle - start.elbowAngle;
-  const forward = start.rel.z - peak.rel.z;
-  let lowest = start.rel.y;
-  for (const s of samples) { if (s.t > peak.t) break; lowest = Math.max(lowest, s.rel.y); }
-  const rise = lowest - peak.rel.y;
-  const elbowLift = start.elbowRel.y - peak.elbowRel.y;
-  if (base === 'jab' || base === 'cross')
-    return (forward >= MIN_FORWARD && (angleGain >= MIN_ANGLE_GAIN || forward >= MIN_FORWARD * 2))
-      // the elbow snapping straight can't come from body movement; depth is often under-read
-      || (angleGain >= SNAP_ANGLE_GAIN && forward >= 0.12);
-  const turnOver = start.forearmUp - peak.forearmUp; // forearm swinging from upright to level
-  if (base === 'leadHook' || base === 'rearHook')
-    return (wristTravel >= HOOK_TRAVEL && (elbowLift >= MIN_ELBOW_LIFT || angleGain >= MIN_ANGLE_GAIN))
-      // elbow up to shoulder height and the forearm laid level: the hook's shape, whatever the depth
-      || (wristTravel >= 0.2 && elbowLift >= 0.18 && turnOver >= 0.35);
-  if (base === 'leadUppercut' || base === 'rearUppercut') return rise >= MIN_RISE || (rise >= MIN_RISE * 0.6 && wristTravel >= HOOK_TRAVEL)
-      // fast uppercuts barely dip: the fist driving up and out to an upright forearm is enough
-      || (peak.forearmUp >= 0.55 && wristTravel >= 0.25 && angleGain >= 18 && forward >= 0.15 && rise >= 0.08);
-  // unclear type: still needs the elbow to really open or close with real travel
-  return angleGain >= MIN_ANGLE_GAIN && wristTravel + shapeChange >= ARM_CHANGE;
 }
 
 /** Median fist travel of the calibration punches vs a typical punch (0.54 shoulder widths),
@@ -428,18 +503,16 @@ export function personalScale(calib: CalibrationProfile | null): number {
   return Math.min(1.1, Math.max(0.8, 1 + (ratio - 1) * 0.7));
 }
 
-/** Punch "reach" from the start point; upward travel counts extra so uppercuts peak at the top,
- * not the dip. The arm's change of shape counts too (elbow opening/closing, forearm swinging from
- * upright to level): it doesn't depend on the depth the camera under-reads, and moving the body
- * with the hands in guard doesn't change it. */
+/** How far the arm is from where it set off. Position counts in whichever view moved LESS: the
+ * torso's own frame (so stepping, bouncing and turning with the hands up reads ~0) or the world's
+ * axes relative to the shoulder (so a shaky torso estimate reads ~0). Change of arm shape counts
+ * too: it doesn't depend on the depth the camera under-reads. */
 function reach(s: Sample, start: Sample) {
-  return dist3(s.rel, start.rel) + 0.6 * Math.max(0, start.rel.y - s.rel.y)
-    + 0.35 * Math.abs(s.forearmUp - start.forearmUp) + 0.25 * Math.abs(s.elbowAngle - start.elbowAngle) / 90;
+  return Math.min(dist3(s.rel, start.rel), dist3(s.arm, start.arm))
+    + 0.2 * Math.abs(s.forearmUp - start.forearmUp) + 0.25 * Math.abs(s.elbowAngle - start.elbowAngle) / 90;
 }
 
-function dist3(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) {
-  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-}
+function dist3(a: Vec3, b: Vec3) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
 
 export function handName(role: HandRole, stance: 'orthodox' | 'southpaw'): 'left' | 'right' {
   const leadLeft = stance === 'orthodox';

@@ -51,23 +51,57 @@ export function checkForm(
   if (ff.feetVisible) {
     const target = calib?.footRatio ?? 1.1;
     const lo = Math.min(0.7, target * 0.65), hi = Math.max(1.9, target * 1.6);
-    stanceWidth = ff.footRatio < lo ? 'narrow' : ff.footRatio > hi ? 'wide' : 'ok';
+    stanceWidth = ff.footRatio < lo && ff.footSpan < lo * 1.15 ? 'narrow' : ff.footRatio > hi || ff.footSpan > hi * 1.35 ? 'wide' : 'ok';
     if (ff.weightLateral !== null) weight = ff.weightLateral < 0.25 ? 'rear' : ff.weightLateral > 0.75 ? 'lead' : 'centered';
     if (stanceWidth !== 'ok' || ff.leadFootForward === false) bad.push('legs');
   }
 
-  let cue: string | null = null;
-  if (!leadUp && !rearUp) cue = 'Hands up!';
-  else if (!rearUp) cue = 'Rear hand up';
-  else if (!leadUp) cue = 'Lead hand up';
-  else if (chin === 'up') cue = 'Chin down';
-  else if (chin === 'down') cue = 'Head up, eyes forward';
-  else if (stanceWidth === 'narrow') cue = 'Widen your stance';
-  else if (stanceWidth === 'wide') cue = 'Feet closer';
-  else if (ff.leadFootForward === false) cue = 'Lead foot forward';
-
-  return {
+  const st: FormState = {
     leadUp, rearUp, guardUp: leadUp && rearUp, chin, stanceWidth,
-    leadFootForward: ff.leadFootForward, weight, bad, cue,
+    leadFootForward: ff.leadFootForward, weight, bad, cue: null,
   };
+  st.cue = cueFor(st);
+  return st;
+}
+
+function cueFor(s: FormState): string | null {
+  if (!s.leadUp && !s.rearUp) return 'Hands up!';
+  if (!s.rearUp) return 'Rear hand up';
+  if (!s.leadUp) return 'Lead hand up';
+  if (s.chin === 'up') return 'Chin down';
+  if (s.chin === 'down') return 'Head up, eyes forward';
+  if (s.stanceWidth === 'narrow') return 'Widen your stance';
+  if (s.stanceWidth === 'wide') return 'Feet closer';
+  if (s.leadFootForward === false) return 'Lead foot forward';
+  return null;
+}
+
+/** A value only changes once the new reading has lasted. */
+class Held<T> {
+  private cand: T; private since = 0;
+  constructor(public value: T, private ms: number) { this.cand = value; }
+  update(v: T, t: number): T {
+    if (v !== this.cand) { this.cand = v; this.since = t; }
+    if (this.cand !== this.value && t - this.since >= this.ms) this.value = this.cand;
+    return this.value;
+  }
+}
+
+/** Steadies the slow checks (stance, chin, weight) over time: feet cross and chins bob for a frame
+ * or two in every step and every punch. Hands stay live, they have their own timing. */
+export class FormFilter {
+  private width = new Held<FormState['stanceWidth']>('unknown', 500);
+  private lead = new Held<FormState['leadFootForward']>(null, 500);
+  private chin = new Held<FormState['chin']>('unknown', 350);
+  private weight = new Held<FormState['weight']>('unknown', 400);
+  update(s: FormState, t: number): FormState {
+    const stanceWidth = this.width.update(s.stanceWidth, t), leadFootForward = this.lead.update(s.leadFootForward, t);
+    const chin = this.chin.update(s.chin, t), weight = this.weight.update(s.weight, t);
+    const bad: BodyPart[] = s.bad.filter((b) => b === 'leadArm' || b === 'rearArm');
+    if (chin === 'up' || chin === 'down') bad.push('head');
+    if (stanceWidth === 'narrow' || stanceWidth === 'wide' || leadFootForward === false) bad.push('legs');
+    const out: FormState = { ...s, stanceWidth, leadFootForward, chin, weight, bad };
+    out.cue = cueFor(out);
+    return out;
+  }
 }

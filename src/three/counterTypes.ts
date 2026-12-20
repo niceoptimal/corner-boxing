@@ -25,13 +25,15 @@ export interface CounterScript {
   /** user's own left/right */
   openSpot: 'chinLeft' | 'chinRight' | 'chinFront' | 'templeLeft' | 'templeRight' | 'bodyLeft' | 'bodyRight' | 'bodyFront';
   guiltyPart: 'leftArm' | 'rightArm' | 'head' | 'torso' | 'legs';
-  /** decides every small variation in how he moves */
+  /** another seed is another human attempt at the same counter; the same seed is repeatable (default 1) */
   seed?: number;
+  /** the opponent's temperament (default 'counterpuncher') */
   style?: 'patient' | 'pressure' | 'counterpuncher';
-  /** from the opening to the start of his counter */
+  /** his reaction time once he sees the opening (default about 230) */
   reactionMs?: number;
-  /** how often he has seen this mistake already this session */
+  /** how often the user has shown this habit: he starts to expect it (default 0) */
   seenBefore?: number;
+  /** how well the counter lands (default: whatever the window honestly allows) */
   result?: 'clean' | 'partial' | 'late';
 }
 

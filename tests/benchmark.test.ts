@@ -9,7 +9,7 @@ import { personalScale } from '../src/engine/punchDetector';
 import type { CalibrationProfile } from '../src/engine/types';
 
 describe('detection benchmark', () => {
-  it('singles: counts, hands and types across random conditions', () => {
+  it('singles: counts, hands and types across random conditions', { timeout: 60000 }, () => {
     const r = prng(2024);
     let n = 0, counted = 0, exact = 0, handOk = 0, typeOk = 0, clean = 0;
     const misses: string[] = [];
@@ -33,15 +33,15 @@ describe('detection benchmark', () => {
     (globalThis as { __bench?: unknown }).__bench = { counted: counted / n, exact: exact / n, hand: handOk / n, type: typeOk / n };
     // Floors at today's level (raise them as detection improves; never lower them).
     // Remaining misses: short uppercuts seen from the side with heavily under-read depth.
-    expect(counted / n).toBeGreaterThanOrEqual(0.92);
-    expect(exact / n).toBeGreaterThanOrEqual(0.92);
-    expect(handOk / n).toBeGreaterThanOrEqual(0.92);
-    expect(typeOk / n).toBeGreaterThanOrEqual(0.92);
+    expect(counted / n).toBeGreaterThanOrEqual(0.97);
+    expect(exact / n).toBeGreaterThanOrEqual(0.97);
+    expect(handOk / n).toBeGreaterThanOrEqual(0.97);
+    expect(typeOk / n).toBeGreaterThanOrEqual(0.97);
     // Punches confident enough to grade (uppercuts used to land as 'unclear' and were never coached).
-    expect(clean / n).toBeGreaterThanOrEqual(0.85);
+    expect(clean / n).toBeGreaterThanOrEqual(0.97);
   });
 
-  it('combos: every punch counted, in order', () => {
+  it('combos: every punch counted, in order', { timeout: 60000 }, () => {
     const r = prng(77);
     const COMBOS: PunchKind[][] = [['jab', 'cross'], ['jab', 'jab', 'cross'], ['jab', 'cross', 'leadHook'], ['leadHook', 'cross'], ['cross', 'leadHook', 'cross'], ['jab', 'rearUppercut', 'leadHook'], ['leadUppercut', 'cross']];
     let total = 0, got = 0, orderOk = 0, n = 0;
@@ -53,11 +53,11 @@ describe('detection benchmark', () => {
       if (ev.length === ks.length && ev.every((e, j) => e.hand === HAND[ks[j]])) orderOk++;
     }
     console.info(`COMBOS n=${n}  punches counted ${((got / total) * 100).toFixed(1)}%  whole combo right ${((orderOk / n) * 100).toFixed(1)}%`);
-    expect(got / total).toBeGreaterThanOrEqual(0.94);
-    expect(orderOk / n).toBeGreaterThanOrEqual(0.87);
+    expect(got / total).toBeGreaterThanOrEqual(0.98);
+    expect(orderOk / n).toBeGreaterThanOrEqual(0.96);
   });
 
-  it('negatives: fidgets, face touches, guard resets and hand drops are not punches', () => {
+  it('negatives: fidgets, face touches, guard resets and hand drops are not punches', { timeout: 60000 }, () => {
     const r = prng(555);
     let fp = 0, n = 0;
     const names = ['fidget', 'touch face', 'hand drop', 'wipe brow', 'guard pushed out', 'guard reset'];
@@ -71,7 +71,7 @@ describe('detection benchmark', () => {
     expect(fp / n).toBeLessThanOrEqual(0.01);
   });
 
-  it('calibration fits detection to a short, snappy puncher', () => {
+  it('calibration fits detection to a short, snappy puncher', { timeout: 60000 }, () => {
     // Calibrate on this person's own short punches (as the calibration flow records them).
     const samples: Record<string, number[][]> = {};
     for (const k of KINDS) for (let s = 1; s <= 5; s++)
@@ -110,8 +110,8 @@ describe('detection benchmark', () => {
       }
     }
     console.info(`SIDE-ON n=${n}  counted ${((c / n) * 100).toFixed(1)}%  right type ${((t / n) * 100).toFixed(1)}%  false punches ${((fp / nn) * 100).toFixed(1)}%`);
-    expect(c / n).toBeGreaterThanOrEqual(0.95);
-    expect(t / n).toBeGreaterThanOrEqual(0.93);
-    expect(fp / nn).toBeLessThanOrEqual(0.03);
+    expect(c / n).toBeGreaterThanOrEqual(0.975);
+    expect(t / n).toBeGreaterThanOrEqual(0.97);
+    expect(fp / nn).toBeLessThanOrEqual(0.015);
   });
 });
