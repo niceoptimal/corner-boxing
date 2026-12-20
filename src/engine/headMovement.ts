@@ -12,9 +12,11 @@ import type { HeadMoveEvent, HeadMoveType, Landmark, PoseFrame } from './types';
 export const HEAD_THRESHOLDS = {
   duck: 0.24, // head drop
   slipRel: 0.2, // head shift sideways relative to the hips (lean)
-  slipAbs: 0.3, // head shift sideways in the picture (lean + step)
-  pull: 0.35, // head back (world z, shoulder widths)
-
+  slipAbs: 0.3, // head shift sideways in the picture (lean + step)...
+  slipMinLean: 0.1, // ...which only counts with some lean in it: a side step isn't a slip
+  pull: 0.27, // head back (world z, shoulder widths)
+  decideMs: 70, // once off the line, wait this long to see whether a slip turns into a roll
+  gapMs: 500, // not seen for this long: wherever you are now is the new neutral
   maxHoldMs: 2500, // held longer than this = new position, re-baseline
 };
 
@@ -28,7 +30,10 @@ export interface HeadOffset {
   back: number;
 }
 
-interface Pos { hx: number; hy: number; relX: number; z: number }
+/** `own` = head sideways from the hips along the person's own left–right axis (world landmarks) */
+interface Pos { hx: number; hy: number; relX: number; own: number | null; z: number }
+/** Two views of the same shift: believe only what both agree on. */
+const agree = (a: number, b: number | null) => (b === null ? a : a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b);
 
 export class HeadMovementDetector {
   private base: Pos | null = null;
@@ -48,9 +53,10 @@ export class HeadMovementDetector {
   update(frame: PoseFrame, worldBackZ: number | null, opts: { suppress?: boolean } = {}): HeadMoveEvent | null {
     const im = frame.image;
     const t = frame.t;
-    const pos = measure(im, frame.aspect ?? 0.75, worldBackZ);
+    const pos = measure(im, frame.world, frame.aspect ?? 0.75, worldBackZ);
     if (!pos) return null;
     const { p, torso } = pos;
+    if (this.lastT && (t - this.lastT > HEAD_THRESHOLDS.gapMs || t < this.lastT)) { this.base = null; this.active = false; }
     const dt = this.lastT ? Math.min(200, Math.max(1, t - this.lastT)) : 33;
     this.lastT = t;
     if (!this.base) { this.base = { ...p }; this.scale = torso; this.cur = { lat: 0, latRel: 0, drop: 0, back: 0 }; return null; }
@@ -59,13 +65,15 @@ export class HeadMovementDetector {
     // Person faces the camera: their left is image +x (camera frames are not mirrored).
     const o: HeadOffset = {
       lat: (p.hx - this.base.hx) / s,
-      latRel: (p.relX - this.base.relX) / s,
+      // The head sits in front of the hips, so just turning moves it sideways in the picture;
+      // along the person's own axis turning does nothing. A slip shows in both.
+      latRel: agree((p.relX - this.base.relX) / s, p.own === null || this.base.own === null ? null : p.own - this.base.own),
       drop: (p.hy - this.base.hy) / s,
       back: p.z - this.base.z,
     };
     this.cur = o;
     const T = HEAD_THRESHOLDS;
-    const latScore = Math.max(Math.abs(o.latRel) / T.slipRel, Math.abs(o.lat) / T.slipAbs);
+    const latScore = latScoreOf(o);
     const dropScore = o.drop / T.duck;
     const backScore = o.back / T.pull;
 
@@ -76,6 +84,7 @@ export class HeadMovementDetector {
         hx: this.base.hx + a * (p.hx - this.base.hx),
         hy: this.base.hy + a * (p.hy - this.base.hy),
         relX: this.base.relX + a * (p.relX - this.base.relX),
+        own: p.own === null || this.base.own === null ? p.own : this.base.own + a * (p.own - this.base.own),
         z: this.base.z + a * (p.z - this.base.z),
       };
       this.scale = this.scale + a * (torso - this.scale);
@@ -96,7 +105,8 @@ export class HeadMovementDetector {
     // Emit straight away (the moment the head is off the line), so pads/defense react instantly.
     if (!this.emitted) {
       const type = classifyHeadMove(o, latScore, dropScore, backScore);
-      if (type) {
+      // A roll starts out looking like a slip or a duck; give it a moment to show.
+      if (type && (type === 'roll' || t - this.activeSince >= T.decideMs)) {
         this.emitted = true;
         ev = { kind: 'head', type, t, magnitude: Math.max(Math.abs(o.lat), Math.abs(o.latRel), o.drop, o.back) };
       }
@@ -113,7 +123,20 @@ export class HeadMovementDetector {
   }
 }
 
-function measure(im: Landmark[], aspect: number, z: number | null): { p: Pos; torso: number } | null {
+function ownLateral(w: Landmark[] | undefined): number | null {
+  if (!w || w.length < 33) return null;
+  const a = (i: number, j: number, k: 'x' | 'y' | 'z') => (w[i][k] + w[j][k]) / 2;
+  // left–right axis: hips and shoulders together (punching turns the shoulders, depth noise shakes the hips)
+  const ax = w[LM.leftHip].x - w[LM.rightHip].x + 0.5 * (w[LM.leftShoulder].x - w[LM.rightShoulder].x);
+  const az = w[LM.leftHip].z - w[LM.rightHip].z + 0.5 * (w[LM.leftShoulder].z - w[LM.rightShoulder].z);
+  const l = Math.hypot(ax, az);
+  const hx = a(LM.leftHip, LM.rightHip, 'x'), hy = a(LM.leftHip, LM.rightHip, 'y'), hz = a(LM.leftHip, LM.rightHip, 'z');
+  const torso = Math.hypot(a(LM.leftShoulder, LM.rightShoulder, 'x') - hx, a(LM.leftShoulder, LM.rightShoulder, 'y') - hy, a(LM.leftShoulder, LM.rightShoulder, 'z') - hz);
+  if (l < 0.05 || torso < 0.15) return null;
+  return ((a(LM.leftEar, LM.rightEar, 'x') - hx) * ax + (a(LM.leftEar, LM.rightEar, 'z') - hz) * az) / l / torso;
+}
+
+function measure(im: Landmark[], world: Landmark[] | undefined, aspect: number, z: number | null): { p: Pos; torso: number } | null {
   if (!im || im.length < 33) return null;
   const X = (i: number) => im[i].x * aspect, Y = (i: number) => im[i].y;
   // Head point: nose + ears (more stable than the nose alone when the head turns).
@@ -123,14 +146,20 @@ function measure(im: Landmark[], aspect: number, z: number | null): { p: Pos; to
   const shX = (X(LM.leftShoulder) + X(LM.rightShoulder)) / 2, shY = (Y(LM.leftShoulder) + Y(LM.rightShoulder)) / 2;
   const sw = Math.hypot(X(LM.leftShoulder) - X(LM.rightShoulder), Y(LM.leftShoulder) - Y(LM.rightShoulder));
   const torso = Math.max(Math.hypot(shX - hipX, shY - hipY), sw * 1.1, 0.02);
-  return { p: { hx, hy, relX: hx - hipX, z: z ?? 0 }, torso };
+  return { p: { hx, hy, relX: hx - hipX, own: ownLateral(world), z: z ?? 0 }, torso };
+}
+
+/** How far off the line sideways, 1 = a slip. */
+function latScoreOf(o: HeadOffset): number {
+  const T = HEAD_THRESHOLDS, rel = Math.abs(o.latRel);
+  const step = rel >= T.slipMinLean && Math.sign(o.latRel) === Math.sign(o.lat) ? Math.abs(o.lat) / T.slipAbs : 0;
+  return Math.max(rel / T.slipRel, step);
 }
 
 export function classifyHeadMove(o: HeadOffset, latScore: number, dropScore: number, backScore: number): HeadMoveType | null {
-  if (dropScore >= 1) return latScore >= 0.8 ? 'roll' : 'duck';
-  if (latScore >= 1) {
-    const dir = Math.abs(o.latRel) / HEAD_THRESHOLDS.slipRel >= Math.abs(o.lat) / HEAD_THRESHOLDS.slipAbs ? o.latRel : o.lat;
-    return dir >= 0 ? 'slipLeft' : 'slipRight';
+  if (dropScore >= 1) return latScore >= 1.05 ? 'roll' : 'duck';
+  if (latScore >= 1 && latScore >= backScore) {
+    return o.latRel >= 0 ? 'slipLeft' : 'slipRight';
   }
   if (backScore >= 1) return 'pullBack';
   return null;
