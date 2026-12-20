@@ -15,6 +15,7 @@ import { clamp } from './landmarks';
 import { yawDiff, type ArmFeatures, type FrameFeatures } from './features';
 import { Knn } from './knn';
 import { runPunchModel } from './punchModel';
+import type { StrokeAdjuster } from './personalModel';
 import type { CalibrationProfile, HandRole, PunchBase, PunchEvent, RepVerdict, Thresholds, Vec3 } from './types';
 import { DEFAULT_THRESHOLDS } from './types';
 
@@ -246,6 +247,9 @@ export class PunchDetector {
   impacts: PunchEvent[] = [];
   /** training/diagnostics: sees every stroke the model is asked about; returning a boolean overrides the decision */
   onStroke: ((role: HandRole, t: number, features: number[], probs: Float64Array, start: number) => boolean | void) | null = null;
+  /** this person's own corrections (personalModel.ts); null = the general model */
+  adjuster: StrokeAdjuster | null = null;
+  private shift = new Float64Array(3);
   constructor(
     private calib: CalibrationProfile | null,
     public thresholds: Thresholds = DEFAULT_THRESHOLDS,
@@ -428,7 +432,13 @@ export class PunchDetector {
     const f = strokeFeatures(start, path, peak, s, role, pre);
     const probs = runPunchModel(f, new Float64Array(4));
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
-    if (forced === false || (forced === undefined && 1 - probs[0] < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) return turned;
+    let sure = 1 - probs[0];
+    const shift = this.adjuster?.acceptShift(role, f) ?? 0;
+    if (shift) sure = 1 / (1 + Math.exp(-shift) * (probs[0] / Math.max(1e-9, sure)));
+    if (forced === false || (forced === undefined && sure < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) {
+      this.adjuster?.rejected(role, peak.t, f, probs);
+      return turned;
+    }
     const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
     return { ev, start, pre, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
   }
@@ -458,7 +468,14 @@ export class PunchDetector {
 
   private describe(role: HandRole, start: Sample, path: Sample[], peak: Sample, f: number[], probs: Float64Array, tEnd: number, ff: FrameFeatures, id?: number): PunchEvent {
     const stored = f.slice(0, N_STORED);
-    const cls = classify(stored, probs, role, this.knn);
+    const model = [probs[0], probs[1], probs[2], probs[3]];
+    let own: ArrayLike<number> = probs;
+    if (this.adjuster) {
+      const d = this.shift.fill(0);
+      this.adjuster.typeShift(role, stored, d);
+      if (d[0] || d[1] || d[2]) own = [probs[0], probs[1] * Math.exp(d[0]), probs[2] * Math.exp(d[1]), probs[3] * Math.exp(d[2])];
+    }
+    const cls = classify(stored, own, role, this.knn);
     // Body shot: aimed down relative to the torso, or thrown level after dropping with the knees
     // (then the fist ends well below where the shoulders were when standing).
     const levelDrop = (peak.imgY - start.shImgY) / Math.max(0.02, start.torsoImg);
@@ -485,6 +502,7 @@ export class PunchDetector {
       hipTurnDeg: ff.rotationVisible ? Math.abs(yawDiff(peak.hipYaw, start.hipYaw)) : null,
       features: stored,
       probs: cls.probs,
+      model,
       verdict: { status: 'clean' },
     };
     ev.verdict = this.judge(ev, peak, true);

@@ -5,6 +5,7 @@ import { checkForm, FormFilter, type FormState } from './formChecks';
 import { GestureTracker, type GestureEvent, type GestureState } from './gestures';
 import { HeadMovementDetector } from './headMovement';
 import { PunchDetector } from './punchDetector';
+import type { PersonalModel } from './personalModel';
 import { PoseSmoother } from './smoothing';
 import type { CalibrationProfile, HeadMoveEvent, PoseFrame, PunchEvent, Stance, Thresholds } from './types';
 import { DEFAULT_THRESHOLDS } from './types';
@@ -62,6 +63,10 @@ export class Tracker {
     this.head = new HeadMovementDetector();
   }
 
+  /** Let this person's own model correct recognition (null = off). It then watches every frame. */
+  setPersonal(m: PersonalModel | null) { this.personal = m; this.punch.adjuster = m; }
+  private personal: PersonalModel | null = null;
+
   setThresholds(t: Partial<Thresholds>) {
     this.thresholds = { ...this.thresholds, ...t };
     this.punch.thresholds = this.thresholds;
@@ -104,6 +109,7 @@ export class Tracker {
     // On the floor or side-on (push-ups, planks) the face and far shoulder are often hidden;
     // that used to auto-pause the set.
     const there = present || (this.opts.boxing === false && quality.personOk);
+    if (this.opts.boxing !== false) this.personal?.observe(rawFrame, t, punches);
     const g = this.gestures.update({ t, present: there, handsUp: handsAboveHead(frame?.image ?? null), guardUp: !!form?.guardUp });
     return { t, frame, quality, ff, form, punches, impacts, head, gestures: g.events, gesture: g.state, guardDropped };
   }

@@ -3,6 +3,7 @@ export * from './landmarks';
 export * from './features';
 export * from './punchDetector';
 export * from './knn';
+export * from './personalModel';
 export * from './formChecks';
 export * from './headMovement';
 export * from './gestures';
