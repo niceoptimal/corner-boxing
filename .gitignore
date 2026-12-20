@@ -10,3 +10,4 @@ coverage
 tests/tmp
 BOXING_APP_PROMPT.md
 !public/models/boxer.glb
+__pycache__
