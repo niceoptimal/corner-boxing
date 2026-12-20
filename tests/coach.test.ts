@@ -133,7 +133,7 @@ describe('clock and gate', () => {
 
 describe('calls', () => {
   it('mirrors slip directions for a southpaw', () => {
-    const own = (st: 'orthodox' | 'southpaw') => { const p = new ComboPicker(rng(3), st); return Array.from({ length: 400 }, () => callText(p.next(4, {}, true), 'numbers', st)); };
+    const own = (st: 'orthodox' | 'southpaw') => { const p = new ComboPicker(rng(3), st); return Array.from({ length: 400 }, () => callText(p.next(7, {}, true), 'numbers', st)); };
     const a = own('orthodox'), b = own('southpaw');
     // after the slip comes the hand it loads: slip right -> right hand (2 for orthodox, 1/3 for southpaw)
     expect(a.some((s) => s.includes('slip right, two'))).toBe(true);
