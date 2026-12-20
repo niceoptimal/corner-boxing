@@ -71,7 +71,7 @@ export const GATES = {
   peakSpeed: 2.2, // sw/s: the fist must get this fast
   reach: 0.28, // sw (incl. change of arm shape): and get this far from where it set off
   brake: 0.62, // evaluated once the speed is below this share of the stroke's top speed
-  accept: 0.5, // model probability that this is a punch
+  accept: 0.7, // model probability that this is a punch
   acceptFinal: 0.35, // ...and when looked at again with the whole stroke known
 };
 const RELOAD = 0.25; // share of its reach a hand must give back before it can throw again

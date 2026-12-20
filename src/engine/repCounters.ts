@@ -89,10 +89,11 @@ class BendCycle {
   update(raw: number, t: number): 'start' | 'end' | null {
     // a touch of smoothing (50 ms): at 60 fps, noise alone can reach a turning point early
     this.cur = this.cur ? this.cur + (raw - this.cur) * (1 - Math.exp(-Math.max(0, t - this.lastT) / 50)) : raw;
+    const decay = (Math.min(200, Math.max(0, t - this.lastT)) / 1000) * 4.5; // deg
     this.lastT = t;
     const angleDeg = this.cur;
     if (!this.bent) {
-      this.top = Math.max(angleDeg, this.top - 0.15);
+      this.top = Math.max(angleDeg, this.top - decay);
       if (angleDeg < Math.min(this.startBelow, Math.max(this.top, this.fallbackTop) - this.startDrop)) { this.bent = true; this.min = angleDeg; return 'start'; }
       return null;
     }
@@ -118,7 +119,7 @@ export abstract class RepCounter {
 export class PushUpCounter extends RepCounter {
   private cycle = new BendCycle(28, 128, 152);
   private side = new SidePicker();
-  private maxSag = 0; private minSag = 0; private lowVis = 0; private frames = 0; private up = 0;
+  private maxSag = 0; private minSag = 0; private lowVis = 0; private frames = 0; private upSince = 0;
   update(f: PoseFrame): RepUpdate {
     const im = f.image, w = f.world;
     const sd = this.side.pick(im);
@@ -126,10 +127,11 @@ export class PushUpCounter extends RepCounter {
     if (!ok(im[sd.s]) || !ok(im[sd.e]) || !ok(im[sd.w])) { this.lowVis++; return { events: [], cue: 'I can’t see your arm', phase: phase() }; }
     // Standing up, kneeling or stretching the arms isn't a push-up.
     if (!isProne(f, sd)) {
-      if (++this.up > 4) this.cycle.cancel();
+      if (!this.upSince) this.upSince = f.t;
+      if (f.t - this.upSince > 150) this.cycle.cancel();
       return { events: [], cue: 'Get into position', phase: phase() };
     }
-    this.up = 0;
+    this.upSince = 0;
     const el = angle(w[sd.s], w[sd.e], w[sd.w]);
     const sag = ok(im[sd.a]) && ok(im[sd.h]) ? hipOffset(f, sd.s, sd.h, sd.a) : 0;
     const events: RepEvent[] = [];
@@ -152,7 +154,7 @@ export class PushUpCounter extends RepCounter {
 
 export class SquatCounter extends RepCounter {
   private cycle = new BendCycle(38, 128, 162);
-  private maxLean = 0; private minKneeRatio = 9; private standing = 0;
+  private maxLean = 0; private minKneeRatio = 9; private standing = 0; private lastT = 0;
   update(f: PoseFrame): RepUpdate {
     const im = f.image, w = f.world;
     const phase = () => (this.cycle.bent ? 'down' : 'up');
@@ -163,7 +165,8 @@ export class SquatCounter extends RepCounter {
     // reads worst. How far the hips came down doesn't have that problem: with thigh and shin about
     // equal, hip height fixes the knee angle. Believe the average of the two.
     const height = (im[LM.leftAnkle].y + im[LM.rightAnkle].y) / 2 - (im[LM.leftHip].y + im[LM.rightHip].y) / 2;
-    if (!this.cycle.bent) this.standing = Math.max(height, this.standing - 0.0005);
+    if (!this.cycle.bent) this.standing = Math.max(height, this.standing - (0.015 * Math.min(200, Math.max(0, f.t - this.lastT))) / 1000);
+    this.lastT = f.t;
     const fromHeight = this.standing > 0.05 ? (2 * Math.asin(Math.max(0, Math.min(1, height / this.standing))) * 180) / Math.PI : seen;
     const knee = (seen + Math.max(fromHeight, 50)) / 2;
     const sm = mid(w[LM.leftShoulder], w[LM.rightShoulder]), hm = mid(w[LM.leftHip], w[LM.rightHip]);
