@@ -107,7 +107,8 @@ export function botConfig(level: number, intensity = 1, stance: 'orthodox' | 'so
 }
 
 const HAND: Record<PunchBase, HandRole> = { jab: 'lead', cross: 'rear', leadHook: 'lead', rearHook: 'rear', leadUppercut: 'lead', rearUppercut: 'rear' };
-const NAME: Record<PunchBase, string> = { jab: 'jab', cross: 'cross', leadHook: 'hook', rearHook: 'right hook', leadUppercut: 'uppercut', rearUppercut: 'rear uppercut' };
+const NAME: Record<PunchBase, string> = { jab: 'jab', cross: 'cross', leadHook: 'hook', rearHook: 'rear hook', leadUppercut: 'uppercut', rearUppercut: 'rear uppercut' };
+const withA = (b: PunchBase) => `${/^[aeiou]/.test(NAME[b]) ? 'an' : 'a'} ${NAME[b]}`;
 
 export class BotCombo {
   cues: Cue[] = [];
@@ -204,7 +205,7 @@ export class BotCombo {
     const clearlyOther = ev.base !== 'unclear' && ev.base !== tok.base && p < 0.22 && ev.confidence >= 0.6;
     const wristY = ev.features[6] ?? 0; // + = below the shoulder line
     if (clearlyOther) {
-      this.resolve(c, 'wrong', t, `that was a ${NAME[ev.base as PunchBase]}, not a ${NAME[tok.base]}`);
+      this.resolve(c, 'wrong', t, `that was ${withA(ev.base as PunchBase)}, not ${withA(tok.base)}`);
     } else if (tok.target === 'body' && wristY < 0.22) {
       this.resolve(c, 'wrong', t, 'go to the body on that one');
     } else if (ev.verdict.code === 'otherHandDropped') {
