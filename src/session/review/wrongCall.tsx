@@ -24,12 +24,12 @@ export async function askWrongCall(m: Moment): Promise<{ why: WrongCall; really?
     title: 'What was wrong?',
     body: <p>{name ? `The app saw a ${name}.` : 'Your answer helps to tune the app.'}</p>,
     actions: [
-      { value: 'fine', label: m.exercise ? 'I did it right' : 'My technique was fine' },
-      ...(name ? [{ value: 'otherPunch', label: 'It was another punch' }, { value: 'noPunch', label: 'I didn’t punch' }] : []),
+      { value: 'fine', label: m.exercise ? 'I did it right' : 'My technique was fine', tone: 'plain' },
+      ...(name ? [{ value: 'otherPunch', label: 'It was another punch', tone: 'plain' as const }, { value: 'noPunch', label: 'I didn’t punch', tone: 'plain' as const }] : []),
     ],
   });
   if (!a) return null;
   if (a !== 'otherPunch') return { why: a as WrongCall };
-  const b = await askSheet({ title: 'Which punch was it?', actions: otherPunches(m).map((p) => ({ value: p, label: PUNCH_NAME[p].charAt(0).toUpperCase() + PUNCH_NAME[p].slice(1) })) });
+  const b = await askSheet({ title: 'Which punch was it?', actions: otherPunches(m).map((p) => ({ value: p, label: PUNCH_NAME[p].charAt(0).toUpperCase() + PUNCH_NAME[p].slice(1), tone: 'plain' as const })) });
   return b ? { why: 'otherPunch', really: b as PunchBase } : null;
 }
