@@ -1,118 +1,149 @@
 // Correction drill: repeat until N clean reps (strict criteria) or "I'm gassed".
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import type { DrillSpec } from '../engine/adaptive';
-import { displayToken, speakCombo } from '../engine/combos';
+import { callText } from '../engine/combos';
 import { ComboMatcher } from '../engine/padSession';
+import type { PunchEvent } from '../engine/types';
 import type { TrackerOutput } from '../engine/tracker';
 import { CameraStage, type StageApi } from './CameraStage';
-import { Recovery, useInterval, type BlockResult, type SessionCtx } from './common';
-import { praise } from './coach';
+import { allowAutoPause, CallChips, capital, Feedback, GetReady, Recovery, useFeedback, usePauseWhenHidden, useReady, useTimers, type BlockResult, type SessionCtx } from './common';
+import { flawLine, flawShort, praise, vary } from './coachLines';
 
 export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: DrillSpec; onDone: (r: BlockResult & { passed: boolean }) => void }) {
   const { settings } = useStore();
   const [clean, setClean] = useState(0);
   const [attempts, setAttempts] = useState(0);
-  const [msg, setMsg] = useState<{ t: string; k: string } | null>(null);
-  const [intro, setIntro] = useState(6);
+  const [fb, showFb] = useFeedback();
   const [gassed, setGassed] = useState<string | null>(null);
+  const gassedRef = useRef(false);
   const matcher = useRef<ComboMatcher | null>(null);
-  const nextAt = useRef(0);
+  const nextAt = useRef(Infinity);
   const paused = useRef(false);
   const done = useRef(false);
-  const cleanRef = useRef(0);
+  const cleanRef = useRef(0), tries = useRef(0), idle = useRef(0), unclear = useRef(0);
+  const lastFlaw = useRef<PunchEvent | null>(null);
   const lastT = useRef(0);
-  const target = Math.max(3, Math.round(drill.targetClean * (ctx.intensity < 1 ? 0.75 : 1)));
+  const apiRef = useRef<StageApi | null>(null);
+  const later = useTimers();
+  const coach = ctx.coach;
+  const target = useRef(0);
+  target.current ||= Math.max(3, Math.round(drill.targetClean * (ctx.intensity < 1 ? 0.75 : 1)));
+  const goal = target.current;
+  /** A drill that isn't clicking today shouldn't go on forever. */
+  const maxTries = Math.max(18, goal * 3);
+  const ready = useReady(coach, { found: null });
+  const thresholds = useMemo(() => ({ guardReturnMs: drill.guardReturnMs }), [drill.guardReturnMs]);
+  usePauseWhenHidden(apiRef, coach, () => !gassedRef.current && !done.current && ready.ok());
 
-  useInterval((dt) => {
-    setIntro((s) => {
-      const n = s - dt / 1000;
-      if (s === 6) ctx.coach.say(`${drill.title}. ${drill.criteria}.`, 'essential');
-      if (n <= 0 && s > 0) { ctx.coach.sfx.go(); nextAt.current = performance.now() + 500; }
-      return Math.max(0, n);
-    });
-  }, 250, intro > 0);
+  useEffect(() => { coach.say(`${drill.title}. ${capital(drill.criteria)}.`, 'essential'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const finish = (passed: boolean, g = false) => {
     if (done.current) return;
     done.current = true;
-    if (passed) { ctx.coach.sfx.bell(1); ctx.coach.say('Drill passed!', 'essential'); }
-    setTimeout(() => onDone({ gassed: g, passed }), passed ? 1500 : 0);
+    if (passed) { coach.sfx.bell(1); coach.say(vary('pass', ['Drill passed!', 'That’s it. Drill passed.']), 'essential', 'urgent'); }
+    later(() => onDone({ gassed: g, passed }), passed ? 1600 : 0);
   };
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
+    apiRef.current = api;
+    allowAutoPause(api, ready.ok() && !gassedRef.current && !done.current);
     const now = out.t;
     const dt = lastT.current ? Math.min(200, now - lastT.current) : 0;
     lastT.current = now;
-    if (intro > 0 || paused.current || gassed || done.current) return;
+    if (paused.current || gassedRef.current || done.current) return;
+    if (!ready.ok()) {
+      if (ready.feed(out) === 'found') {
+        coach.sfx.go();
+        if (!tries.current) coach.say('Hands up. Go.', 'essential');
+        nextAt.current = now + 900;
+      }
+      return;
+    }
     ctx.metrics.addActive(dt);
     if (out.guardDropped) { ctx.metrics.addGuardDrop(); api.flag('guard dropped'); }
-    for (const ev of out.punches) { ctx.metrics.addPunch(ev); matcher.current?.feed(ev); }
+    for (const ev of out.punches) { ctx.metrics.addPunch(ev); if (ev.verdict.status === 'flawed') lastFlaw.current = ev; matcher.current?.feed(ev); }
     if (out.head) matcher.current?.feed(out.head);
     const m = matcher.current;
-    if (m) {
-      m.tick(now);
-      if (m.done && m.result) {
-        matcher.current = null;
-        const r = m.result;
-        setAttempts((a) => a + 1);
-        r.combo.forEach((t, i) => { if (t.kind === 'defense') ctx.metrics.addHeadCall(r.hits[i] === 'clean'); });
-        if (r.verdict.status === 'clean') {
-          cleanRef.current++;
-          setClean(cleanRef.current);
-          ctx.coach.sfx.good();
-          const left = target - cleanRef.current;
-          setMsg({ t: praise(), k: 'good' });
-          if (left <= 0) { finish(true); return; }
-          ctx.coach.say(left <= 3 ? `${left} more` : String(cleanRef.current), 'essential');
-        } else if (r.verdict.status === 'unclear') {
-          setMsg({ t: 'Unclear — again', k: 'accent' });
-          ctx.coach.say('Didn’t catch that. Again.', 'essential');
-        } else {
-          ctx.coach.sfx.bad();
-          const reason = r.verdict.reason ?? 'not clean';
-          api.flag(reason);
-          setMsg({ t: reason, k: 'bad' });
-          ctx.coach.say(`Again. ${capital(reason)}.`, 'essential');
-        }
-        nextAt.current = now + 1300;
-      }
-    } else if (now >= nextAt.current) {
-      matcher.current = new ComboMatcher(drill.combo, now, { startWindowMs: 3500, gapMs: 1400 });
-      if (drill.combo.length > 1 || cleanRef.current === 0) ctx.coach.say(speakCombo(drill.combo, settings.callStyle, settings.stance), 'normal');
-      else ctx.coach.sfx.tick();
+    if (!m) {
+      if (now < nextAt.current) return;
+      // Nothing thrown twice in a row: wait for the person instead of nagging.
+      matcher.current = new ComboMatcher(drill.combo, now, { startWindowMs: idle.current > 1 ? 30000 : 3500, gapMs: 1400 });
+      lastFlaw.current = null;
+      if (drill.combo.length > 1 || tries.current === 0) coach.say(callText(drill.combo, settings.callStyle, settings.stance), tries.current ? 'normal' : 'essential');
+      else coach.sfx.tick();
+      return;
     }
+    m.tick(now);
+    if (!m.done || !m.result) return;
+    matcher.current = null;
+    nextAt.current = now + 1100;
+    const r = m.result;
+    const nothing = r.hits.every((h) => h === 'miss') && r.reactionMs === null;
+    if (nothing) {
+      if (++idle.current === 2) { coach.say('Whenever you’re ready.', 'essential'); showFb('When you’re ready', 'accent', 4000); } else if (idle.current < 2) showFb('Go!', 'accent');
+      return;
+    }
+    idle.current = 0;
+    tries.current++;
+    setAttempts(tries.current);
+    r.combo.forEach((t, i) => { if (t.kind === 'defense') ctx.metrics.addHeadCall(r.hits[i] === 'clean'); });
+    if (r.verdict.status === 'clean') {
+      cleanRef.current++; unclear.current = 0;
+      setClean(cleanRef.current);
+      coach.sfx.good();
+      const left = goal - cleanRef.current;
+      showFb(praise(), 'good', 1100);
+      if (left <= 0) { finish(true); return; }
+      coach.say(left === 1 ? 'One more.' : left <= 3 ? `${left} more.` : String(cleanRef.current), 'essential');
+    } else if (r.verdict.status === 'unclear') {
+      showFb('Didn’t see it', 'accent');
+      unclear.current++;
+      if (unclear.current === 1 || unclear.current % 4 === 0) coach.say(unclear.current > 1 ? 'I can’t read those. Face the phone a bit more.' : 'Didn’t catch that one.', 'essential');
+    } else {
+      coach.sfx.bad();
+      const f = lastFlaw.current;
+      const reason = r.verdict.reason ?? 'not clean';
+      const form = f?.base !== 'unclear' && f?.verdict.code && f.verdict.reason === reason ? f : null;
+      api.flag(reason);
+      showFb((form && flawShort(form.verdict.code, form.hand, settings.stance)) ?? reason, 'bad', 2000);
+      coach.say(form ? flawLine(form.verdict.code!, form.base as 'jab', form.hand, settings.stance) : `${capital(reason)}.`, 'essential');
+      nextAt.current = now + Math.max(1100, coach.freeInMs() + 200);
+    }
+    if (tries.current >= maxTries) { coach.say('That’s enough for today. We’ll come back to this one.', 'essential'); finish(false); }
   };
 
   const onGassed = () => {
-    if (gassed || done.current) return;
-    ctx.metrics.addGassed(drill.title, `${cleanRef.current}/${target}`);
+    if (gassedRef.current || done.current) return;
+    ctx.metrics.addGassed(drill.title, `${cleanRef.current}/${goal}`);
     ctx.setIntensity(Math.max(0.6, ctx.intensity * 0.8));
-    setGassed(`Gassed at ${cleanRef.current}/${target} clean`);
+    gassedRef.current = true;
+    setGassed(`Stopped at ${cleanRef.current}/${goal} clean`);
   };
 
+  const onPause = (v: boolean) => { paused.current = v; if (!v) { matcher.current = null; ready.hold(); } };
+
   return (
-    <CameraStage boxing thresholds={{ guardReturnMs: drill.guardReturnMs }} onOutput={onOutput} onGassed={onGassed} onPauseChange={(v) => { paused.current = v; }}
+    <CameraStage boxing thresholds={thresholds} onOutput={onOutput} onGassed={onGassed} onPauseChange={onPause} apiRef={apiRef}
       record={ctx.record ? { title: drill.title } : null}>
       <div className="hud">
-        <div className="hud-top">
-          <div className="pill" style={{ maxWidth: '60%' }}><div className="lbl">Correction drill</div><div style={{ fontWeight: 900, fontSize: 'min(3.4vh, 4.5vw)' }}>{drill.title}</div><div className="small muted">{drill.criteria}</div></div>
-          <div className="combo-chips">{drill.combo.map((t, i) => <span key={i} className="c" style={{ fontSize: 'min(7vh, 8vw)' }}>{displayToken(t)}</span>)}</div>
+        <div className="s-top">
+          <div><div className="s-sub">{drill.title}</div></div>
+          <div className="r"><div className="s-lbl">Tries</div><span className="s-clock">{attempts}</span></div>
         </div>
         <div className="hud-mid">
-          {intro > 0 ? (<>
-            <div className="callout accent" style={{ fontSize: 'min(6vh, 7vw)', maxWidth: '90%' }}>{drill.why}</div>
-            <div className="huge l">{Math.ceil(intro)}</div>
-          </>) : (<>
-            <div className="huge xl"><span style={{ color: 'var(--good)' }}>{clean}</span><span style={{ opacity: .5 }}>/{target}</span></div>
-            <div className="callout" style={{ fontSize: 'min(4vh, 5vw)' }}>clean · {attempts} tries</div>
-            {msg && <div className={`callout ${msg.k}`} style={{ marginTop: '3vh' }}>{msg.t}</div>}
-          </>)}
+          {ready.waiting && !gassed && <GetReady ready={ready} note={attempts ? undefined : drill.criteria} />}
         </div>
         <div className="hud-bot"><button className="btn ghost" onClick={() => finish(false)}>Skip drill</button></div>
       </div>
-      {gassed && <Recovery seconds={45} note={gassed} coach={ctx.coach} onDone={() => { setGassed(null); finish(false, true); }} />}
+      {!ready.waiting && (
+        <div className="s-low s-low-full">
+          <Feedback fb={fb} />
+          <div className="s-num"><span key={clean} className="bump" style={{ color: 'var(--good)' }}>{clean}</span><small>/{goal}</small></div>
+          {drill.combo.length > 1 ? <CallChips combo={drill.combo} states={[]} /> : <div className="s-sub">clean</div>}
+        </div>
+      )}
+      {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={() => { setGassed(null); finish(false, true); }} />}
     </CameraStage>
   );
 }
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

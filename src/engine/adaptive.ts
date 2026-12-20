@@ -46,7 +46,8 @@ export function adaptLevel(d: Difficulty, m: SessionMetrics): Difficulty {
   const combo = m.combos.total >= 5 ? m.combos.clean / m.combos.total : null;
   const perf = combo !== null && clean !== null ? 0.5 * combo + 0.5 * clean : combo ?? clean;
   let level = d.level;
-  if (m.gassed.length) level -= 0.35 * Math.min(2, m.gassed.length);
+  // Gassed while still landing clean is a fitness limit, not a skill one: ease off less.
+  if (m.gassed.length) level -= (perf !== null && perf >= 0.8 ? 0.2 : 0.35) * Math.min(2, m.gassed.length);
   else if (perf !== null && perf >= 0.8) level += 0.3;
   else if (perf !== null && perf >= 0.7) level += 0.1;
   else if (perf !== null && perf < 0.55) level -= 0.3;
@@ -72,19 +73,21 @@ const DRILL_COMBO: Partial<Record<PunchBase, string>> = {
   jab: '1', cross: '2', leadHook: '3', rearHook: '4', leadUppercut: '5', rearUppercut: '6',
 };
 
+const plural = (name: string) => (name.endsWith('s') ? `${name}es` : `${name}s`);
+
 export function drillFor(w: WeakPoint, level: number): DrillSpec {
   const p = params(level);
   const strictReturn = Math.max(350, p.guardReturnMs - 120);
   const n = p.drillReps + 2;
   if (w.base) {
-    const name = PUNCH_NAME[w.base];
+    const name = PUNCH_NAME[w.base], names = plural(name);
     const combo = parseCombo(DRILL_COMBO[w.base] ?? '1');
     const crit: Record<string, string> = {
-      otherHandDropped: `${n} clean ${name}s with the other hand glued to the chin the whole time`,
-      noReturn: `${n} clean ${name}s, back to the chin within ${(strictReturn / 1000).toFixed(1)} s`,
-      slowReturn: `${n} clean ${name}s, back to the chin within ${(strictReturn / 1000).toFixed(1)} s`,
-      noRotation: `${n} clean ${name}s with a visible shoulder turn`,
-      chinUp: `${n} clean ${name}s with the chin tucked`,
+      otherHandDropped: `${n} clean ${names} with the other hand glued to the chin the whole time`,
+      noReturn: `${n} clean ${names}, back to the chin within ${(strictReturn / 1000).toFixed(1)} s`,
+      slowReturn: `${n} clean ${names}, back to the chin within ${(strictReturn / 1000).toFixed(1)} s`,
+      noRotation: `${n} clean ${names} with a visible shoulder turn`,
+      chinUp: `${n} clean ${names} with the chin tucked`,
     };
     return {
       id: `drill:${w.id}`,
@@ -92,7 +95,7 @@ export function drillFor(w: WeakPoint, level: number): DrillSpec {
       why: w.label,
       combo,
       targetClean: n,
-      criteria: crit[w.code ?? ''] ?? `${n} clean ${name}s`,
+      criteria: crit[w.code ?? ''] ?? `${n} clean ${names}`,
       guardReturnMs: strictReturn,
       weakPointId: w.id,
     };
@@ -157,10 +160,18 @@ export function generateWorkout(opts: {
   blocks.push({ kind: 'rope', title: 'Rope warm-up', intervals: long ? 4 : 3, workSec: 60, restSec: 20 });
 
   // Correction drills for the top weak points (2 for short sessions, 3 for long).
-  const drills = weakPoints.slice(0, long ? 3 : 2).map((w) => drillFor(w, level));
+  // One drill per technique (two jab fixes back to back is dull), and nothing for conditioning: that has its own block.
+  const seen = new Set<string>();
+  const drillable = weakPoints.filter((w) => {
+    const key = w.base ?? w.skill;
+    if (key === 'conditioning' || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const drills = drillable.slice(0, long ? 3 : 2).map((w) => drillFor(w, level));
   if (drills.length < 2) {
     // No data yet: rotate through skills, weakest first.
-    const weakest = [...SKILL_KEYS].filter((k) => k in { jab: 1, cross: 1, leadHook: 1, rearHook: 1, leadUppercut: 1, rearUppercut: 1 })
+    const weakest = [...SKILL_KEYS].filter((k) => k in DRILL_COMBO && !seen.has(k))
       .sort((a, b) => skills[a].rating - skills[b].rating);
     for (const k of weakest.slice(0, 2 - drills.length))
       drills.push(drillFor({ id: `${k}:general`, label: `${PUNCH_NAME[k as PunchBase]} sharpening`, rate: 0, attempts: 0, skill: k, base: k as PunchBase }, level));
@@ -176,7 +187,8 @@ export function generateWorkout(opts: {
   blocks.push({ kind: 'shadow', title: 'Shadowboxing', rounds: long ? 3 : 2, roundSec: p.roundSec, restSec: p.restSec });
 
   const cond: ExerciseId[] = ['pushup', 'squat', 'burpee', 'jumpingJack', 'plank'];
-  const pick = cond.sort(() => r() - 0.5).slice(0, long ? 4 : 3);
+  for (let i = cond.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [cond[i], cond[j]] = [cond[j], cond[i]]; }
+  const pick = cond.slice(0, long ? 4 : 3);
   const scale = 0.7 + 0.06 * level;
   const base: Record<ExerciseId, number> = { pushup: 15, squat: 20, burpee: 10, jumpingJack: 30, plank: 45, jumpRope: 100 };
   blocks.push({ kind: 'conditioning', title: 'Conditioning', items: pick.map((id) => ({ id, target: Math.round(base[id] * scale) })) });

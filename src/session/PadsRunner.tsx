@@ -1,20 +1,22 @@
 // Virtual Pad Work with the pad-holder bot. The bot calls a combo, holds up mitts one at a time
 // on its rhythm (approach rings show exactly when to land), and now and then shows a tell and
-// swings at you: slip, roll or duck. Higher levels add feints. Flawed combos are re-called
-// (redo rule). Your camera shows as a small picture-in-picture so you can still see your form.
-import { useMemo, useRef, useState } from 'react';
+// swings at you: slip, roll or duck. Higher levels add feints. Flawed combos are re-called, then
+// broken down (redo rule); clean streaks step the pace up and misses bring it back (PadFlow).
+// Your camera shows as a small picture-in-picture so you can still see your form.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { params } from '../engine/adaptive';
-import { pickCombo, rng, speakCombo, parseCombo, type ComboToken } from '../engine/combos';
-import { BotCombo, botConfig, surpriseAttack, TELL_TEXT, type AttackCue, type Cue } from '../engine/padBot';
+import { callText, ComboPicker, parseCombo, rng, type ComboToken } from '../engine/combos';
+import { BotCombo, botConfig, breakDown, PadFlow, surpriseAttack, TELL_TEXT, type AttackCue, type Cue } from '../engine/padBot';
 import { RoundClock, type ClockEvent } from '../engine/roundClock';
-import type { PunchBase } from '../engine/types';
+import { totalPunches } from '../engine/metrics';
+import type { PunchBase, PunchEvent } from '../engine/types';
 import type { TrackerOutput } from '../engine/tracker';
 import { CameraStage, type StageApi } from './CameraStage';
-import { Recovery, PunchReport, metricsDelta, useInterval, type BlockResult, type SessionCtx } from './common';
-import { praise } from './coach';
+import { allowAutoPause, CallChips, capital, Feedback, GetReady, metricsDelta, PunchReport, Recovery, TopBar, useFeedback, usePauseWhenHidden, useReady, useTick, useInterval, Live, type BlockResult, type SessionCtx } from './common';
+import { flawLine, flawShort, praise, roundLine, vary } from './coachLines';
 import { BotCanvas } from './BotCanvas';
-import { cueLabel, type BotScene } from './botDraw';
+import type { BotScene } from './botDraw';
 import { fmtTime } from '../ui/components';
 
 export interface PadsConfig {
@@ -27,8 +29,9 @@ export interface PadsConfig {
   combos?: string[];
 }
 
-const DEFENSE_CALLS = ['slipL', 'slipR', 'roll', 'duck'];
 const MAX_REDOS = 2;
+/** From the end of the spoken call to the first mitt: hear it, then go. */
+const AFTER_CALL_MS = 420;
 
 export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsConfig; onDone: (r: BlockResult) => void }) {
   const { settings } = useStore();
@@ -36,8 +39,12 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
   const pRef = useRef(p); pRef.current = p;
   const bcfg = useRef(botConfig(ctx.level, ctx.intensity, settings.stance));
   bcfg.current = botConfig(ctx.level, ctx.intensity, settings.stance);
-  const clock = useRef(new RoundClock({ rounds: cfg.rounds, roundSec: cfg.roundSec, restSec: cfg.restSec, warnSec: 10, readySec: cfg.fixedCombos ? 3 : 6 }));
+  const thresholds = useMemo(() => ({ guardReturnMs: p.guardReturnMs }), [p.guardReturnMs]);
+  const clock = useRef<RoundClock>(null as unknown as RoundClock);
+  clock.current ??= new RoundClock({ rounds: cfg.rounds, roundSec: cfg.roundSec, restSec: cfg.restSec, warnSec: 10, readySec: 5 });
   const rand = useMemo(() => rng(Date.now() & 0xffff), []);
+  const picker = useMemo(() => new ComboPicker(rand, settings.stance), [rand, settings.stance]);
+  const flow = useRef(new PadFlow()).current;
   const scene = useRef<BotScene>({
     stance: settings.stance, beatMs: bcfg.current.beatMs, combo: null,
     tellAmp: Math.max(0.55, 1 - (ctx.level - 1) * 0.05), labelTells: ctx.level < 4,
@@ -48,180 +55,233 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
   const nextCallAt = useRef(0);
   const redo = useRef({ combo: null as ComboToken[] | null, n: 0 });
   const lastT = useRef(0);
+  const lastTick = useRef(0);
   const paused = useRef(false);
   const combosDone = useRef(0);
   const fixedIdx = useRef(0);
+  const closing = useRef(false); // the last ten seconds
   const roundSnap = useRef(structuredClone(ctx.metrics.m));
   const finished = useRef(false);
   const apiRef = useRef<StageApi | null>(null);
   const lastBeat = useRef(0);
+  const buzzed = useRef(false);
+  const steppedUp = useRef(false);
   const [, force] = useState(0);
+  const redraw = () => force((n) => (n + 1) % 100000);
   const [phase, setPhase] = useState(clock.current.phase);
   const [report, setReport] = useState<ReturnType<typeof metricsDelta> | null>(null);
   const [gassed, setGassed] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ text: string; kind: 'good' | 'bad' | 'accent' } | null>(null);
-  const fbTimer = useRef<number>(0);
+  const gassedRef = useRef(false);
+  const [fb, showFb] = useFeedback();
   const roundCombos = useRef({ total: 0, clean: 0 });
+  const ready = useReady(ctx.coach);
+  const coach = ctx.coach;
+  /** lessons and the placement test: same conditions for every combo, so no pace changes */
+  const fixed = !!cfg.fixedCombos;
 
-  const showFb = (text: string, k: 'good' | 'bad' | 'accent', ms = 1400) => {
-    setFeedback({ text, kind: k });
-    clearTimeout(fbTimer.current);
-    fbTimer.current = window.setTimeout(() => setFeedback(null), ms);
-  };
+  const live = () => !paused.current && !gassedRef.current && !finished.current && ready.ok();
+  usePauseWhenHidden(apiRef, coach, () => clock.current.phase === 'round' && !gassedRef.current && !finished.current);
+
+  useEffect(() => {
+    coach.say(fixed ? `${cfg.fixedCombos} combos. Throw what I call, when the ring closes on the mitt. Step back first.`
+      : `Pad work. ${cfg.rounds} round${cfg.rounds === 1 ? '' : 's'}. Step back and get your hands up.`, 'essential');
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const banner = (text: string, color: string) => { scene.current.banner = { text, color, t: performance.now() }; };
 
   const finish = (r: BlockResult) => {
     if (finished.current) return;
     finished.current = true;
-    ctx.coach.say(r.gassed ? 'We’ll ease off from here.' : 'Pads done. Good work.', 'essential');
+    setCombo(null); scene.current.resting = true;
+    if (!ctx.last && !cfg.combos) coach.say(r.gassed ? 'That’s enough pads. Good effort.' : 'Pads done. Good work.', 'essential');
     onDone(r);
   };
 
   const setCombo = (b: BotCombo | null) => { combo.current = b; scene.current.combo = b; };
 
+  const startRound = (round: number) => {
+    roundSnap.current = structuredClone(ctx.metrics.m);
+    roundCombos.current = { total: 0, clean: 0 };
+    redo.current = { combo: null, n: 0 };
+    closing.current = false; steppedUp.current = false;
+    if (!fixed) flow.roundStart(round);
+    setReport(null);
+    scene.current.resting = false;
+    nextCallAt.current = performance.now() + Math.max(1400, coach.freeInMs() + 300);
+  };
+
   const handleClock = (evs: ClockEvent[]) => {
     for (const e of evs) {
-      if (e.type === 'countdown') ctx.coach.sfx.tick();
+      if (e.type === 'countdown') coach.count(e.n);
       if (e.type === 'roundStart') {
-        ctx.coach.sfx.bell(1);
-        ctx.coach.say(e.round === cfg.rounds ? 'Last round. Let’s go!' : `Round ${e.round}. Hands up!`, 'essential');
-        roundSnap.current = structuredClone(ctx.metrics.m);
-        roundCombos.current = { total: 0, clean: 0 };
-        setReport(null);
-        scene.current.resting = false;
-        nextCallAt.current = performance.now() + 1500;
+        coach.sfx.bell(1);
+        const last = clock.current.cfg.rounds;
+        coach.say(fixed ? 'Here we go.' : e.round === last && last > 1 ? vary('last', ['Last round. Leave it all here.', 'Last round. Let’s go.']) : e.round === 1 ? 'Round 1. Eyes on the mitts.' : `Round ${e.round}. Hands up.`, 'essential', 'urgent');
+        startRound(e.round);
       }
-      if (e.type === 'warning') { ctx.coach.sfx.clapper(); ctx.coach.say('Ten seconds! Empty the tank!', 'normal'); }
+      if (e.type === 'half') coach.say('Halfway.', 'normal', 'low');
+      if (e.type === 'warning') { coach.sfx.clapper(); closing.current = true; redo.current = { combo: null, n: 0 }; coach.say(vary('ten', ['Ten seconds! Empty the tank!', 'Ten seconds! Fast hands!']), 'normal'); }
+      if (e.type === 'restWarning') coach.say('Ten seconds. Back in your stance.', 'essential');
       if (e.type === 'roundEnd') {
-        ctx.coach.sfx.bell(3);
+        coach.sfx.bell(3);
         ctx.metrics.addRound();
         setCombo(null);
         scene.current.resting = true;
         const d = metricsDelta(roundSnap.current, ctx.metrics.m);
         setReport(d);
-        const rc = roundCombos.current;
-        if (e.round < cfg.rounds) ctx.coach.say(`Time. ${rc.clean} of ${rc.total} combos clean. Breathe.`, 'essential');
+        if (e.round < clock.current.cfg.rounds) coach.say(roundLine(d, settings.stance, { pads: roundCombos.current }), 'essential', 'urgent');
       }
       if (e.type === 'done') finish({ gassed: false });
     }
-    setPhase(clock.current.phase);
+    if (evs.length) setPhase(clock.current.phase);
   };
 
-  // Round clock.
-  useInterval((dt) => {
-    if (paused.current || gassed || cfg.fixedCombos) return;
+  // Round clock. With a fixed number of combos only the get-ready countdown uses it.
+  useTick((dt) => {
+    if (!live() || (fixed && clock.current.phase !== 'ready')) return;
     handleClock(clock.current.tick(dt));
-    force((n) => (n + 1) % 1000);
-  }, 100, !finished.current);
-
-  // Assessment mode: start after a short ready period.
-  useInterval((dt) => {
-    if (!cfg.fixedCombos || paused.current || clock.current.phase !== 'ready') return;
-    const ev = clock.current.tick(dt);
-    if (ev.some((e) => e.type === 'roundStart')) {
-      setPhase('round'); scene.current.resting = false;
-      ctx.coach.sfx.bell(1); ctx.coach.say('Here we go.', 'essential'); nextCallAt.current = performance.now() + 1200;
-    }
-    force((n) => (n + 1) % 1000);
-  }, 100, !!cfg.fixedCombos);
+  });
 
   const call = (now: number) => {
     const lvl = ctx.level;
-    const c = bcfg.current;
+    const c = { ...bcfg.current, beatMs: Math.round(bcfg.current.beatMs * flow.tempo * (closing.current ? 0.88 : redo.current.n > 1 ? 1.2 : 1)) };
+    buzzed.current = false;
     // Bot-initiated swing or feint between combos (not called out — read the tell).
-    if (!redo.current.combo && !cfg.fixedCombos && !cfg.combos && lvl >= 2 && rand() < pRef.current.incomingRate * 0.6) {
+    if (!redo.current.combo && !fixed && !closing.current && combosDone.current >= 2 && kind.current === 'combo' && lvl >= 2 && !flow.noShows && rand() < pRef.current.incomingRate * 0.6) {
       const feint = lvl >= 5 && rand() < 0.3;
       kind.current = feint ? 'feint' : 'surprise';
       setCombo(surpriseAttack(now, c, rand, feint));
-      if (lvl < 4) ctx.coach.sfx.incoming();
+      if (lvl < 4) coach.sfx.incoming();
+      redraw();
       return;
     }
     let toks: ComboToken[];
-    let isRedo = false;
-    if (redo.current.combo) { toks = redo.current.combo; isRedo = true; }
+    const isRedo = !!redo.current.combo;
+    const level = Math.max(1, pRef.current.comboLevel + (fixed ? 0 : flow.offset));
+    if (redo.current.combo) toks = redo.current.combo;
     else if (cfg.combos?.length) toks = parseCombo(cfg.combos[fixedIdx.current++ % cfg.combos.length]);
-    else if (lvl >= 3 && rand() < pRef.current.incomingRate) toks = parseCombo(DEFENSE_CALLS[Math.floor(rand() * DEFENSE_CALLS.length)]);
-    else toks = pickCombo(pRef.current.comboLevel, rand, cfg.weights ?? {}, lvl >= 4);
+    else if (closing.current) toks = picker.finisher(lvl);
+    else if (lvl >= 3 && combosDone.current >= 3 && rand() < pRef.current.incomingRate * 0.7) toks = picker.defense(); // hands first, then the head
+    else toks = picker.next(level, cfg.weights ?? {}, lvl >= 4);
     kind.current = 'combo';
-    setCombo(new BotCombo(toks, now, c, rand));
+    const spoken = callText(toks, settings.callStyle, settings.stance);
+    const line = isRedo ? `${redo.current.n > 1 ? 'Slower.' : 'Again.'} ${spoken}` : spoken;
+    coach.say(line, 'essential', 'urgent');
+    const est = coach.estimateMs(line);
+    setCombo(new BotCombo(toks, now, c, rand, { firstAtMs: est ? est + AFTER_CALL_MS : 0 }));
     scene.current.beatMs = c.beatMs;
-    const spoken = speakCombo(toks, settings.callStyle, settings.stance);
-    ctx.coach.say(isRedo ? `Again. ${spoken}` : spoken, 'essential', 'urgent');
+    redraw();
   };
 
-  const onCueResolved = (c: Cue, now: number) => {
+  const onCueResolved = (c: Cue, now: number, ev?: PunchEvent) => {
     if (c.kind === 'mitt') {
-      if (c.grade === 'perfect' || c.grade === 'good') ctx.coach.sfx.pop();
-      else if (c.grade !== 'unclear') ctx.coach.sfx.bad();
+      if (c.grade === 'perfect' || c.grade === 'good' || c.grade === 'flawed')
+        coach.sfx.pop({ base: c.token.base, target: c.token.target, speed: c.grade === 'perfect' ? 1 : ev ? Math.max(0.35, (420 - (ev.tPeak - ev.tStart)) / 260) : 0.6 });
+      else if (c.grade !== 'unclear' && !buzzed.current) { buzzed.current = true; coach.sfx.bad(); } // one buzz per combo is plenty
       if (c.grade === 'miss' || c.grade === 'wrong' || c.grade === 'flawed') apiRef.current?.flag(c.reason ?? c.grade);
+      redraw();
       return;
     }
     const a = c as AttackCue;
     if (a.grade === 'tagged') {
-      ctx.coach.sfx.thud(); scene.current.taggedAt = now; banner('TAGGED', '#ff3b3b');
+      coach.sfx.thud(); scene.current.taggedAt = now; banner('TAGGED', '#ff3b3b');
       apiRef.current?.flag(`tagged (${a.attack})`);
     } else if (a.grade === 'perfect' || a.grade === 'dodged') {
-      ctx.coach.sfx.whoosh(); ctx.coach.sfx.good();
-      banner(a.move === 'duck' || a.move === 'roll' ? 'UNDER IT!' : a.move === 'pullBack' ? 'MISSED YOU!' : 'SLIPPED!', '#22e07a');
-    } else if (a.grade === 'held') banner('DIDN’T BITE', '#22e07a');
-    else if (a.grade === 'bit') { ctx.coach.sfx.bad(); banner('FEINT!', '#ffd400'); }
+      coach.sfx.whoosh(); coach.sfx.good();
+      banner(a.move === 'duck' || a.move === 'roll' ? 'UNDER IT!' : a.move === 'pullBack' ? 'SAFE!' : 'SLIPPED!', '#22e07a');
+    } else if (a.grade === 'held') banner('NO BITE!', '#22e07a');
+    else if (a.grade === 'bit') { coach.sfx.bad(); banner('FEINT!', '#ffd400'); }
+    redraw();
   };
+
+  /** Next call: after `ms`, but never on top of what the coach is still saying. */
+  const schedule = (now: number, ms: number) => { nextCallAt.current = now + Math.max(ms * flow.tempo, coach.freeInMs() + 250); };
 
   const onComboDone = (b: BotCombo, now: number) => {
     const r = b.result!;
     setCombo(null);
+    redraw();
+    const gap = 550 + Math.max(0, pRef.current.callIntervalMs - 2400) * 0.45;
     const attacks = b.cues.filter((c): c is AttackCue => c.kind === 'attack');
     if (kind.current === 'feint') {
-      const a = attacks[0];
-      if (a?.grade === 'bit') ctx.coach.say('Feint. Wait for the hips to commit.', 'normal');
-      nextCallAt.current = now + 900;
+      if (attacks[0]?.grade === 'bit') coach.say('That was a feint. Wait for the hips.', 'normal');
+      schedule(now, 700);
       return;
     }
     for (const a of attacks) ctx.metrics.addHeadCall(a.grade === 'perfect' || a.grade === 'dodged');
     if (kind.current === 'surprise') {
-      const a = attacks[0];
-      if (a?.grade === 'tagged') ctx.coach.say(`${TELL_TEXT[a.tell].spoken}`, 'normal');
-      nextCallAt.current = now + 900;
+      if (attacks[0]?.grade === 'tagged') coach.say(TELL_TEXT[attacks[0].tell].spoken, 'normal');
+      schedule(now, 700);
       return;
     }
     combosDone.current++;
-    const clean = r.verdict.status === 'clean';
+    const status = r.verdict.status;
+    const clean = status === 'clean';
     const hasPunch = r.combo.some((t) => t.kind === 'punch');
-    if (hasPunch && r.verdict.status !== 'unclear') { ctx.metrics.addCombo(clean); roundCombos.current.total++; if (clean) roundCombos.current.clean++; }
+    if (hasPunch && status !== 'unclear') { ctx.metrics.addCombo(clean); roundCombos.current.total++; if (clean) roundCombos.current.clean++; }
+    const pace = fixed ? null : flow.record(b.noShow ? 'noShow' : status);
     if (clean) {
       redo.current = { combo: null, n: 0 };
-      const tm = b.timingMs();
-      showFb(tm !== null && tm < bcfg.current.beatMs * 0.2 ? 'On the beat!' : praise(), 'good');
-      if (Math.random() < 0.3) ctx.coach.say(praise(), 'normal');
+      coach.sfx.good();
+      const tm = b.timingMs(), word = praise();
+      showFb(tm !== null && tm < b.cfg.beatMs * 0.2 ? 'On the beat!' : word, 'good');
+      if (pace === 'up' && !steppedUp.current) { steppedUp.current = true; coach.say(vary('up', ['Good. Stepping it up.', 'Too easy. Bit more.']), 'normal'); }
+      else if (flow.streak > 0 && flow.streak % 5 === 0) coach.say(`${flow.streak} in a row!`, 'normal');
+      else if (rand() < (coach.verbosity === 'chatty' ? 0.5 : 0.25)) coach.say(word, 'normal', 'low');
+    } else if (status === 'unclear') {
+      redo.current = { combo: null, n: 0 };
+      showFb(r.verdict.reason ?? 'Didn’t catch that', 'accent');
+    } else if (b.noShow && flow.noShows > 1) {
+      // Nobody's punching: don't nag, wait for them.
+      redo.current = { combo: null, n: 0 };
+      showFb('Hands up when ready', 'accent', 2500);
+      if (flow.noShows % 2 === 0) coach.say(vary('idle', ['Take a breath. Hands up when you’re ready.', 'Whenever you’re ready.']), 'essential');
+      schedule(now, 2600);
+      return;
     } else {
       const reason = r.verdict.reason ?? 'not clean';
-      showFb(reason, 'bad', 1800);
+      const f = b.flaw && b.firstFlaw === r.verdict.reason ? b.flaw : null;
+      showFb((f && flawShort(f.code, f.hand, settings.stance)) ?? reason, 'bad', 2000);
       apiRef.current?.flag(reason);
       const tagged = attacks.find((a) => a.grade === 'tagged');
-      const say = tagged ? `${capital(reason)}. ${TELL_TEXT[tagged.tell].spoken}` : capital(reason);
-      if (redo.current.n < MAX_REDOS) { redo.current = { combo: r.combo, n: redo.current.n + 1 }; ctx.coach.say(say, 'essential'); }
-      else { redo.current = { combo: null, n: 0 }; ctx.coach.say(`${say}. Moving on.`, 'essential'); }
+      const why = f ? flawLine(f.code, f.base, f.hand, settings.stance) : `${capital(reason)}.`;
+      const say = tagged && coach.verbosity === 'chatty' ? `${why} ${TELL_TEXT[tagged.tell].spoken}` : why;
+      // The placement test measures you: every combo is a fresh one there.
+      const mayRedo = !closing.current && !(fixed && !cfg.combos);
+      if (mayRedo && redo.current.n < MAX_REDOS) {
+        const n = redo.current.n + 1;
+        redo.current = { combo: n === MAX_REDOS && !cfg.combos ? breakDown(b) : r.combo, n };
+        coach.say(say, 'essential');
+      } else {
+        const tried = redo.current.n > 0;
+        redo.current = { combo: null, n: 0 };
+        coach.say(pace === 'down' ? `${why} Let’s slow it down.` : tried ? `${why} Moving on.` : why, 'essential');
+      }
     }
-    nextCallAt.current = now + (redo.current.combo ? 1700 : 700) + Math.max(0, pRef.current.callIntervalMs - 2600) * 0.5;
+    schedule(now, redo.current.combo ? 700 : closing.current ? 250 : gap);
     if (cfg.fixedCombos && combosDone.current >= cfg.fixedCombos) { clock.current.phase = 'done'; setPhase('done'); finish({ gassed: false }); }
   };
 
   // Bot clock: resolve timing, start the next call, metronome.
   useInterval(() => {
     const now = performance.now();
-    if (paused.current || gassed || clock.current.phase !== 'round' || finished.current) return;
+    const dt = Math.min(200, now - (lastTick.current || now));
+    lastTick.current = now;
+    if (!live() || clock.current.phase !== 'round') return;
     const b = combo.current;
-    const head = apiRef.current?.tracker.head.offset() ?? null;
     if (b) {
+      // The call is still being spoken: the mitts wait for it.
+      const first = b.cues[0];
+      if (!b.started && kind.current === 'combo' && coach.talking && (first.kind === 'mitt' ? first.at - now < 360 : first.tellAt - now < 60)) b.delay(dt);
+      const head = apiRef.current?.tracker.head.offset() ?? null;
       for (const c of b.tick(now, head)) onCueResolved(c, now);
-      if (b.done) onComboDone(b, now);
+      if (b.done) { onComboDone(b, now); return; }
       // soft beat clicks while mitts are up
-      const beat = bcfg.current.beatMs;
-      const open = b.cues.find((c) => !c.grade);
-      if (open && open.kind === 'mitt') {
+      const open = b.current();
+      if (open?.kind === 'mitt') {
         for (const k of [2, 1]) {
-          const tk = open.at - k * beat;
-          if (now >= tk && lastBeat.current < tk) { lastBeat.current = tk; ctx.coach.sfx.beat(k === 1); }
+          const tk = open.at - k * b.cfg.beatMs;
+          if (now >= tk && now < tk + 200 && lastBeat.current < tk - 60) { lastBeat.current = now; coach.sfx.beat(k === 1); }
         }
       }
     } else if (now >= nextCallAt.current) call(now);
@@ -229,90 +289,102 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
     apiRef.current = api;
+    const inRound = clock.current.phase === 'round';
+    allowAutoPause(api, inRound && !gassedRef.current && ready.ok());
     const now = out.t;
     const dt = lastT.current ? Math.min(200, now - lastT.current) : 0;
     lastT.current = now;
-    if (paused.current || gassed || clock.current.phase !== 'round') return;
+    if (paused.current || gassedRef.current || finished.current) return;
+    if (!ready.ok() || clock.current.phase === 'ready') {
+      const ev = ready.feed(out);
+      if (ev === 'lost') clock.current.restartReady();
+      if (ev === 'found') nextCallAt.current = performance.now() + 1500;
+      return;
+    }
+    if (!inRound) return;
     ctx.metrics.addActive(dt);
-    if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false);
+    if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false, dt);
     if (out.guardDropped) { ctx.metrics.addGuardDrop(); api.flag('guard dropped'); }
     const b = combo.current;
     for (const ev of out.impacts) {
       const c = b?.onImpact(ev);
-      if (c) onCueResolved(c, now);
+      if (c) onCueResolved(c, now, ev);
     }
     for (const ev of out.punches) {
       ctx.metrics.addPunch(ev);
-      const c = b?.onFinal(ev);
-      if (c) { ctx.coach.sfx.bad(); showFb(c.reason ?? 'form', 'bad'); }
+      if (b?.onFinal(ev)) redraw(); // the chip turns red; the reason comes once, when the combo ends
     }
     if (out.head) b?.onHead(out.head);
   };
 
+  const onPause = (v: boolean) => {
+    paused.current = v;
+    if (v) return;
+    // Nothing that was in the air when you left counts against you.
+    setCombo(null);
+    ready.hold();
+    nextCallAt.current = performance.now() + 2500;
+    redraw();
+  };
+
   const onGassed = () => {
-    if (gassed || finished.current) return;
+    if (gassedRef.current || finished.current) return;
     const c = clock.current;
     const at = cfg.fixedCombos ? `${combosDone.current}/${cfg.fixedCombos} combos` : `round ${Math.max(1, c.round)}/${cfg.rounds}`;
     ctx.metrics.addGassed('pads', at);
     ctx.setIntensity(Math.max(0.6, ctx.intensity * 0.8));
-    setCombo(null);
-    setGassed(`Gassed at ${at}`);
+    gassedRef.current = true;
+    setCombo(null); scene.current.resting = true;
+    setGassed(`Stopped at ${at}`);
   };
 
   const afterRecovery = () => {
-    setGassed(null);
+    setGassed(null); gassedRef.current = false;
     const c = clock.current;
-    if (cfg.fixedCombos) { finish({ gassed: true }); return; }
-    if (c.phase === 'round') handleClock(c.endRoundNow());
-    if (c.round >= cfg.rounds - 1 || c.phase === 'done') { finish({ gassed: true }); return; }
-    c.setRounds(cfg.rounds - 1);
-    ctx.coach.say('Easier pace from here.', 'essential');
+    // One round comes off the plan; if that leaves nothing, you're done.
+    if (cfg.fixedCombos || c.phase === 'done' || c.cfg.rounds - c.round <= 1) { finish({ gassed: true }); return; }
+    c.setRounds(c.cfg.rounds - 1);
+    c.restNow(6);
+    setReport(null); setPhase(c.phase);
+    coach.say('Easier pace now. Hands up.', 'essential', 'urgent');
   };
 
   const c = clock.current;
   const b = combo.current;
-  const chips = b && kind.current === 'combo' ? b.cues : null;
+  const chips = phase === 'round' && b && kind.current === 'combo' ? b : null;
+  const holding = !ready.ok();
   return (
     <CameraStage
       boxing
-      thresholds={{ guardReturnMs: p.guardReturnMs }}
+      thresholds={thresholds}
       onOutput={onOutput}
       onGassed={onGassed}
-      onPauseChange={(v) => { paused.current = v; }}
+      onPauseChange={onPause}
       record={ctx.record ? { title: cfg.title ?? 'Pad work' } : null}
       apiRef={apiRef}
       background={<BotCanvas scene={scene} />}
     >
       <div className="hud">
-        <div className="hud-top">
-          <div className="pill">
-            <div className="lbl">{cfg.fixedCombos ? 'Assessment' : phase === 'rest' ? 'Rest' : `Round ${Math.max(1, c.round)}/${c.cfg.rounds}`}</div>
-            <div className="big num">{cfg.fixedCombos ? `${combosDone.current}/${cfg.fixedCombos}` : fmtTime(c.remainingSec)}</div>
-          </div>
-          {phase === 'round' && chips && (
-            <div className="combo-chips small-chips">
-              {chips.map((q, i) => (
-                <span key={i} className={`c ${q.kind === 'attack' ? 'def' : ''} ${chipClass(q, chips)}`}>{cueLabel(q)}</span>
-              ))}
-            </div>
-          )}
-          <div className="pill" style={{ textAlign: 'right' }}>
-            <div className="lbl">Clean combos</div>
-            <div className="big num">{ctx.metrics.m.combos.clean}<span className="muted" style={{ fontSize: '0.5em' }}>/{ctx.metrics.m.combos.total}</span></div>
-          </div>
-        </div>
+        {cfg.fixedCombos
+          ? <div className="s-top"><div><div className="s-lbl">Combo</div><Live className="s-clock" get={() => `${Math.min(combosDone.current + (phase === 'round' ? 1 : 0), cfg.fixedCombos!)}/${cfg.fixedCombos}`} /></div>
+              <div className="r"><div className="s-lbl">Clean</div><Live className="s-clock good" get={() => ctx.metrics.m.combos.clean} /></div></div>
+          : phase !== 'rest' && <TopBar label={`Round ${Math.max(1, c.round)}/${c.cfg.rounds}`} time={() => (c.phase === 'ready' ? cfg.roundSec : c.remainingSec)} warn={() => c.phase === 'round' && c.remainingSec <= 10}
+              statLabel={<>Punches</>} stat={() => Math.max(0, totalPunches(ctx.metrics.m) - totalPunches(roundSnap.current))} />}
         <div className="hud-mid">
-          {phase === 'ready' && <div className="huge xl" style={{ color: 'var(--accent)' }}>{Math.ceil(c.remainingSec)}</div>}
-          {phase === 'round' && feedback && <div className={`callout ${feedback.kind}`} style={{ position: 'absolute', bottom: '30vh', left: 0, right: 0 }}>{feedback.text}</div>}
-          {phase === 'rest' && report && (
-            <div className="glass-panel">
-              <div className="huge l" style={{ color: 'var(--good)' }}>{fmtTime(c.remainingSec)}</div>
-              <PunchReport m={report} title={`Round ${c.round} report`} />
+          {(phase === 'ready' || holding) && !gassed && <GetReady ready={ready} sec={phase === 'ready' ? () => c.remainingSec : undefined} />}
+          {phase === 'rest' && !holding && (
+            <div className="s-panel">
+              <Live className="s-count" get={() => fmtTime(c.remainingSec)} />
+              {report ? <PunchReport m={report} pads title={`Round ${c.round} of ${c.cfg.rounds} done`} /> : <div className="s-sub">Round {c.round + 1} next</div>}
             </div>
           )}
         </div>
       </div>
-      {gassed && <Recovery seconds={Math.round(60 / Math.max(0.6, ctx.intensity))} note={gassed} coach={ctx.coach} onDone={afterRecovery} />}
+      {phase === 'round' && !holding && <div className="s-low">
+        <Feedback fb={fb} />
+        {chips && <CallChips combo={chips.combo} states={chips.cues.map((q) => chipClass(q, chips.cues))} />}
+      </div>}
+      {gassed && <Recovery seconds={Math.round(60 / Math.max(0.6, ctx.intensity))} note={gassed} coach={coach} onDone={afterRecovery} />}
     </CameraStage>
   );
 }
@@ -323,5 +395,3 @@ function chipClass(q: Cue, all: Cue[]): string {
   if (q.grade === 'unclear') return 'unclear';
   return 'miss';
 }
-
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
