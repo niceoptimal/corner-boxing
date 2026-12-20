@@ -29,14 +29,25 @@ export function CounterView({ story, mode, height, onEnd }: { story: CounterStor
   const [run, setRun] = useState(0);
   const lines = mode === 'fixed' ? story.fixedLines : story.lines;
   const said = useRef(new Set<CounterPhase>());
-  useEffect(() => { said.current.clear(); setPhase(null); setEnded(false); setPlaying(true); }, [story, mode, run]);
-  useEffect(() => () => voice.cancel(), [story, mode]);
+  const toSay = useRef<CounterPhase[]>([]);
+  useEffect(() => { said.current.clear(); toSay.current = []; setPhase(null); setEnded(false); setPlaying(true); }, [story, mode, run]);
+  // The action is quicker than the talking: lines wait for each other, they never cut each other off.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!toSay.current.length || voice.busy) return;
+      voice.say(lines[toSay.current.shift()!], 'urgent');
+    }, 80);
+    return () => { clearInterval(id); voice.cancel(); };
+  }, [lines]);
   const onPhase = useCallback((p: CounterPhase) => {
     setPhase(p);
     if (said.current.has(p)) return; // loops aren't told twice
     said.current.add(p);
-    if (!muted) voice.say(lines[p], 'urgent');
-  }, [lines]);
+    if (muted) return;
+    // his defence is the one line you can do without if there's no time for it
+    if (p === 'opening') toSay.current = toSay.current.filter((x) => x !== 'defence');
+    toSay.current.push(p);
+  }, []);
   const end = useCallback(() => { setEnded(true); setPlaying(false); onEnd?.(); }, [onEnd]);
   const at = phase ? ORDER.indexOf(phase) : -1;
   return (
@@ -46,9 +57,9 @@ export function CounterView({ story, mode, height, onEnd }: { story: CounterStor
         {phase && <div key={phase} className={`mr-line ${phase === 'opening' ? (mode === 'fixed' ? 'good' : 'bad') : ''}`} aria-live="polite">{lines[phase]}</div>}
       </div>
       <div className="mr-ctl">
-        <button className="icon-btn" aria-label="From the start" onClick={() => setRun(run + 1)}><RotateCcw size={20} /></button>
+        <button className="icon-btn" aria-label="From the start" onClick={() => { voice.cancel(); setRun(run + 1); }}><RotateCcw size={20} /></button>
         <button className="play-btn" aria-label={playing ? 'Pause' : 'Play'} onClick={() => (ended ? setRun(run + 1) : setPlaying(!playing))}>{playing ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" />}</button>
-        <button className="icon-btn" aria-label={quiet ? 'Voice on' : 'Voice off'} onClick={() => { muted = !quiet; setQuiet(muted); if (muted) voice.cancel(); }}>{quiet ? <VolumeX size={20} /> : <Volume2 size={20} />}</button>
+        <button className="icon-btn" aria-label={quiet ? 'Voice on' : 'Voice off'} onClick={() => { muted = !quiet; setQuiet(muted); if (muted) { toSay.current = []; voice.cancel(); } }}>{quiet ? <VolumeX size={20} /> : <Volume2 size={20} />}</button>
         <SpeedPick speed={speed} onChange={setSpeed} />
       </div>
       {hasScene && <Seg label="View" value={view} options={[{ v: 'side', l: 'Side' }, { v: 'pov', l: 'Your eyes' }, { v: 'opponent', l: 'His eyes' }]} onChange={setView} />}
