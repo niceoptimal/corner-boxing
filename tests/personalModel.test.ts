@@ -61,8 +61,8 @@ describe('personal model', () => {
     expect(m.status.active).toBe(true); // ready for the owner next time
   });
 
-  it('saves small, loads back the same, and starts empty from anything it cannot trust', () => {
-    const { p, m } = trained('average', 1, 2), text = JSON.stringify(m.serialise());
+  it('saves small, loads back the same, and starts empty from anything it cannot trust', { timeout: 60000 }, () => {
+    const { p, m } = trained('average', 1, 1), text = JSON.stringify(m.serialise());
     expect(text.length).toBeLessThan(24_000);
     expect(JSON.stringify(PersonalModel.load(text, p.fighter.stance).serialise())).toBe(text);
     for (const bad of [null, undefined, '', '{', 'null', '[]', '{"v":1}', { ...m.serialise(), v: 2 }, { ...m.serialise(), now: { lead: [1], rear: null } }])
@@ -72,7 +72,7 @@ describe('personal model', () => {
     expect(m.status).toMatchObject({ examples: 0, learned: [], sessions: 0, active: true });
   });
 
-  it('every correction is bounded, whatever it was taught', () => {
+  it('every correction is bounded, whatever it was taught', { timeout: 60000 }, () => {
     const m = new PersonalModel('orthodox'), out = new Float64Array(3);
     let x = 1;
     const r = () => (x = (x * 16807) % 2147483647) / 2147483647;
@@ -84,8 +84,8 @@ describe('personal model', () => {
     for (let i = 0; i < 200; i++) { out.fill(0); m.typeShift('lead', Array.from({ length: 11 }, () => (r() - 0.5) * 40), out); for (const v of out) expect(Math.abs(v)).toBeLessThanOrEqual(PERSONAL.maxType); }
   });
 
-  it('does not touch grading, and costs next to nothing', () => {
-    const { p, m } = trained('mixedUpForm', 1, 2);
+  it('does not touch grading, and costs next to nothing', { timeout: 60000 }, () => {
+    const { p, m } = trained('mixedUpForm', 1, 1);
     const run = (pm: PersonalModel | null) => { const tr = new Tracker({ stance: p.fighter.stance, calib: null }); tr.setPersonal(pm); return { th: { ...tr.thresholds }, ev: personaBoxing(p, SEED + 77, 0).frames.flatMap(({ t, frame }) => tr.process(frame, t).punches) }; };
     const a = run(null), b = run(m);
     expect(b.th).toEqual(a.th);

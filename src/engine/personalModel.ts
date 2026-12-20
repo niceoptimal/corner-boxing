@@ -192,7 +192,7 @@ export class PersonalModel implements StrokeAdjuster {
   }
 
   // ----------------------------------------------------------------------------- learning ------
-  /** Between rounds (about 0.1 s of work, so not while anything is moving; nothing if there are no new labels). Small steps: the saved model is only replaced by endSession(). */
+  /** Between rounds (tens of ms of work, so not while anything is moving; nothing if there are no new labels). Small steps: the saved model is only replaced by endSession(). */
   endRound() {
     while (this.calls.length) this.resolve(this.calls.shift()!);
     this.events = [];
@@ -283,20 +283,27 @@ function soft(w: number[] | null, f: number[], p: number[], cap: number) {
 }
 const typeLoss = (w: number[] | null, e: Example, cap: number) => -Math.log(Math.max(0.01, soft(w, e.f, e.p, cap)[KIND[e.base]]));
 
+/** a punch prepared for fitting: normalised features + bias, the general model's log-odds, the answer */
+interface Row { z: Float64Array; lp: number[]; k: number; w: number }
+const row = (f: number[], p: number[], k: number, w: number): Row => ({ z: Float64Array.from({ length: D }, (_, i) => (i < N ? std(f, i) : 1)), lp: [1, 2, 3].map((i) => Math.log(Math.max(0.002, p[i]))), k, w });
+let refRows: Row[] | null = null;
+
 function fitType(train: Example[]): number[] {
-  const w = new Array(3 * D).fill(0), g = new Float64Array(3 * D);
-  const step = (f: number[], p: number[], k0: number, wt: number) => {
-    const q = soft(w, f, p, 9);
-    for (let k = 0; k < 3; k++) { const e = (q[k] - (k === k0 ? 1 : 0)) * wt; for (let i = 0; i < N; i++) g[k * D + i] += e * std(f, i); g[k * D + N] += e; }
-  };
+  // ordinary punches keep a small say, so the correction stays local to what this person does
+  refRows ??= REF_PUNCH.flatMap((g, k) => g.map((r) => row(r, REFP(r), k, 0.06)));
+  const rows = [...train.map((e) => row(e.f, e.p, KIND[e.base], e.w)), ...refRows];
+  const w = new Float64Array(3 * D), g = new Float64Array(3 * D), q = [0, 0, 0];
   for (let it = 0; it < 120; it++) {
     g.fill(0);
-    for (const e of train) step(e.f, e.p, KIND[e.base], e.w);
-    // ordinary punches keep a small say, so the correction stays local to what this person does
-    for (let k = 0; k < 3; k++) for (const r of REF_PUNCH[k]) step(r, REFP(r), k, 0.06);
+    for (const { z, lp, k: right, w: wt } of rows) {
+      let m = -Infinity, t = 0;
+      for (let k = 0; k < 3; k++) { let s = 0; for (let i = 0; i < D; i++) s += w[k * D + i] * z[i]; q[k] = lp[k] + s; if (q[k] > m) m = q[k]; }
+      for (let k = 0; k < 3; k++) t += q[k] = Math.exp(q[k] - m);
+      for (let k = 0; k < 3; k++) { const e = (q[k] / t - (k === right ? 1 : 0)) * wt; for (let i = 0; i < D; i++) g[k * D + i] += e * z[i]; }
+    }
     for (let i = 0; i < w.length; i++) w[i] -= 0.02 * (g[i] + PERSONAL.l2 * w[i]);
   }
-  return round(w, 1000);
+  return round(Array.from(w), 1000);
 }
 const REFP = (() => { const m = new Map<number[], number[]>(); return (r: number[]) => { let p = m.get(r); if (!p) m.set(r, (p = r.slice(N))); return p; }; })();
 function refMistakes(w: number[] | null, cap: number) {
