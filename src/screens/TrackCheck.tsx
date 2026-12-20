@@ -2,7 +2,7 @@
 // the tracker reads YOU in THIS spot (light, distance, phone angle), and can export the session
 // (pose landmarks only, never video) so the detector can be tuned on real punches.
 import { useMemo, useRef, useState } from 'react';
-import { Activity, Gauge, Send, RotateCcw, Check, X, Minus } from 'lucide-react';
+import { Check, Lightbulb, Minus, RotateCcw, Send, X } from 'lucide-react';
 import { useStore } from '../app/store';
 import { CameraStage } from '../session/CameraStage';
 import { StartGate } from '../session/StartGate';
@@ -12,28 +12,42 @@ import { rng } from '../engine/combos';
 import { PUNCH_LABELS, PUNCH_NAME, PUNCH_NUMBER } from '../engine/punchDetector';
 import type { TrackerOutput } from '../engine/tracker';
 import type { PoseFrame, PunchEvent } from '../engine/types';
-import { Page } from '../ui/components';
+import { CountUp, Page, Stat } from '../ui/components';
+import { toast } from '../ui/sheet';
+import { setKV } from '../data/db';
+import { useCoachData } from '../data/coachData';
+import { distance } from '../data/settings';
+import { Live } from './Live';
 import { shareText } from '../lib/shareFile';
 import { haptic } from '../lib/native';
 
-interface Result { score: CheckScore; fps: number; delegate: string; fixture: string }
+interface Result { before: number | null; score: CheckScore; fps: number; delegate: string; fixture: string }
 
 export function TrackCheck() {
-  const { back } = useStore();
+  const { back, settings } = useStore();
+  const { lastCheck } = useCoachData();
+  const before = useRef(lastCheck?.score ?? null);
   const [result, setResult] = useState<Result | null>(null);
   const [run, setRun] = useState(0);
+  const done = (r: Omit<Result, 'before'>) => {
+    setResult({ ...r, before: before.current });
+    before.current = r.score.score;
+    setKV('lastCheck', { score: r.score.score, date: Date.now() }).catch(() => {});
+  };
   if (result) return <CheckResult r={result} onAgain={() => { setResult(null); setRun((n) => n + 1); }} />;
   return (
-    <StartGate key={run} title="Tracking check" sub="Stand where you train. I’ll call 18 punches — throw each one once, back to guard. About a minute." onCancel={back}>
-      <CheckRunner onDone={setResult} onCancel={back} />
-    </StartGate>
+    <Live key={run} what="check" onLeave={back}>
+      <StartGate title="Tracking check" sub={`Stand where you train, about ${distance(2.5, settings.units)} from the phone. The coach calls 18 punches. Throw each one once, then back to guard. About a minute.`} onCancel={back}>
+        <CheckRunner onDone={done} onCancel={back} />
+      </StartGate>
+    </Live>
   );
 }
 
 const SETTLE_MS = 4000;
 const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
-function CheckRunner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: () => void }) {
+function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>) => void; onCancel: () => void }) {
   const { settings, calib } = useStore();
   const coach = useRef(new Coach(settings.verbosity)).current;
   const calls = useRef<Call[] | null>(null);
@@ -105,7 +119,7 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Result) => void; onCanc
     <CameraStage boxing gassedButton={false} onOutput={onOutput} onRaw={onRaw}>
       <div className="hud">
         <div className="hud-top">
-          <button className="btn ghost" onClick={onCancel}>‹ Stop</button>
+          <button className="btn small-btn" onClick={onCancel}>Stop</button>
           <div className="pill"><div className="lbl">Call</div><div className="big">{Math.max(0, ui.idx + 1)}/{cs?.length ?? 18}</div></div>
         </div>
         <div className="hud-mid">
@@ -115,68 +129,59 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Result) => void; onCanc
             <div className="eyebrow accent" style={{ fontSize: 14 }}>Throw</div>
             <div className={`callout ${ui.last === 'hit' ? 'good' : ui.last === 'wrong' || ui.last === 'miss' ? 'bad' : ''}`}>{PUNCH_NUMBER[cur.base]} · {PUNCH_NAME[cur.base]}</div>
             <div className="check-mark">{ui.last === 'hit' ? <Check size={56} /> : ui.last === 'wrong' ? <Minus size={56} /> : ui.last === 'miss' ? <X size={56} /> : null}</div>
+            <div className="check-say" role="status">{ui.last === 'wrong' ? 'Seen as another punch' : ui.last === 'miss' ? 'Not seen' : ''}</div>
           </>)}
         </div>
-        <div className="hud-bot"><span className="muted small">Pose landmarks only are kept for the report — no video.</span></div>
+        <div className="hud-bot"><span className="muted small">Only your joint positions are kept, never video.</span></div>
       </div>
     </CameraStage>
   );
 }
 
 function CheckResult({ r, onAgain }: { r: Result; onAgain: () => void }) {
-  const { back } = useStore();
+  const { settings, calib, go } = useStore();
   const { score: s } = r;
   const n = s.calls.length;
-  const grade = s.score >= 90 ? 'Locked in' : s.score >= 75 ? 'Good' : s.score >= 55 ? 'Patchy' : 'Struggling';
+  const grade = s.score >= 90 ? 'Reads you very well here' : s.score >= 75 ? 'Reads you well here' : s.score >= 55 ? 'Misses some of your punches' : 'Struggles to read you here';
   const tips: string[] = [];
-  if (r.fps && r.fps < 20) tips.push(`Tracking ran at ${r.fps.toFixed(0)} fps — close other apps; if it stays low, switch the model to Lite in Settings.`);
-  if (r.delegate === 'CPU') tips.push('Tracking is running on the CPU, not the graphics chip — it will be slower on this device.');
+  if (!calib || calib.stance !== settings.stance) tips.push('You haven’t calibrated for this stance yet. Do that first.');
+  if (r.fps && r.fps < 20) tips.push(`Tracking ran at ${r.fps.toFixed(0)} frames a second, which is slow. Close other apps${settings.model === 'full' ? ' and switch the tracking model to Fast in Settings' : ''}.`);
   const missed = PUNCH_LABELS.filter((p) => s.perType[p].counted < s.perType[p].calls);
-  if (missed.length) tips.push(`Missed most: ${missed.map((p) => PUNCH_NAME[p]).join(', ')}. Turn slightly side-on to the phone and make sure both elbows stay in shot.`);
-  if (s.falsePunches > 1) tips.push(`${s.falsePunches} punches were read that you didn’t throw — keep the guard still between calls, or move the phone a little further back.`);
-  if (!tips.length) tips.push('Nothing to fix — this spot works well.');
+  const mixed = PUNCH_LABELS.filter((p) => s.perType[p].counted > s.perType[p].hits);
+  if (missed.length) tips.push(`Missed: ${missed.map((p) => PUNCH_NAME[p]).join(', ')}. Turn slightly side-on to the phone and keep both elbows in view.`);
+  if (mixed.length) tips.push(`Seen, but taken for another punch: ${mixed.map((p) => PUNCH_NAME[p]).join(', ')}. Throw them fully and come back to guard in between.`);
+  if (s.falsePunches > 1) tips.push(`${s.falsePunches} extra punches were counted that nobody called. Keep your guard still between calls, or move the phone back a little.`);
+  if (!tips.length) tips.push('Nothing to fix. This spot works.');
+  const diff = r.before === null ? null : s.score - r.before;
+  const send = async () => {
+    try { if (await shareText(r.fixture, `corner-trackcheck-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`) === 'saved') toast('Saved to your downloads', 'good'); }
+    catch { toast('Couldn’t share it. Try again.', 'bad'); }
+  };
   return (
-    <Page title="Tracking check" onBack={back}>
-      <div className="card summary-hero">
-        <div className="eyebrow accent">{grade}</div>
-        <div className="huge l" style={{ textShadow: 'none' }}>{s.score}</div>
-        <div className="muted">out of 100</div>
-      </div>
-      <div className="card kpis">
-        <div className="stat"><span className="v">{s.counted}/{n}</span><span className="k">counted</span></div>
-        <div className="stat"><span className="v">{s.hits}/{n}</span><span className="k">right type</span></div>
-        <div className="stat"><span className="v">{s.falsePunches}</span><span className="k">false</span></div>
-      </div>
-      <div className="card">
-        <div className="eyebrow" style={{ marginBottom: 10 }}>By punch</div>
+    <Page title="Tracking check" footer={<button className="btn primary big block" onClick={onAgain}><RotateCcw size={18} /> Run again</button>}>
+      <div className="level-hero"><span className="n"><CountUp value={s.score} /></span><span className="muted">out of 100</span></div>
+      <p className="lead center">{grade}.{diff !== null && <span className="muted"> {diff === 0 ? 'Same as last time.' : `${Math.abs(diff)} ${diff > 0 ? 'better' : 'worse'} than last time.`}</span>}</p>
+      <div className="card kpis three"><Stat v={`${s.counted}/${n}`} k="Seen" /><Stat v={`${s.hits}/${n}`} k="Right punch" /><Stat v={s.falsePunches} k="Extra" /></div>
+      <section className="card sec plain"><h3 className="sec-h"><Lightbulb size={16} /> What to change</h3><ul>{tips.map((t, i) => <li key={i}>{t}</li>)}</ul>{(!calib || calib.stance !== settings.stance) && <button className="btn block" style={{ marginTop: 14 }} onClick={() => go({ name: 'calibrate' })}>Calibrate now</button>}</section>
+      <section className="card">
+        <h3 className="sec-h">By punch</h3>
         {PUNCH_LABELS.map((p) => {
           const t = s.perType[p];
           return (
             <div key={p} className="check-row">
               <span className="num">{PUNCH_NUMBER[p]}</span>
               <span className="name">{PUNCH_NAME[p]}</span>
-              <span className="dots">{Array.from({ length: t.calls }, (_, i) => <i key={i} className={i < t.hits ? 'hit' : i < t.counted ? 'part' : 'miss'} />)}</span>
+              <span className="dots" role="img" aria-label={`${t.hits} right, ${t.counted - t.hits} wrong punch, ${t.calls - t.counted} missed`}>{Array.from({ length: t.calls }, (_, i) => i < t.hits ? <i key={i} className="hit"><Check size={13} strokeWidth={3.5} /></i> : i < t.counted ? <i key={i} className="part"><Minus size={13} strokeWidth={3.5} /></i> : <i key={i} className="miss"><X size={13} strokeWidth={3.5} /></i>)}</span>
             </div>
           );
         })}
-        <div className="muted small" style={{ marginTop: 8 }}>Green: read right · amber: counted, wrong type · red: missed</div>
-      </div>
-      <div className="card">
-        <div className="eyebrow" style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}><Gauge size={14} /> Tracking</div>
-        <div className="row" style={{ gap: 18 }}>
-          <span><b>{r.fps ? r.fps.toFixed(0) : '–'}</b> <span className="muted small">fps</span></span>
-          <span><b>{r.delegate}</b> <span className="muted small">processor</span></span>
-        </div>
-      </div>
-      <div className="card">
-        <div className="eyebrow" style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}><Activity size={14} /> What to change</div>
-        {tips.map((t, i) => <p key={i} style={{ margin: '6px 0' }}>{t}</p>)}
-      </div>
-      <div className="sticky-cta">
-        <button className="btn block" onClick={() => shareText(r.fixture, `corner-trackcheck-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`)}><Send size={18} /> Send recording</button>
-        <button className="btn primary block" onClick={onAgain}><RotateCcw size={18} /> Run again</button>
-      </div>
-      <p className="muted small" style={{ textAlign: 'center' }}>“Send recording” shares the pose landmarks (no video) so the punch detector can be tuned on your real punches.</p>
+        <div className="small muted" style={{ marginTop: 12 }}><Check size={13} strokeWidth={3} /> right, <Minus size={13} strokeWidth={3} /> taken for another punch, <X size={13} strokeWidth={3} /> missed.{r.fps ? ` Ran at ${r.fps.toFixed(0)} frames a second${r.delegate === 'CPU' ? ' without the graphics chip, so slower than it could be' : ''}.` : ''}</div>
+      </section>
+      <section className="card">
+        <b>Help improve the tracking</b>
+        <p className="small muted" style={{ margin: '4px 0 12px' }}>Share the joint positions from this check, never video, with whoever works on the app. You choose where it goes.</p>
+        <button className="btn block" onClick={send}><Send size={18} /> Share this check</button>
+      </section>
     </Page>
   );
 }

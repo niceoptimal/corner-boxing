@@ -1,14 +1,16 @@
 // End-of-session summary.
-import { ArrowDownRight, ArrowUpRight, CheckCircle2, Clock, Dumbbell, NotebookPen, Repeat, Trophy } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, CheckCircle2, Clock, Dumbbell, Flag, NotebookPen, Repeat, Target, Trophy } from 'lucide-react';
 import type { SessionMetrics } from '../engine/metrics';
 import { PUNCH_NAME } from '../engine/punchDetector';
 import { avgGuardReturn, cleanPct, overallCleanPct, punchRate, totalPunches } from '../engine/metrics';
+import { nextFocus } from '../engine/skillModel';
 import { EXERCISES, type ExerciseId } from '../engine/repCounters';
 import type { PunchBase } from '../engine/types';
 import { Stat, fmtTime, pct } from '../ui/components';
+import './session.css';
 
-export function Summary({ title, metrics, durationSec, notes, levelBefore, levelAfter, onClose }: {
-  title: string; metrics: SessionMetrics; durationSec: number; notes: string[]; levelBefore?: number; levelAfter?: number; onClose: () => void;
+export function Summary({ title, metrics, durationSec, notes, levelBefore, levelAfter, early = false, saved = true, onClose }: {
+  title: string; metrics: SessionMetrics; durationSec: number; notes: string[]; levelBefore?: number; levelAfter?: number; /** ended before the plan was done */ early?: boolean; /** false = too short to keep */ saved?: boolean; onClose: () => void;
 }) {
   const reps = Object.entries(metrics.reps) as [ExerciseId, { clean: number; flawed: number; unclear: number }][];
   const types = (Object.keys(metrics.punches) as PunchBase[]).filter((k) => metrics.punches[k].total > 0);
@@ -16,23 +18,38 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
     .sort((a, b) => (cleanPct(metrics.punches[b]) ?? 0) - (cleanPct(metrics.punches[a]) ?? 0));
   const tp = totalPunches(metrics), clean = overallCleanPct(metrics), ret = avgGuardReturn(metrics), rate = punchRate(metrics);
   const lvlUp = levelAfter !== undefined && levelBefore !== undefined ? Math.sign(Math.round((levelAfter - levelBefore) * 10)) : null;
+  const focus = nextFocus(metrics);
+  const repN = reps.reduce((a, [, r]) => a + r.clean, 0);
+  const empty = tp === 0 && repN === 0 && metrics.plankSec < 1 && metrics.head.called === 0;
+  const headline = early ? (empty ? 'Stopped early' : 'Ended early, still counts') : 'Session complete';
+  const good = bestThing(metrics);
   return (
     <div className="page">
       <div className="page-inner" style={{ paddingTop: 'calc(var(--sat) + 28px)' }}>
         <div className="summary-hero">
-          <span className="trophy"><Trophy size={30} /></span>
-          <div className="eyebrow accent">Session complete</div>
+          <span className="trophy">{early ? <Flag size={30} /> : <Trophy size={30} />}</span>
+          <div className="eyebrow accent">{headline}</div>
           <div className="lesson-title" style={{ margin: '6px 0 12px' }}>{title}</div>
           <div className="row wrap" style={{ justifyContent: 'center', gap: 6 }}>
             <span className="chip"><Clock size={12} /> {fmtTime(durationSec)}</span>
             {metrics.rounds > 0 && <span className="chip"><Repeat size={12} /> {metrics.rounds} round{metrics.rounds === 1 ? '' : 's'}</span>}
-            {lvlUp !== null && <span className={`chip ${lvlUp > 0 ? 'good' : lvlUp < 0 ? 'bad' : ''}`}>{lvlUp > 0 ? <ArrowUpRight size={12} /> : lvlUp < 0 ? <ArrowDownRight size={12} /> : null} Level {levelBefore!.toFixed(1)} → {levelAfter!.toFixed(1)}</span>}
+            {lvlUp !== null && <span className={`chip ${lvlUp > 0 ? 'good' : ''}`}>{lvlUp > 0 ? <ArrowUpRight size={12} /> : lvlUp < 0 ? <ArrowDownRight size={12} /> : null} Level {lvlUp ? `${levelBefore!.toFixed(1)} → ` : ''}{levelAfter!.toFixed(1)}</span>}
           </div>
+          {good && <p style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 600 }}>{good}</p>}
+          {!saved && <p className="small muted" style={{ margin: '12px 0 0' }}>Not enough recorded to save, so your history and level stay as they were.</p>}
         </div>
+
+        {!empty && (
+          <div className="card s-focus">
+            <div className="eyebrow accent row" style={{ gap: 6 }}><Target size={14} /> Next time</div>
+            <h3>{focus.title}</h3>
+            <p>{focus.detail}</p>
+          </div>
+        )}
 
         {tp > 0 && (
           <>
-            <div className="card big-stats">
+            <div className="card big-stats" style={{ marginTop: 10 }}>
               <div className="hero-stat"><div className="v num">{tp}</div><div className="k">punches</div></div>
               <div className="hero-stat accent"><div className="v num">{pct(clean)}</div><div className="k">clean</div></div>
             </div>
@@ -55,10 +72,10 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
               })}
               {metrics.unclearPunches > 0 && <div className="small muted" style={{ marginTop: 8 }}>{metrics.unclearPunches} punch{metrics.unclearPunches > 1 ? 'es' : ''} too unclear to judge.</div>}
             </div>
-            {best.length > 1 && (
+            {best.length > 1 && (cleanPct(metrics.punches[best[0]]) ?? 0) - (cleanPct(metrics.punches[best[best.length - 1]]) ?? 0) >= 0.1 && (
               <div className="grid2" style={{ marginTop: 10 }}>
                 <div className="card tight"><div className="eyebrow" style={{ color: 'var(--good)' }}>Best</div><div style={{ fontWeight: 700, marginTop: 4, textTransform: 'capitalize' }}>{PUNCH_NAME[best[0]]}</div><div className="small muted">{pct(cleanPct(metrics.punches[best[0]]))} clean</div></div>
-                <div className="card tight"><div className="eyebrow" style={{ color: 'var(--warn)' }}>Needs work</div><div style={{ fontWeight: 700, marginTop: 4, textTransform: 'capitalize' }}>{PUNCH_NAME[best[best.length - 1]]}</div><div className="small muted">{pct(cleanPct(metrics.punches[best[best.length - 1]]))} clean</div></div>
+                <div className="card tight"><div className="eyebrow" style={{ color: 'var(--warn)' }}>Least clean</div><div style={{ fontWeight: 700, marginTop: 4, textTransform: 'capitalize' }}>{PUNCH_NAME[best[best.length - 1]]}</div><div className="small muted">{pct(cleanPct(metrics.punches[best[best.length - 1]]))} clean</div></div>
               </div>
             )}
           </>
@@ -67,8 +84,13 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
         {(reps.length > 0 || metrics.plankSec > 0) && (
           <div className="card" style={{ marginTop: 10 }}>
             <div className="eyebrow row" style={{ marginBottom: 6, gap: 6 }}><Dumbbell size={14} /> Conditioning</div>
-            {reps.map(([id, r]) => <div key={id} className="history-row"><b className="grow" style={{ fontWeight: 600 }}>{EXERCISES[id].name}</b><span className="chip good">{r.clean} clean</span>{r.flawed > 0 && <span className="chip bad">{r.flawed} redone</span>}</div>)}
+            {reps.map(([id, r]) => <div key={id} className="history-row"><b className="grow" style={{ fontWeight: 600 }}>{EXERCISES[id].name}</b><span className="chip good">{r.clean} {id === 'jumpRope' ? 'jumps' : 'clean'}</span>{r.flawed > 0 && <span className="chip bad">{r.flawed} redone</span>}</div>)}
             {metrics.plankSec > 0 && <div className="history-row"><b className="grow" style={{ fontWeight: 600 }}>Plank</b><span className="chip good">{Math.round(metrics.plankSec)} s</span></div>}
+          </div>
+        )}
+        {metrics.head.called > 0 && (
+          <div className="card" style={{ marginTop: 10 }}>
+            <div className="history-row"><b className="grow" style={{ fontWeight: 600 }}>Punches dodged</b><span className="chip good">{metrics.head.success} of {metrics.head.called}</span></div>
           </div>
         )}
         {notes.length > 0 && (
@@ -81,4 +103,17 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
       </div>
     </div>
   );
+}
+
+/** One true, specific good thing, or nothing. */
+function bestThing(m: SessionMetrics): string | null {
+  const clean = overallCleanPct(m), ret = avgGuardReturn(m), tp = totalPunches(m), min = m.activeMs / 60_000;
+  if (clean !== null && tp >= 30 && clean >= 0.85) return `${pct(clean)} of your punches were clean. That’s sharp.`;
+  if (m.combos.total >= 8 && m.combos.clean / m.combos.total >= 0.75) return `${m.combos.clean} of ${m.combos.total} combos clean. Good timing.`;
+  if (min >= 2 && m.guardDrops === 0 && tp >= 20) return 'Your guard never dropped. That wins rounds.';
+  if (ret !== null && m.guardReturnN >= 20 && ret < 400) return `Hands back home in ${(ret / 1000).toFixed(2)} s. Quick.`;
+  if (m.head.called >= 5 && m.head.success / m.head.called >= 0.8) return `You made him miss ${m.head.success} of ${m.head.called} times.`;
+  if (m.gassed.length) return 'You found your limit and eased off in time. That’s smart training.';
+  if (tp >= 100) return `${tp} punches thrown. That’s real work.`;
+  return null;
 }

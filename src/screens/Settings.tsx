@@ -1,60 +1,119 @@
-import { useRef, useState } from 'react';
-import { useStore } from '../app/store';
-import { download, exportAll, importAll, resetAll } from '../data/backup';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { ChevronRight, Download, Upload } from 'lucide-react';
+import { useStore, type Route } from '../app/store';
+import { useCoachData } from '../data/coachData';
+import { db } from '../data/db';
+import { exportAll, parseBackup, resetAll, restoreBackup, type Backup } from '../data/backup';
+import { shareBlob } from '../lib/shareFile';
 import { voice } from '../lib/speech';
-import { Page, Seg, Toggle, useToast } from '../ui/components';
+import { Page, Row, Seg, Toggle, fmtDate, plural } from '../ui/components';
+import { askSheet, toast } from '../ui/sheet';
+
+const LENGTHS = [30, 35, 40, 45] as const;
+
+function Link({ label, hint, to, value }: { label: string; hint?: string; to: Route; value?: string }) {
+  const { go } = useStore();
+  return <button className="setting link" onClick={() => go(to)}><span className="label"><b>{label}</b>{hint && <span>{hint}</span>}</span>{value && <span className="muted small nowrap">{value}</span>}<ChevronRight size={18} className="chev" /></button>;
+}
 
 export function Settings() {
-  const { settings: s, updateSettings: u, go, calib } = useStore();
-  const [taps, setTaps] = useState(0);
+  const { settings: s, updateSettings: u, calib } = useStore();
+  const d = useCoachData();
+  const taps = useRef(0);
   const [videos, setVideos] = useState(false);
+  const [recs, setRecs] = useState<{ n: number; size: number } | null>(null);
+  const [busy, setBusy] = useState<'export' | 'import' | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [toast, show] = useToast();
+  useEffect(() => {
+    let on = true, n = 0, size = 0;
+    db.recordings.each((r) => { n++; size += r.size; }).then(() => { if (on) setRecs({ n, size }); }, () => {});
+    return () => { on = false; };
+  }, []);
+  const sample = () => voice.say(s.callStyle === 'names' ? 'Jab, cross, lead hook!' : 'One, two, three!', 'urgent');
+
+  const doExport = async () => {
+    setBusy('export');
+    try {
+      const r = await shareBlob(await exportAll(videos && !!recs?.n), `corner-backup-${new Date().toISOString().slice(0, 10)}.json`);
+      if (r !== 'cancelled') toast(r === 'saved' ? 'Backup saved to your downloads' : 'Backup ready', 'good');
+    } catch (e) { console.error(e); toast(videos ? 'Couldn’t make the backup. Try it without videos.' : 'Couldn’t make the backup. Try again.', 'bad'); }
+    setBusy(null);
+  };
+
+  const doImport = async (f: File) => {
+    setBusy('import');
+    try {
+      let b: Backup;
+      try { b = parseBackup(await f.text()); } catch (e) { toast((e as Error).message, 'bad'); return; }
+      const what = [plural(b.sessions.length, 'session'), ...(b.recordings.length ? [plural(b.recordings.length, 'recording')] : [])].join(' and ');
+      const mode = await askSheet({
+        title: 'Restore this backup?',
+        body: <><p>{b.exportedAt ? `Made ${fmtDate(b.exportedAt)}. ` : ''}Contains {what}.{b.skipped ? ` ${plural(b.skipped, 'damaged entry', 'damaged entries')} will be left out.` : ''}</p>
+          <p className="muted"><b>Add</b> keeps everything here and brings in what’s missing. <b>Replace</b> deletes what’s on this phone first.</p></>,
+        actions: [{ value: 'merge', label: 'Add to this phone' }, { value: 'replace', label: 'Replace everything', tone: 'danger' }],
+      });
+      if (!mode) return;
+      const r = await restoreBackup(b, mode);
+      toast(mode === 'merge' && !r.sessions && !r.recordings ? 'Nothing new in that backup' : `Restored ${plural(r.sessions, 'session')}${r.recordings ? ` and ${plural(r.recordings, 'recording')}` : ''}`, 'good');
+      // Settings and calibration are read at start-up.
+      setTimeout(() => location.reload(), 1400);
+    } catch (e) { console.error(e); toast('Couldn’t restore it. Nothing on this phone was changed.', 'bad'); } finally { setBusy(null); }
+  };
+
+  const reset = async () => {
+    const a = await askSheet({ title: 'Delete everything?', body: <p>This erases {plural(d.sessions.length, 'session')}{recs?.n ? `, ${plural(recs.n, 'recording')}` : ''}, your calibration, lessons and settings. There is no copy anywhere else.</p>, actions: [{ value: 'export', label: 'Save a backup first', tone: 'plain' }, { value: 'go', label: 'Continue', tone: 'danger' }] });
+    if (a === 'export') { doExport(); return; }
+    if (a !== 'go') return;
+    const b = await askSheet({ title: 'Last check', body: <p>Your training history will be gone for good.</p>, actions: [{ value: 'yes', label: 'Delete everything', tone: 'danger' }], cancel: 'Keep my data' });
+    if (!b) return;
+    try { await resetAll(); location.reload(); } catch { toast('Couldn’t delete the data. Try again.', 'bad'); }
+  };
+
   return (
     <Page title="Settings">
-      <h2>Boxer</h2>
+      <h2>You</h2>
       <div className="card">
-        <div className="setting"><div className="label"><b>Stance</b><span>Lead hand / foot</span></div>
-          <Seg value={s.stance} options={[{ v: 'orthodox', l: 'Orthodox' }, { v: 'southpaw', l: 'Southpaw' }]} onChange={(v) => { u({ stance: v }); if (calib && calib.stance !== v) show('Recalibrate for the new stance'); }} /></div>
-        <div className="setting"><div className="label"><b>Calibration</b><span>{calib ? `Done ${new Date(calib.createdAt).toLocaleDateString()}` : 'Not calibrated'}</span></div><button className="btn" onClick={() => go({ name: 'calibrate' })}>Recalibrate</button></div>
-        <div className="setting"><div className="label"><b>Tracking check</b><span>18 called punches: see how well it reads you here</span></div><button className="btn" onClick={() => go({ name: 'trackcheck' })}>Run</button></div>
-        <div className="setting"><div className="label"><b>Placement assessment</b><span>Sets level and skips lessons you own</span></div><button className="btn" onClick={() => go({ name: 'onboarding' })}>Run</button></div>
+        <Row stack label="Stance" hint={s.stance === 'orthodox' ? 'Left foot forward, right hand is the power hand' : 'Right foot forward, left hand is the power hand'}>
+          <Seg label="Stance" value={s.stance} options={[{ v: 'orthodox', l: 'Orthodox' }, { v: 'southpaw', l: 'Southpaw' }]} onChange={(v) => { u({ stance: v }); if (calib && calib.stance !== v) toast('Calibrate again for your new stance'); }} /></Row>
+        <Row stack label="Weekly goal" hint="Sessions per week"><Seg label="Weekly goal" value={s.weeklyGoal} options={[1, 2, 3, 4, 5, 6, 7].map((n) => ({ v: n, l: String(n) }))} onChange={(v) => u({ weeklyGoal: v })} /></Row>
+        <Row stack label="Workout length"><Seg label="Workout length" value={s.sessionMinutes} options={LENGTHS.map((m) => ({ v: m, l: `${m} min` }))} onChange={(v) => u({ sessionMinutes: v })} /></Row>
       </div>
+
       <h2>Coach</h2>
       <div className="card">
-        <div className="setting"><div className="label"><b>Voice</b></div><Toggle on={s.voice} onChange={(v) => u({ voice: v })} /></div>
-        <div className="setting"><div className="label"><b>Voice speed</b><span>{s.voiceRate.toFixed(2)}×</span></div><input type="range" min={0.8} max={1.6} step={0.05} value={s.voiceRate} onChange={(e) => u({ voiceRate: +e.target.value })} onPointerUp={() => voice.say('Jab, cross, hook!', 'urgent')} /></div>
-        <div className="setting"><div className="label"><b>Callouts</b><span>How much the coach talks</span></div>
-          <Seg value={s.verbosity} options={[{ v: 'minimal', l: 'Minimal' }, { v: 'normal', l: 'Normal' }, { v: 'chatty', l: 'Chatty' }]} onChange={(v) => u({ verbosity: v })} /></div>
-        <div className="setting"><div className="label"><b>Combo calls</b></div><Seg value={s.callStyle} options={[{ v: 'numbers', l: '1-2-3' }, { v: 'names', l: 'Names' }]} onChange={(v) => u({ callStyle: v })} /></div>
-        <div className="setting"><div className="label"><b>Sound effects</b><span>Bell, ticks, pad pops</span></div><Toggle on={s.sfx} onChange={(v) => u({ sfx: v })} /></div>
+        <Row label="Voice" hint={s.voice ? undefined : 'You’ll only see the calls on screen'}><Toggle label="Voice" on={s.voice} onChange={(v) => u({ voice: v })} /></Row>
+        {s.voice && (<>
+          <Row stack label="Voice speed" hint={`${s.voiceRate.toFixed(2)}×. Let go to hear it`}><input type="range" aria-label="Voice speed" min={0.8} max={1.6} step={0.05} value={s.voiceRate} style={{ '--p': `${((s.voiceRate - 0.8) / 0.8) * 100}%` } as CSSProperties} onChange={(e) => u({ voiceRate: +e.target.value })} onPointerUp={sample} onKeyUp={sample} /></Row>
+          <Row stack label="How much the coach talks" hint={{ minimal: 'Calls and safety only', normal: 'Calls, counts and corrections', chatty: 'All that, plus encouragement' }[s.verbosity]}>
+            <Seg label="How much the coach talks" value={s.verbosity} options={[{ v: 'minimal', l: 'Little' }, { v: 'normal', l: 'Normal' }, { v: 'chatty', l: 'A lot' }]} onChange={(v) => u({ verbosity: v })} /></Row>
+        </>)}
+        <Row stack label="Punch calls" hint={s.callStyle === 'numbers' ? '“One, two, three!”' : '“Jab, cross, lead hook!”'}><Seg label="Punch calls" value={s.callStyle} options={[{ v: 'numbers', l: 'Numbers' }, { v: 'names', l: 'Names' }]} onChange={(v) => u({ callStyle: v })} /></Row>
+        <Row label="Sound effects" hint="Bell, ticks, mitt pops"><Toggle label="Sound effects" on={s.sfx} onChange={(v) => u({ sfx: v })} /></Row>
       </div>
-      <h2>Tracking</h2>
+
+      <h2>Camera tracking</h2>
       <div className="card">
-        <div className="setting"><div className="label"><b>Skeleton overlay</b><span>Green = good, red = the part that’s wrong</span></div><Toggle on={s.overlay} onChange={(v) => u({ overlay: v })} /></div>
-        <div className="setting"><div className="label"><b>Model</b><span>Lite is fastest; Full is more accurate but slower</span></div><Seg value={s.model} options={[{ v: 'lite', l: 'Lite' }, { v: 'full', l: 'Full' }]} onChange={(v) => u({ model: v })} /></div>
-        <div className="setting"><div className="label"><b>Units</b></div><Seg value={s.units} options={[{ v: 'metric', l: 'Metres' }, { v: 'imperial', l: 'Feet' }]} onChange={(v) => u({ units: v })} /></div>
-        {s.debug && <div className="setting"><div className="label"><b>Debug mode</b><span>Live readouts + fixture recording</span></div><Toggle on={s.debug} onChange={(v) => u({ debug: v })} /></div>}
+        <Link label="Calibration" hint={!calib ? 'Teaches the app your reach and guard' : calib.stance !== s.stance ? 'Made for your other stance: do it again' : undefined} to={{ name: 'calibrate' }} value={calib ? fmtDate(calib.createdAt) : 'Not done'} />
+        <Link label="Tracking check" hint="18 called punches: how well does it read you here?" to={{ name: 'trackcheck' }} value={d.lastCheck ? `${d.lastCheck.score}/100` : undefined} />
+        <Link label="Placement test" hint="Sets your level and skips lessons you know" to={{ name: 'onboarding' }} value={`Level ${d.difficulty.level.toFixed(1)}`} />
+        <Row label="Show skeleton" hint="Green is good, red is the part to fix"><Toggle label="Show skeleton" on={s.overlay} onChange={(v) => u({ overlay: v })} /></Row>
+        <Row stack label="Tracking model" hint={s.model === 'lite' ? 'Smoothest. Best for most phones' : 'More precise, but slower and uses more battery'}><Seg label="Tracking model" value={s.model} options={[{ v: 'lite', l: 'Fast' }, { v: 'full', l: 'Precise' }]} onChange={(v) => u({ model: v })} /></Row>
+        <Row stack label="Distances in"><Seg label="Distances in" value={s.units} options={[{ v: 'metric', l: 'Metres' }, { v: 'imperial', l: 'Feet' }]} onChange={(v) => u({ units: v })} /></Row>
+        {s.debug && <Row label="Debug mode" hint="Live readouts and fixture recording"><Toggle label="Debug mode" on={s.debug} onChange={(v) => u({ debug: v })} /></Row>}
       </div>
-      <h2>Data</h2>
+
+      <h2>Your data</h2>
       <div className="card">
-        <div className="setting"><div className="label"><b>Include videos in backup</b><span>Makes the file much larger</span></div><Toggle on={videos} onChange={setVideos} /></div>
-        <div className="row wrap" style={{ paddingTop: 8 }}>
-          <button className="btn" onClick={async () => download(await exportAll(videos), `corner-backup-${new Date().toISOString().slice(0, 10)}.json`)}>Export</button>
-          <button className="btn" onClick={() => fileRef.current?.click()}>Import</button>
-          <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={async (e) => {
-            const f = e.target.files?.[0]; if (!f) return;
-            const replace = confirm('Replace all current data with this backup? (Cancel = merge into current data)');
-            try { const r = await importAll(f, replace ? 'replace' : 'merge'); show(`Imported ${r.sessions} sessions, ${r.recordings} recordings`); setTimeout(() => location.reload(), 1200); }
-            catch (err) { show((err as Error).message); }
-          }} />
-          <button className="btn danger" onClick={async () => { if (confirm('Delete ALL data on this phone (history, calibration, recordings)? This can’t be undone.') && confirm('Really delete everything?')) { await resetAll(); location.reload(); } }}>Reset everything</button>
+        <p className="small muted" style={{ marginTop: 0 }}>Everything is stored on this phone only. If you delete the app or change phones, a backup is the only way to keep it.</p>
+        {!!recs?.n && <Row label="Include videos" hint={`${plural(recs.n, 'recording')}, adds about ${Math.max(1, Math.round((recs.size * 1.34) / 1e6))} MB`}><Toggle label="Include videos in the backup" on={videos} onChange={setVideos} /></Row>}
+        <div className="row two">
+          <button className="btn" disabled={busy !== null} onClick={doExport}><Upload size={18} /> {busy === 'export' ? 'Saving…' : 'Back up'}</button>
+          <button className="btn" disabled={busy !== null} onClick={() => fileRef.current?.click()}><Download size={18} /> {busy === 'import' ? 'Reading…' : 'Restore'}</button>
         </div>
+        <input ref={fileRef} type="file" accept="application/json,.json" hidden aria-label="Backup file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) doImport(f); }} />
       </div>
-      <p className="muted small" style={{ textAlign: 'center', marginTop: 24 }} onClick={() => { const n = taps + 1; setTaps(n); if (n >= 7) { u({ debug: !s.debug }); setTaps(0); show(`Debug mode ${!s.debug ? 'on' : 'off'}`); } }}>
-        Corner v{__APP_VERSION__} · on-device · no accounts
-      </p>
-      {toast}
+      <button className="btn ghost block bad-text" onClick={reset}>Delete everything</button>
+      <button className="about" onClick={() => { if (++taps.current >= 7) { taps.current = 0; u({ debug: !s.debug }); toast(`Debug mode ${s.debug ? 'off' : 'on'}`); } }}>Corner {__APP_VERSION__}</button>
     </Page>
   );
 }

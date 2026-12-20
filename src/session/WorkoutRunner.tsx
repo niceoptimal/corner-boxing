@@ -1,14 +1,15 @@
-import { X } from 'lucide-react';
 // Runs a sequence of blocks (Today's Workout, or a single-mode session) with a shared
 // metrics collector and session-wide intensity (eased after "I'm gassed").
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { blockMinutes, type Block } from '../engine/adaptive';
-import { MetricsCollector } from '../engine/metrics';
-import type { WeakPoint } from '../engine/skillModel';
+import { MetricsCollector, totalPunches } from '../engine/metrics';
+import { nextFocus, type WeakPoint } from '../engine/skillModel';
 import { finishSession, loadDifficulty } from '../data/progress';
 import type { SessionType } from '../data/db';
 import { Coach } from './coach';
+import { finalLine } from './coachLines';
 import { StartGate } from './StartGate';
 import { PadsRunner } from './PadsRunner';
 import { ShadowRunner } from './ShadowRunner';
@@ -17,8 +18,10 @@ import { ExerciseRunner } from './ExerciseRunner';
 import { RopeRunner } from './RopeRunner';
 import { CooldownRunner } from './CooldownRunner';
 import { Summary } from './Summary';
-import { useInterval, type SessionCtx } from './common';
+import { capital, Live, useTick, type SessionCtx } from './common';
 import { keepAwake } from '../lib/wakeLock';
+
+const BETWEEN_SEC = 12;
 
 export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], record = false, onExit }: {
   blocks: Block[]; level: number; title: string; type: SessionType; weakPoints?: WeakPoint[]; record?: boolean; onExit: () => void;
@@ -26,37 +29,64 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   const { settings } = useStore();
   const [idx, setIdx] = useState(0);
   const [between, setBetween] = useState(false);
-  const [betweenLeft, setBetweenLeft] = useState(10);
-  const [summary, setSummary] = useState<null | { notes: string[]; dur: number; before: number; after: number }>(null);
+  const betweenLeft = useRef(BETWEEN_SEC);
+  const [summary, setSummary] = useState<null | { notes: string[]; dur: number; before: number; after: number; early: boolean; saved: boolean }>(null);
   const [intensity, setIntensity] = useState(1);
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const metrics = useRef(new MetricsCollector()).current;
-  const coach = useRef(new Coach(settings.verbosity)).current;
-  const startedAt = useRef(Date.now());
-  const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record }), [metrics, coach, intensity, level, record]);
+  const metricsRef = useRef<MetricsCollector>(null as unknown as MetricsCollector);
+  metricsRef.current ??= new MetricsCollector();
+  const metrics = metricsRef.current;
+  const coachRef = useRef<Coach>(null as unknown as Coach);
+  coachRef.current ??= new Coach(settings.verbosity);
+  const coach = coachRef.current;
+  const startedAt = useRef(0);
+  const ended = useRef(false);
+  const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record, last: idx === blocks.length - 1 }), [metrics, coach, intensity, level, record, idx, blocks.length]);
+  const onStart = useCallback(() => { startedAt.current ||= Date.now(); }, []);
 
-  useEffect(() => () => { coach.stop(); keepAwake(false); }, [coach]);
+  const save = async () => {
+    const dur = startedAt.current ? Math.round((Date.now() - startedAt.current) / 1000) : 0;
+    const notes = metrics.m.gassed.map((g) => `${capital(g.block)}: stopped at ${g.at}, recovered, and the rest was eased.`);
+    const id = await finishSession({ date: startedAt.current || Date.now(), type, title, durationSec: dur, metrics: metrics.m, notes, level }, { adapt: type !== 'timer' });
+    return { dur, notes, saved: id !== null };
+  };
+  const saveRef = useRef(save); saveRef.current = save;
 
-  const end = async () => {
-    const dur = Math.round((Date.now() - startedAt.current) / 1000);
-    const notes = metrics.m.gassed.map((g) => `Gassed at ${g.at} (${g.block}) — recovery given, intensity eased.`);
+  useEffect(() => () => {
+    coach.stop(); keepAwake(false);
+    // Left with the back gesture: what you did still counts.
+    if (!ended.current && startedAt.current && (totalPunches(metrics.m) || Object.keys(metrics.m.reps).length || metrics.m.plankSec)) { ended.current = true; saveRef.current().catch(() => {}); }
+  }, [coach, metrics]);
+
+  const end = async (early: boolean) => {
+    if (ended.current) return; // a double tap must not save the session twice
+    ended.current = true;
+    coach.say(finalLine(metrics.m, nextFocus(metrics.m).title, early), 'essential', early ? 'urgent' : 'normal');
     const before = (await loadDifficulty()).level;
-    await finishSession({ date: startedAt.current, type, title, durationSec: dur, metrics: metrics.m, notes, level }, { adapt: type !== 'timer' });
+    let r = { dur: 0, notes: [] as string[], saved: false };
+    try { r = await save(); } catch (e) { console.error(e); r.notes = ['This session could not be saved. The phone may be out of storage.']; }
     const after = (await loadDifficulty()).level;
-    setSummary({ notes, dur, before, after });
+    setSummary({ ...r, before, after, early });
   };
 
+  const startNext = () => { setBetween(false); setIdx(idx + 1); };
   const nextBlock = () => {
-    if (idx + 1 >= blocks.length) { end(); return; }
-    if (blocks.length > 1) { setBetween(true); setBetweenLeft(10); const b = blocks[idx + 1]; coach.say(`Next: ${b.title}.`, 'essential'); }
-    else setIdx(idx + 1);
+    if (ended.current) return;
+    if (idx + 1 >= blocks.length) { end(false); return; }
+    betweenLeft.current = BETWEEN_SEC;
+    setBetween(true);
+    coach.say(`Next: ${blocks[idx + 1].title}.`, 'essential');
   };
 
-  useInterval((dt) => {
-    setBetweenLeft((l) => { const n = l - dt / 1000; if (Math.ceil(n) !== Math.ceil(l) && n <= 3 && n > 0) coach.sfx.tick(); if (n <= 0) { setBetween(false); setIdx((i) => i + 1); } return n; });
-  }, 200, between);
+  useTick((dt) => {
+    const was = Math.ceil(betweenLeft.current);
+    betweenLeft.current -= dt / 1000;
+    const n = Math.ceil(betweenLeft.current);
+    if (n !== was && n <= 3 && n > 0) coach.count(n);
+    if (betweenLeft.current <= 0) startNext();
+  }, 100, between);
 
-  if (summary) return <Summary title={title} metrics={metrics.m} durationSec={summary.dur} notes={summary.notes} levelBefore={summary.before} levelAfter={summary.after} onClose={onExit} />;
+  if (summary) return <Summary title={title} metrics={metrics.m} durationSec={summary.dur} notes={summary.notes} levelBefore={summary.before} levelAfter={summary.after} early={summary.early} saved={summary.saved} onClose={onExit} />;
 
   const b = blocks[idx];
   let body;
@@ -65,11 +95,11 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
     body = (
       <div className="stage" style={{ background: 'var(--bg)' }}>
         <div className="overlay-screen solid">
-          <div className="muted" style={{ textTransform: 'uppercase', letterSpacing: '.15em', fontWeight: 800 }}>Up next · {idx + 2}/{blocks.length}</div>
-          <div className="callout accent">{nb.title}</div>
-          <div className="muted">~{Math.round(blockMinutes(nb))} min{intensity < 1 ? ' · eased intensity' : ''}</div>
-          <div className="huge xl">{Math.ceil(betweenLeft)}</div>
-          <div className="row"><button className="btn primary" onClick={() => { setBetween(false); setIdx(idx + 1); }}>Start now</button><button className="btn" onClick={() => setBetweenLeft((l) => l + 30)}>+30 s</button></div>
+          <div className="s-lbl">Up next · {idx + 2} of {blocks.length}</div>
+          <div className="s-big" style={{ color: 'var(--accent)', fontSize: 'min(16vw, 18vh)' }}>{nb.title}</div>
+          <Live className="s-count" get={() => Math.max(1, Math.ceil(betweenLeft.current))} />
+          <div className="muted">About {Math.max(1, Math.round(blockMinutes(nb)))} min{intensity < 1 ? ' · eased' : ''}</div>
+          <div className="row"><button className="btn primary" onClick={startNext}>Start now</button><button className="btn" onClick={() => { betweenLeft.current += 30; }}>+30 s</button></div>
         </div>
       </div>
     );
@@ -82,15 +112,19 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
     case 'drill': body = <DrillRunner key={key} ctx={ctx} drill={b.drill} onDone={done} />; break;
     case 'pads': body = <PadsRunner key={key} ctx={ctx} cfg={{ ...b, title: b.title }} onDone={done} />; break;
     case 'shadow': body = <ShadowRunner key={key} ctx={ctx} cfg={b} weakPoints={weakPoints} onDone={done} />; break;
-    case 'conditioning': body = <ExerciseRunner key={key} ctx={ctx} items={b.items} onDone={done} />; break;
+    case 'conditioning': body = <ExerciseRunner key={key} ctx={ctx} items={b.items} title={b.title} onDone={done} />; break;
     case 'cooldown': body = <CooldownRunner key={key} ctx={ctx} stretches={b.stretches} onDone={done} />; break;
   }
   return (
-    <StartGate title={title} onCancel={onExit}>
+    <StartGate title={title} onCancel={onExit} onStart={onStart}>
       {body}
-      <button className={confirmEnd ? 'btn danger' : 'icon-btn'} aria-label="End session"
-        style={{ position: 'absolute', zIndex: 15, top: 'calc(var(--sat) + 10px)', left: '50%', transform: 'translateX(-50%)', background: confirmEnd ? 'rgba(40,0,0,.9)' : undefined }}
-        onClick={() => { if (confirmEnd) end(); else { setConfirmEnd(true); setTimeout(() => setConfirmEnd(false), 3000); } }}>{confirmEnd ? 'Tap again to end' : <X size={22} />}</button>
+      <EndButton sure={confirmEnd} onTap={() => { if (confirmEnd) end(true); else setConfirmEnd(true); }} onCalm={() => setConfirmEnd(false)} />
     </StartGate>
   );
+}
+
+function EndButton({ sure, onTap, onCalm }: { sure: boolean; onTap: () => void; onCalm: () => void }) {
+  const calm = useRef(onCalm); calm.current = onCalm;
+  useEffect(() => { if (!sure) return; const t = setTimeout(() => calm.current(), 3000); return () => clearTimeout(t); }, [sure]);
+  return <button className={`s-end ${sure ? 'btn sure' : 'icon-btn'}`} aria-label="End session" onClick={onTap}>{sure ? 'Tap again to end' : <X size={22} />}</button>;
 }

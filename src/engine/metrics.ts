@@ -59,7 +59,8 @@ export class MetricsCollector {
   addGuardDrop() { this.m.guardDrops++; }
   addActive(ms: number) { this.m.activeMs += ms; }
   addRound() { this.m.rounds++; }
-  addStance(ok: boolean) { this.m.stanceFrames++; if (ok) this.m.stanceOkFrames++; }
+  /** Stored as 30-a-second frames (as in older sessions), but counted by time, so the camera rate doesn't matter. */
+  addStance(ok: boolean, ms: number) { const n = ms / (1000 / 30); this.m.stanceFrames += n; if (ok) this.m.stanceOkFrames += n; }
   addGassed(block: string, at: string) { this.m.gassed.push({ block, at, t: Date.now() }); }
 }
 
@@ -80,6 +81,23 @@ export function avgGuardReturn(m: SessionMetrics): number | null {
 }
 export function punchRate(m: SessionMetrics): number | null {
   return m.activeMs > 10_000 ? (totalPunches(m) / m.activeMs) * 60_000 : null;
+}
+/** What happened between two snapshots of the same session (e.g. one round). */
+export function metricsDelta(before: SessionMetrics, after: SessionMetrics): SessionMetrics {
+  const d = structuredClone(after);
+  const st = (x: PunchStat, y: PunchStat) => { for (const f of ['total', 'clean', 'flawed', 'unclear'] as const) x[f] -= y[f]; };
+  for (const k of Object.keys(d.punches) as PunchBase[]) st(d.punches[k], before.punches[k]);
+  st(d.body, before.body);
+  for (const [k, v] of Object.entries(before.flaws)) { d.flaws[k] -= v; if (!d.flaws[k]) delete d.flaws[k]; }
+  for (const [k, v] of Object.entries(before.reps)) {
+    const r = d.reps[k as ExerciseId]!;
+    r.clean -= v!.clean; r.flawed -= v!.flawed; r.unclear -= v!.unclear;
+  }
+  for (const f of ['unclearPunches', 'guardReturnSumMs', 'guardReturnN', 'guardDrops', 'activeMs', 'plankSec', 'rounds', 'stanceOkFrames', 'stanceFrames'] as const) d[f] -= before[f];
+  d.combos.total -= before.combos.total; d.combos.clean -= before.combos.clean;
+  d.head.called -= before.head.called; d.head.success -= before.head.success;
+  d.gassed = d.gassed.slice(before.gassed.length);
+  return d;
 }
 export function mergeMetrics(a: SessionMetrics, b: SessionMetrics): SessionMetrics {
   const out = structuredClone(a);

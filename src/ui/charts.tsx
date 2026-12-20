@@ -1,88 +1,151 @@
-// Small SVG charts (no chart library: small bundle, works offline).
-import { useId } from 'react';
+// Small SVG charts (no chart library: small bundle, works offline). Drawn at the real pixel size, so
+// text stays readable. Touch and drag (or arrow keys) to read any point; vertical swipes still scroll.
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 
-export interface Series { name: string; color: string; points: { x: number; y: number }[] }
+export interface Point { x: number; y: number; /** what this point is, e.g. "Tue 4 Mar · Pads" */ label: string }
 
-/** Smooth path through points (monotone-ish Catmull-Rom → cubic Bézier). */
-function smoothPath(pts: [number, number][]): string {
-  if (pts.length < 2) return '';
-  let d = `M${pts[0][0]},${pts[0][1]}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
-    const t = 0.18;
-    const c1 = [p1[0] + (p2[0] - p0[0]) * t, p1[1] + (p2[1] - p0[1]) * t];
-    const c2 = [p2[0] - (p3[0] - p1[0]) * t, p2[1] - (p3[1] - p1[1]) * t];
-    d += ` C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${p2[0]},${p2[1]}`;
+/** Curve that passes through every point without overshooting (monotone cubic). */
+export function smoothPath(p: [number, number][]): string {
+  if (!p.length) return '';
+  const n = p.length, f = (v: number) => Math.round(v * 10) / 10;
+  let d = `M${f(p[0][0])},${f(p[0][1])}`;
+  if (n === 1) return d;
+  const s = Array.from({ length: n - 1 }, (_, i) => (p[i + 1][1] - p[i][1]) / Math.max(1e-6, p[i + 1][0] - p[i][0]));
+  const m = p.map((_, i) => (i === 0 ? s[0] : i === n - 1 ? s[n - 2] : s[i - 1] * s[i] <= 0 ? 0 : (2 * s[i - 1] * s[i]) / (s[i - 1] + s[i])));
+  for (let i = 0; i < n - 1; i++) {
+    const h = (p[i + 1][0] - p[i][0]) / 3;
+    d += `C${f(p[i][0] + h)},${f(p[i][1] + m[i] * h)} ${f(p[i + 1][0] - h)},${f(p[i + 1][1] - m[i + 1] * h)} ${f(p[i + 1][0])},${f(p[i + 1][1])}`;
   }
   return d;
 }
 
-export function LineChart({ series, height = 170, yMax, yMin = 0, yFmt = (v: number) => String(Math.round(v)), empty = 'Not enough data yet', area = true, axis = true }:
-  { series: Series[]; height?: number; yMax?: number; yMin?: number; yFmt?: (v: number) => string; empty?: string; area?: boolean; axis?: boolean }) {
-  const uid = useId().replace(/:/g, '');
-  series = series.filter((s) => s.points.length >= 2);
-  const all = series.flatMap((s) => s.points);
-  if (!series.length) return empty ? <div className="chart-empty">{empty}</div> : null;
-  const W = 600, H = height, pl = axis ? 44 : 4, pr = 8, pt = 10, pb = axis ? 16 : 6;
-  const xs = all.map((p) => p.x), x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
-  const hi = yMax ?? (Math.max(...all.map((p) => p.y)) * 1.15 || 1);
-  const X = (x: number) => pl + ((x - x0) / (x1 - x0 || 1)) * (W - pl - pr);
-  const Y = (y: number) => pt + (1 - (y - yMin) / (hi - yMin || 1)) * (H - pt - pb);
-  const ticks = [yMin, (yMin + hi) / 2, hi];
-  const single = series.length === 1;
+/** Round numbers for the axis, e.g. 0 / 100 / 200 rather than 0 / 87 / 174. */
+export function niceTicks(lo: number, hi: number, count = 3): number[] {
+  if (!(hi > lo)) return [lo];
+  const raw = (hi - lo) / count, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw)!;
+  const out: number[] = [];
+  for (let v = Math.floor(lo / step) * step; v < hi + step * 0.999; v += step) out.push(Math.round(v * 1e6) / 1e6);
+  return out;
+}
+
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current!;
+    const ro = new ResizeObserver(() => setW(Math.round(el.clientWidth)));
+    setW(Math.round(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w] as const;
+}
+
+/** Touch, mouse and keyboard picking of one index. */
+function usePick(n: number, at: (clientX: number, r: DOMRect) => number) {
+  const [i, setI] = useState<number | null>(null);
+  useEffect(() => setI(null), [n]);
+  const clamp = (v: number) => Math.max(0, Math.min(n - 1, v));
+  const move = (e: React.PointerEvent) => { if (n) setI(clamp(at(e.clientX, e.currentTarget.getBoundingClientRect()))); };
+  return {
+    i: i !== null && i < n ? i : null,
+    props: {
+      tabIndex: 0,
+      onPointerDown: move, onPointerMove: move,
+      onPointerLeave: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') setI(null); },
+      onKeyDown: (e: React.KeyboardEvent) => {
+        const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (d) { e.preventDefault(); setI((v) => clamp((v ?? (d > 0 ? -1 : n)) + d)); }
+        if (e.key === 'Escape') setI(null);
+      },
+      onBlur: () => setI(null),
+    },
+  };
+}
+
+function Head({ value, caption, extra }: { value: string; caption: string; extra?: ReactNode }) {
+  return <div className="chart-head" aria-live="polite"><span className="chart-now num">{value}</span><span className="chart-cap">{caption}</span>{extra && <span className="chart-extra">{extra}</span>}</div>;
+}
+
+/** One measure over time. At rest the header shows the latest value; while touched, the touched one. */
+export function LineChart({ points, height = 150, yMin, yMax, minSpan = 0, fmt, name, goal, extra, empty }:
+  { points: Point[]; height?: number; yMin?: number; yMax?: number; /** least height of the axis, so tiny wobbles don’t look like cliffs */ minSpan?: number; fmt: (v: number) => string; name: string; goal?: { y: number; label: string }; extra?: ReactNode; empty: ReactNode }) {
+  const [box, w] = useWidth();
+  const uid = useId().replace(/[^a-z0-9]/gi, '');
+  const pl = 38, pr = 12, pt = 12, pb = 22;
+  const g = useMemo(() => {
+    if (!points.length || !w) return null;
+    const ys = points.map((p) => p.y), lo0 = Math.min(...ys, goal?.y ?? Infinity), hi0 = Math.max(...ys, goal?.y ?? -Infinity);
+    const pad = Math.max((hi0 - lo0) * 0.15, hi0 * 0.04, (minSpan - (hi0 - lo0)) / 2, 1e-3);
+    const ticks = niceTicks(yMin ?? Math.max(0, lo0 - pad), yMax ?? hi0 + pad).filter((t) => yMax === undefined || t <= yMax);
+    const lo = ticks[0], hi = ticks[ticks.length - 1];
+    const X = (i: number) => (points.length === 1 ? (pl + w - pr) / 2 : pl + (i / (points.length - 1)) * (w - pl - pr));
+    const Y = (y: number) => pt + (1 - (y - lo) / (hi - lo || 1)) * (height - pt - pb);
+    const xy = points.map((p, i) => [X(i), Y(p.y)] as [number, number]);
+    return { ticks, Y, xy, d: smoothPath(xy) };
+  }, [points, w, height, yMin, yMax, minSpan, goal?.y]);
+  const pick = usePick(points.length, (cx, r) => (points.length < 2 ? 0 : Math.round(((cx - r.left - pl) / (r.width - pl - pr)) * (points.length - 1))));
+  if (!points.length) return <div className="chart-empty">{empty}</div>;
+  const sel = pick.i ?? points.length - 1, cur = points[sel];
+  const base = height - pb;
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ display: 'block', overflow: 'visible' }}>
-        <defs>
-          {series.map((s, i) => (
-            <linearGradient key={i} id={`g${uid}${i}`} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0" stopColor={s.color} stopOpacity=".28" /><stop offset="1" stopColor={s.color} stopOpacity="0" />
-            </linearGradient>
-          ))}
-        </defs>
-        {axis && ticks.map((t, i) => (
-          <g key={i}>
-            <line x1={pl} x2={W - pr} y1={Y(t)} y2={Y(t)} stroke="rgba(255,255,255,.07)" strokeDasharray={i === 0 ? undefined : '3 5'} />
-            <text x={pl - 8} y={Y(t) + 4} fill="#8b8b94" fontSize="13" textAnchor="end" fontFamily="Inter, sans-serif">{yFmt(t)}</text>
-          </g>
-        ))}
-        {series.map((s, i) => {
-          const pts = s.points.map((p) => [X(p.x), Y(p.y)] as [number, number]);
-          const d = smoothPath(pts);
-          const last = pts[pts.length - 1];
-          return (
-            <g key={s.name}>
-              {area && single && pts.length > 1 && <path d={`${d} L${last[0]},${Y(yMin)} L${pts[0][0]},${Y(yMin)} Z`} fill={`url(#g${uid}${i})`} />}
-              <path d={d} fill="none" stroke={s.color} strokeWidth={single ? 3.5 : 2.5} strokeLinejoin="round" strokeLinecap="round" />
-              {last && <><circle cx={last[0]} cy={last[1]} r="7" fill={s.color} opacity=".25" /><circle cx={last[0]} cy={last[1]} r="4" fill={s.color} /></>}
-            </g>
-          );
-        })}
-      </svg>
-      {series.length > 1 && (
-        <div className="legend">
-          {series.map((s) => <span key={s.name}><i style={{ background: s.color }} />{s.name}</span>)}
-        </div>
-      )}
+      <Head value={fmt(cur.y)} caption={cur.label} extra={pick.i === null ? extra : undefined} />
+      <div ref={box} className="chart-plot" style={{ height }} role="slider" aria-label={`${name}, ${points.length === 1 ? '1 point' : `${points.length} points`}`} aria-valuemin={1} aria-valuemax={points.length} aria-valuenow={sel + 1} aria-valuetext={`${cur.label}: ${fmt(cur.y)}`} {...pick.props}>
+        {g && (
+          <svg width={w} height={height} aria-hidden="true">
+            <defs><linearGradient id={uid} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="var(--accent)" stopOpacity=".2" /><stop offset="1" stopColor="var(--accent)" stopOpacity="0" /></linearGradient></defs>
+            {g.ticks.map((t) => <g key={t}><line x1={pl} x2={w - pr} y1={g.Y(t)} y2={g.Y(t)} className="grid-line" /><text x={pl - 8} y={g.Y(t) + 4} textAnchor="end" className="tick">{fmt(t)}</text></g>)}
+            {goal && <g><line x1={pl} x2={w - pr} y1={g.Y(goal.y)} y2={g.Y(goal.y)} className="goal-line" /><text x={w - pr} y={g.Y(goal.y) - 5} textAnchor="end" className="tick goal">{goal.label}</text></g>}
+            {g.xy.length > 1 && <path d={`${g.d}L${g.xy[g.xy.length - 1][0]},${base}L${g.xy[0][0]},${base}Z`} fill={`url(#${uid})`} />}
+            {g.xy.length > 1 && <path d={g.d} className="line" />}
+            {points.length <= 14 && g.xy.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={3} className="dot" />)}
+            {pick.i !== null && <line x1={g.xy[sel][0]} x2={g.xy[sel][0]} y1={pt} y2={base} className="cursor" />}
+            <circle cx={g.xy[sel][0]} cy={g.xy[sel][1]} r={5.5} className="dot now" />
+            <text x={points.length === 1 ? g.xy[0][0] : pl} y={height - 4} textAnchor={points.length === 1 ? 'middle' : 'start'} className="tick">{points[0].label.split(' · ')[0]}</text>
+            {points.length > 1 && <text x={w - pr} y={height - 4} textAnchor="end" className="tick">{points[points.length - 1].label.split(' · ')[0]}</text>}
+          </svg>
+        )}
+        <div key={`${points.length}-${points[0].x}`} className="chart-wipe" />
+      </div>
+      {points.length === 1 && <div className="small muted chart-note">First point. One more and you’ll see the trend.</div>}
     </div>
   );
 }
 
-export function BarChart({ bars, height = 150, fmt = (v: number) => String(Math.round(v)) }: { bars: { label: string; value: number; color?: string }[]; height?: number; fmt?: (v: number) => string }) {
-  if (!bars.length || bars.every((b) => !b.value)) return <div className="chart-empty">Not enough data yet</div>;
-  const max = Math.max(...bars.map((b) => b.value)) || 1;
+export interface Bar { label: string; value: number; /** short text under the bar; empty = none */ tick: string }
+
+export function BarChart({ bars, height = 140, fmt, name, goal, extra, empty, current }:
+  { bars: Bar[]; height?: number; fmt: (v: number) => string; name: string; goal?: { y: number; label: string }; extra?: ReactNode; empty: ReactNode; /** index shown at rest (default: last) */ current?: number }) {
+  const n = bars.length;
+  const pick = usePick(n, (cx, r) => Math.floor(((cx - r.left) / r.width) * n));
+  if (!bars.some((b) => b.value > 0)) return <div className="chart-empty">{empty}</div>;
+  const max = Math.max(...bars.map((b) => b.value), goal?.y ?? 0);
+  const sel = pick.i ?? current ?? n - 1, cur = bars[sel];
   return (
-    <div className="bars" style={{ height }}>
-      {bars.map((b, i) => {
-        const lastOne = i === bars.length - 1;
-        return (
-          <div key={i} className="bar-col">
-            <span className="bar-v num" style={{ opacity: lastOne ? 1 : 0.7 }}>{b.value ? fmt(b.value) : ''}</span>
-            <div className="bar-fill" style={{ height: `${(b.value / max) * 72}%`, minHeight: b.value ? 4 : 0, background: b.color ?? 'var(--accent)', opacity: lastOne ? 1 : 0.45 }} />
-            <span className="bar-l">{b.label}</span>
+    <div>
+      <Head value={fmt(cur.value)} caption={cur.label} extra={pick.i === null ? extra : undefined} />
+      <div className="bars" style={{ height }} role="slider" aria-label={`${name}, ${n} bars`} aria-valuemin={1} aria-valuemax={n} aria-valuenow={sel + 1} aria-valuetext={`${cur.label}: ${fmt(cur.value)}`} {...pick.props}>
+        {goal && <div className="bar-goal" style={{ bottom: `calc(20px + (100% - 24px) * ${goal.y / max})` }}><span>{goal.label}</span></div>}
+        {bars.map((b, i) => (
+          <div key={i} className={`bar-col ${i === sel ? 'on' : ''}`}>
+            <div className="bar-track"><div className="bar-fill" style={{ height: b.value ? `max(4px, ${(b.value / max) * 100}%)` : 2, animationDelay: `${Math.min(300, i * 22)}ms` }} data-empty={b.value ? undefined : ''} /></div>
+            <span className="bar-l">{b.tick}</span>
           </div>
-        );
-      })}
+        ))}
+      </div>
     </div>
   );
+}
+
+/** Tiny trend line next to a label. Decoration: the numbers beside it carry the meaning. */
+export function Spark({ ys: all, good }: { ys: number[]; good: boolean }) {
+  if (all.length < 2) return null;
+  // At this size more than a dozen points is just noise: average them into 12.
+  const n = Math.min(12, all.length), ys = Array.from({ length: n }, (_, i) => { const part = all.slice(Math.floor((i * all.length) / n), Math.floor(((i + 1) * all.length) / n)); return part.reduce((a, b) => a + b, 0) / part.length; });
+  const W = 84, H = 32, hi = Math.max(...ys), lo = Math.min(...ys);
+  const p = ys.map((y, i) => [3 + (i / (ys.length - 1)) * (W - 9), 4 + (1 - (hi === lo ? 0.5 : (y - lo) / (hi - lo))) * (H - 8)] as [number, number]);
+  const c = good ? 'var(--good)' : 'var(--bad)', e = p[p.length - 1];
+  return <svg width={W} height={H} aria-hidden="true" style={{ flex: 'none' }}><path d={smoothPath(p)} fill="none" stroke={c} strokeWidth={2} strokeLinecap="round" /><circle cx={e[0]} cy={e[1]} r={3.5} fill={c} /></svg>;
 }

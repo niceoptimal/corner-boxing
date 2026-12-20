@@ -1,32 +1,138 @@
 diff --git a/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeech.swift b/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeech.swift
-index 7c19904..dc87c45 100644
+index 7c19904..5bab96b 100644
 --- a/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeech.swift
 +++ b/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeech.swift
-@@ -22,6 +22,12 @@ enum QUEUE_STRATEGY: Int {
+@@ -5,31 +5,32 @@ enum QUEUE_STRATEGY: Int {
+     case QUEUE_ADD = 1, QUEUE_FLUSH = 0
+ }
+ 
++// Corner: reworked so a cancelled line can never answer for the next one, and so the music is
++// always given its volume back. `lines` and `useCount` are only touched on the main queue; the
++// (slow, blocking) audio session calls only run on `queue`, in order.
+ @objc public class TextToSpeech: NSObject, AVSpeechSynthesizerDelegate {
+     let synthesizer = AVSpeechSynthesizer()
+-    var calls: [CAPPluginCall] = []
++    private var lines: [(utterance: AVSpeechUtterance, call: CAPPluginCall)] = []
++    private var useCount = 0
+     let queue = DispatchQueue(label: "backgroundAudioSetup", qos: .userInitiated, attributes: [], autoreleaseFrequency: .inherit, target: nil)
+ 
+     override init() {
+         super.init()
+-        self.synthesizer.usesApplicationAudioSession = false
++        // Speak through the app's own audio session, so the playback category set below applies
++        // (heard with the silent switch on).
++        self.synthesizer.usesApplicationAudioSession = true
+         self.synthesizer.delegate = self
+     }
+ 
+     public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+-        self.resolveCurrentCall()
++        DispatchQueue.main.async { self.finished(utterance) }
+     }
  
      public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-         self.resolveCurrentCall()
-+        // Corner: give the user's music its volume back once nothing more is queued.
-+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-+            if !self.synthesizer.isSpeaking {
-+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+-        self.resolveCurrentCall()
++        DispatchQueue.main.async { self.finished(utterance) }
+     }
+ 
+     @objc public func speak(_ text: String, _ lang: String, _ rate: Float, _ pitch: Float, _ category: String, _ volume: Float, _ voice: Int, _ queueStrategy: Int, _ call: CAPPluginCall) throws {
+-        if queueStrategy == QUEUE_STRATEGY.QUEUE_FLUSH.rawValue {
+-            self.synthesizer.stopSpeaking(at: .immediate)
+-        }
+-        self.calls.append(call)
+-
+         let utterance = AVSpeechUtterance(string: text)
+         utterance.voice = AVSpeechSynthesisVoice(language: lang)
+         utterance.rate = adjustRate(rate)
+@@ -45,11 +46,36 @@ enum QUEUE_STRATEGY: Int {
+             }
+         }
+ 
+-        synthesizer.speak(utterance)
++        DispatchQueue.main.async {
++            if queueStrategy == QUEUE_STRATEGY.QUEUE_FLUSH.rawValue {
++                self.resolveAll()
++                self.synthesizer.stopSpeaking(at: .immediate)
++            }
++            self.useCount += 1
++            self.lines.append((utterance: utterance, call: call))
++            self.queue.async {
++                // Main speaker even on silent; duck (not stop) the user's music while the coach talks.
++                if category != "ambient" {
++                    let session = AVAudioSession.sharedInstance()
++                    try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
++                    try? session.setActive(true)
++                }
++                DispatchQueue.main.async {
++                    // Flushed or stopped in the meantime: don't start it.
++                    if self.lines.contains(where: { $0.utterance === utterance }) {
++                        self.synthesizer.speak(utterance)
++                    }
++                }
 +            }
 +        }
      }
  
-     @objc public func speak(_ text: String, _ lang: String, _ rate: Float, _ pitch: Float, _ category: String, _ volume: Float, _ voice: Int, _ queueStrategy: Int, _ call: CAPPluginCall) throws {
-@@ -30,6 +36,14 @@ enum QUEUE_STRATEGY: Int {
-         }
-         self.calls.append(call)
- 
-+        // Corner: play through the main speaker even with the silent switch on, and duck (not stop)
-+        // the user's music while the coach talks. "ambient" keeps the system default.
-+        if category != "ambient" {
-+            let session = AVAudioSession.sharedInstance()
-+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
-+            try? session.setActive(true)
+     @objc public func stop() {
+-        synthesizer.stopSpeaking(at: .immediate)
++        DispatchQueue.main.async {
++            self.resolveAll()
++            self.synthesizer.stopSpeaking(at: .immediate)
++            self.releaseSessionSoon()
 +        }
+     }
+ 
+     @objc public func getSupportedLanguages() -> [String] {
+@@ -72,11 +98,33 @@ enum QUEUE_STRATEGY: Int {
+         return rate * baseRate
+     }
+ 
+-    @objc private func resolveCurrentCall() {
+-        guard let call = calls.first else {
++    private func finished(_ utterance: AVSpeechUtterance) {
++        guard let index = self.lines.firstIndex(where: { $0.utterance === utterance }) else {
+             return
+         }
+-        call.resolve()
+-        calls.removeFirst()
++        let line = self.lines.remove(at: index)
++        line.call.resolve()
++        self.releaseSessionSoon()
++    }
 +
-         let utterance = AVSpeechUtterance(string: text)
-         utterance.voice = AVSpeechSynthesisVoice(language: lang)
-         utterance.rate = adjustRate(rate)
++    private func resolveAll() {
++        let open = self.lines
++        self.lines = []
++        for line in open {
++            line.call.resolve()
++        }
++    }
++
++    // Give the user's music its volume back once nothing more has been said for a moment.
++    private func releaseSessionSoon() {
++        let mark = self.useCount
++        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
++            guard self.lines.isEmpty, mark == self.useCount else {
++                return
++            }
++            self.queue.async {
++                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
++            }
++        }
+     }
+ }
+diff --git a/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeechPlugin.swift b/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeechPlugin.swift
+index 332aaab..932197c 100644
+--- a/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeechPlugin.swift
++++ b/node_modules/@capacitor-community/text-to-speech/ios/Sources/TextToSpeechPlugin/TextToSpeechPlugin.swift
+@@ -77,7 +77,9 @@ public class TextToSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
+         }
+ 
+         call.resolve([
+-            "voices": res
++            "voices": res,
++            // Corner: is the user playing music from another app right now?
++            "otherAudioPlaying": AVAudioSession.sharedInstance().isOtherAudioPlaying
+         ])
+     }
+ 

@@ -10,3 +10,7 @@ coverage
 tests/tmp
 BOXING_APP_PROMPT.md
 !public/models/boxer.glb
+__pycache__
+
+# personal tracking recordings stay on this PC
+tests/fixtures/*.json

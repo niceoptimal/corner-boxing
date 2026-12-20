@@ -1,28 +1,37 @@
 import { useState } from 'react';
 import { useStore } from '../app/store';
-import { NUMBER_SYSTEM } from '../engine/combos';
 import { Page } from '../ui/components';
-import { Demo3D } from '../ui/Demo3D';
 import type { DemoMove } from '../ui/StickFigure';
+import { Demo3D } from './lazy';
 
-const MOVES: Record<string, DemoMove[]> = { '1': ['jab'], '2': ['cross'], '3': ['leadHook'], '4': ['rearHook'], '5': ['leadUppercut'], '6': ['rearUppercut'], B: ['jabBody', 'leadHookBody'], 'Slip / Roll / Duck': ['slipLeft', 'slipRight', 'roll', 'duck'] };
+const ITEMS: { k: string; name: string; desc: string; moves: DemoMove[] }[] = [
+  { k: '1', name: 'Jab', desc: 'Straight punch with the lead hand', moves: ['jab'] },
+  { k: '2', name: 'Cross', desc: 'Straight punch with the rear hand', moves: ['cross'] },
+  { k: '3', name: 'Lead hook', desc: 'Lead hand, elbow bent, round the side', moves: ['leadHook'] },
+  { k: '4', name: 'Rear hook', desc: 'Rear hand, elbow bent, round the side', moves: ['rearHook'] },
+  { k: '5', name: 'Lead uppercut', desc: 'Lead hand, straight up the middle', moves: ['leadUppercut'] },
+  { k: '6', name: 'Rear uppercut', desc: 'Rear hand, straight up the middle', moves: ['rearUppercut'] },
+  { k: 'Body', name: 'To the body', desc: 'After a number: “3 body” is a lead hook to the ribs', moves: ['jabBody', 'leadHookBody'] },
+  { k: 'Slip', name: 'Slips', desc: 'Head just outside a straight punch', moves: ['slipLeft', 'slipRight'] },
+  { k: 'Roll', name: 'Roll and duck', desc: 'Bend the knees and go under a hook', moves: ['roll', 'duck'] },
+];
 
 export function Numbers() {
   const { settings } = useStore();
-  const [sel, setSel] = useState(NUMBER_SYSTEM[0].num);
-  const cur = NUMBER_SYSTEM.find((n) => n.num === sel) ?? NUMBER_SYSTEM[0];
+  const [sel, setSel] = useState('1');
+  const cur = ITEMS.find((n) => n.k === sel)!;
+  const south = settings.stance === 'southpaw';
   return (
-    <Page title="The numbers">
-      <p className="muted" style={{ marginTop: 0 }}>The coach calls punches by number. “Body” after a number sends it downstairs: “3 body” = lead hook to the body. {settings.stance === 'southpaw' ? 'Southpaw: lead = right hand.' : 'Orthodox: lead = left hand.'}</p>
-      <div className="card" style={{ padding: 10, marginBottom: 14 }}>
-        <Demo3D key={sel} moves={MOVES[sel] ?? ['guard']} southpaw={settings.stance === 'southpaw'} height={300} />
-        <div className="num-caption"><span className="n">{cur.num.length <= 2 ? cur.num : ''}</span><div><b>{cur.name}</b><span>{cur.desc}</span></div></div>
+    <Page title="Punch numbers">
+      <p className="lead">Coaches call punches by number. Odd numbers are your lead hand, even numbers your rear hand. You’re {south ? 'southpaw, so your lead hand is the right' : 'orthodox, so your lead hand is the left'}.</p>
+      <div className="card lesson-demo">
+        <Demo3D key={sel} moves={cur.moves} southpaw={south} height={300} />
+        <div className="num-caption" aria-live="polite"><span className="n">{cur.k}</span><div><b>{cur.name}</b><span>{cur.desc}</span></div></div>
       </div>
-      <div className="num-grid">
-        {NUMBER_SYSTEM.map((n) => (
-          <button key={n.num} className={`num-pick ${n.num === sel ? 'on' : ''}`} onClick={() => setSel(n.num)}>
-            <span className="n">{n.num.length <= 2 ? n.num : '↯'}</span>
-            <span className="l">{n.name}</span>
+      <div className="num-grid" role="radiogroup" aria-label="Punch">
+        {ITEMS.map((n) => (
+          <button key={n.k} role="radio" aria-checked={n.k === sel} className={`num-pick ${n.k === sel ? 'on' : ''}`} onClick={() => setSel(n.k)}>
+            <span className="n">{n.k}</span><span className="l">{n.name}</span>
           </button>
         ))}
       </div>
