@@ -16,8 +16,9 @@ const LABEL: Record<DemoMove, string> = {
   slipLeft: 'Slip left', slipRight: 'Slip right', roll: 'Roll', duck: 'Duck', pullBack: 'Pull back', pivot: 'Pivot', stepBack: 'Step back',
 };
 
-/** `compact`: just the fighter on a transparent background, looping (for live screens like calibration). */
-export function Demo3D({ moves, southpaw = false, height = 360, compact = false }: { moves: DemoMove[]; southpaw?: boolean; height?: number; compact?: boolean }) {
+/** `compact`: just the fighter on a transparent background, looping (for live screens like calibration).
+ * `fullBody`: with `compact`, frames him from head to boots (for moves where the feet matter). */
+export function Demo3D({ moves, southpaw = false, height = 360, compact = false, fullBody = false }: { moves: DemoMove[]; southpaw?: boolean; height?: number; compact?: boolean; fullBody?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [speed, setSpeed] = useState(1);
   const [highlights, setHighlights] = useState(true);
@@ -50,7 +51,7 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false 
       const W = cv.clientWidth, H = cv.clientHeight;
       if (W !== w || H !== h) { w = W; h = H; fig.resize(W, H); }
       az += (c.az - az) * (c.drag ? 1 : Math.min(1, dt / 140)); // the angle buttons swing the camera round
-      if (compact) fig.setView(-24, 3.0, 1.3, 1.02); else fig.setView(az, 3.55, 1.3, 0.9);
+      if (compact) fig.setView(-24, fullBody ? 4.0 * Math.max(1, 0.62 * H / Math.max(1, W)) : 3.0, 1.3, fullBody ? 0.9 : 1.02); else fig.setView(az, 3.55, 1.3, 0.9);
       const cur = seq[mi];
       if (c.skip) { c.skip = false; pauseUntil = 0; }
       if (pausedNote && now >= pauseUntil) { pausedNote = null; setNote(null); }
@@ -88,7 +89,7 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false 
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); io.disconnect(); fig.dispose(); };
-  }, [key, southpaw, compact]);
+  }, [key, southpaw, compact, fullBody]);
 
   if (failed) return <div className="small muted" style={{ padding: 20, textAlign: 'center' }}>3D isn’t available on this device.</div>;
 
@@ -110,7 +111,7 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false 
             <span style={{ color: 'var(--accent)' }}>● </span>{note.text}
           </button>
         )}
-        <div className="small muted" style={{ position: 'absolute', right: 10, top: 12, fontSize: 11 }}>drag to rotate</div>
+        <div className="small muted" style={{ position: 'absolute', right: 10, top: 12, fontSize: 15 }}>Drag to rotate</div>
       </div>
       <div className="row wrap" style={{ gap: 8, marginTop: 10, justifyContent: 'center' }}>
         <button className="btn" onClick={() => setPlaying((p) => !p)} style={{ minWidth: 70 }}>{playing ? <Pause size={18} /> : <Play size={18} />}</button>

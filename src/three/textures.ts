@@ -19,7 +19,7 @@ const css = (h: number) => `#${h.toString(16).padStart(6, '0')}`;
 export interface KitColors { shorts: number; trim: number; boots: number; bootTrim: number; sole: number; lace: number; glove: number; gloveTrim: number; mittBack: number; mittTrim: number; strap: number; text: number; band: number }
 /** Order of the palette cells baked into the model's UVs (scripts/blender/build_boxer.py: PAL). */
 const CELLS: (keyof KitColors)[] = ['shorts', 'trim', 'boots', 'bootTrim', 'sole', 'lace', 'glove', 'gloveTrim', 'mittBack', 'mittTrim', 'strap'];
-const ROUGH: Record<string, number> = { shorts: 0.66, trim: 0.62, boots: 0.5, bootTrim: 0.55, sole: 0.8, lace: 0.85, glove: 0.3, gloveTrim: 0.36, mittBack: 0.42, mittTrim: 0.4, strap: 0.6 };
+const ROUGH: Record<string, number> = { shorts: 0.82, trim: 0.74, boots: 0.5, bootTrim: 0.55, sole: 0.8, lace: 0.85, glove: 0.3, gloveTrim: 0.36, mittBack: 0.42, mittTrim: 0.4, strap: 0.6 };
 
 /** Kit atlas: waistband lettering in the top half, 16 colour cells in the bottom half. */
 export function kitTexture(k: KitColors): THREE.CanvasTexture {
@@ -130,10 +130,10 @@ export function ringCanvasTextures(): { map: THREE.CanvasTexture; bump: THREE.Ca
     g.fillStyle = 'rgba(24,23,22,.82)'; g.font = `900 italic ${0.42 * M}px "Arial Black", Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.save(); g.translate(N / 2, N / 2 + 1.62 * M); g.scale(1, 1.25); g.fillText('CORNER', 0, 0); g.restore();
     g.globalCompositeOperation = 'source-atop';
-    for (let i = 0; i < 900; i++) { // scuffs and wear
-      const a = r() * 6.28, d = Math.sqrt(r()) * N * 0.5, x = N / 2 + Math.cos(a) * d, y = N / 2 + Math.sin(a) * d, L = 4 + r() * 46, b = r() * 6.28;
-      g.strokeStyle = r() > 0.45 ? `rgba(190,180,160,${0.08 + r() * 0.22})` : `rgba(34,30,26,${0.04 + r() * 0.16})`;
-      g.lineWidth = 0.6 + r() * 4; g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + r() * 16 - 8, y + r() * 16 - 8, x + Math.cos(b) * L, y + Math.sin(b) * L); g.stroke();
+    for (let i = 0; i < 420; i++) { // faint short scuffs
+      const a = r() * 6.28, d = Math.sqrt(r()) * N * 0.5, x = N / 2 + Math.cos(a) * d, y = N / 2 + Math.sin(a) * d, L = 3 + r() * 15, b = r() * 6.28;
+      g.strokeStyle = r() > 0.45 ? `rgba(190,180,160,${0.04 + r() * 0.09})` : `rgba(44,38,32,${0.02 + r() * 0.05})`;
+      g.lineWidth = 2 + r() * 7; g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(b) * L / 2 + r() * 3, y + Math.sin(b) * L / 2 + r() * 3, x + Math.cos(b) * L, y + Math.sin(b) * L); g.stroke();
     }
     g.strokeStyle = 'rgba(60,52,42,.55)'; g.lineWidth = 2; // seams
     for (const x of [N * 0.2, N * 0.8]) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, N); g.stroke(); }
@@ -168,7 +168,7 @@ export function arenaTexture(): THREE.CanvasTexture {
     const r = mulberry(7);
     const blob = (x: number, y: number, s: number, c: string, a: number, hard = 0.0) => {
       const q = g.createRadialGradient(x, y, 0, x, y, s);
-      q.addColorStop(0, `rgba(${c},${a})`); if (hard) { q.addColorStop(hard, `rgba(${c},${a * 0.86})`); q.addColorStop(hard + 0.02, `rgba(${c},${a * 1.15})`); q.addColorStop(Math.min(0.99, hard + 0.07), `rgba(${c},0)`); }
+      q.addColorStop(0, `rgba(${c},${a})`); if (hard) { q.addColorStop(hard * 0.75, `rgba(${c},${a * 0.92})`); q.addColorStop(hard, `rgba(${c},${a * 0.55})`); }
       q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.fillRect(x - s, y - s, s * 2, s * 2);
     };
     g.globalCompositeOperation = 'lighter';
@@ -187,7 +187,7 @@ export function arenaTexture(): THREE.CanvasTexture {
     const cols = ['255,214,140', '255,236,205', '150,186,255', '255,200,90', '255,140,96'];
     for (let i = 0; i < 64; i++) { // lamps and phone screens as bokeh
       const top = r() < 0.5, x = r() * w, y = top ? h * (0.06 + r() * 0.3) : h * (0.42 + r() * 0.34);
-      blob(x, y, (top ? 16 : 5) + r() * (top ? 26 : 12), cols[Math.floor(r() * cols.length)], (top ? 0.10 : 0.16) + r() * 0.22, 0.8);
+      blob(x, y, (top ? 12 : 6) + r() * (top ? 18 : 11), cols[Math.floor(r() * cols.length)], (top ? 0.08 : 0.14) + r() * 0.18, 0.72);
     }
     g.globalCompositeOperation = 'source-over';
     const im = g.getImageData(0, 0, w, h), d = im.data;

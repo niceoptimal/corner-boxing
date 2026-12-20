@@ -15,6 +15,17 @@ import { Ring } from './ring';
 import { softDisc } from './textures';
 import { mirrorIdx } from '../content/demoNotes';
 
+// three's filtered shadows rotate their samples per pixel, which shows up as a checker pattern on
+// smooth skin. A fixed grid of hardware-filtered taps is just as soft and perfectly clean.
+{
+  const a = 'float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;', c = THREE.ShaderChunk.shadowmap_pars_fragment;
+  const i = c.indexOf(a), j = c.indexOf('* 0.2;', i);
+  if (i > 0 && j > 0) {
+    const row = (y: number) => [-1.5, -0.5, 0.5, 1.5].map((x) => `texture( shadowMap, vec3( shadowCoord.xy + vec2( ${x.toFixed(1)}, ${y.toFixed(1)} ) * radius, shadowCoord.z ) )`).join(' + ');
+    THREE.ShaderChunk.shadowmap_pars_fragment = c.slice(0, i) + `shadow = ( ${[-1.5, -0.5, 0.5, 1.5].map(row).join(' + ')} ) * 0.0625;` + c.slice(j + 6);
+  }
+}
+
 export type HandKind = 'glove' | 'mitt';
 export interface HandStyle {
   kind: HandKind;
@@ -105,12 +116,12 @@ export class Figure3D {
     const dir = (c: number, i: number, x: number, y: number, z: number) => {
       const l = new THREE.DirectionalLight(c, i); l.position.set(x, y, z); l.target.position.set(0, 1, 0); this.lights.add(l, l.target); return l;
     };
-    const key = this.key = dir(0xffeeda, 5.2, -2.9, 4.2, 2.35); // ~50° to the side, ~45° up
+    const key = this.key = dir(0xffeeda, 5.0, -2.7, 4.7, 2.5); // ~47° to the side, ~52° up
     key.castShadow = true;
-    const S = opts.lowPower ? 1024 : 1536;
+    const S = 512; // coarse on purpose: the soft filter spans a few texels, and it is cheap
     key.shadow.mapSize.set(S, S);
     Object.assign(key.shadow.camera, { left: -1.15, right: 1.15, top: 1.25, bottom: -1.25, near: 2, far: 8.5 });
-    key.shadow.bias = -0.0006; key.shadow.normalBias = 0.012; key.shadow.radius = 2.5;
+    key.shadow.bias = -0.002; key.shadow.normalBias = 0.02; key.shadow.radius = 1.7; key.shadow.intensity = 0.72;
     dir(0xc6d4f2, 0.95, 3.2, 1.3, 2.8);          // weak cool fill (about 5:1), low enough to open up the neck
     dir(0xffc878, 4.2, 2.6, 2.5, -2.8);          // warm rim
     dir(0x8fb4ff, 3.4, -2.7, 2.1, -2.8);         // cool rim

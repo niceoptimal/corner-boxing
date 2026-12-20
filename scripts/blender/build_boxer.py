@@ -61,7 +61,7 @@ for side in ('l', 'r'):
         (side + '-upperarm-scale-horiz-incr', 0.1), (side + '-upperarm-scale-depth-incr', 0.1),
         (side + '-lowerarm-muscle-incr', 0.6), (side + '-lowerarm-scale-horiz-incr', 0.1),
         (side + '-upperleg-muscle-incr', 0.5), (side + '-lowerleg-muscle-incr', 0.6),
-        (side + '-cheek-bones-incr', 0.5), (side + '-cheek-volume-decr', 0.3), (side + '-eye-scale-incr', 0.35), (side + '-eye-height2-incr', 0.35),
+        (side + '-cheek-bones-incr', 0.2), (side + '-eye-scale-incr', 0.12),
     ]
 info['targets'] = [{'target': t, 'value': v} for t, v in BUILD]
 info['rig'] = 'mixamo'
@@ -112,7 +112,7 @@ REST = {o.name: co(o) for o in (body, brows, lashes, eyes)}
 BLINK = capture([(EX + 'eye-left-closure', 1.0), (EX + 'eye-right-closure', 1.0)])
 EFFORT = capture([(EX + 'eyebrows-left-down', 0.8), (EX + 'eyebrows-right-down', 0.8), (EX + 'mouth-compression', 0.6),
                   (EX + 'eye-left-slit', 0.35), (EX + 'eye-right-slit', 0.35), (EX + 'nose-compression', 0.5)])
-PARTNER = capture([('head/head-age-incr', 0.5), ('head/head-fat-incr', 0.25), ('head/head-round', 0.3), ('nose/nose-width1-incr', 0.5),
+PARTNER = capture([('head/head-age-incr', 0.5), ('head/head-fat-incr', 0.45), (EX + 'mouth-corner-puller', 0.22), (EX + 'eyebrows-left-up', 0.12), ('head/head-round', 0.3), ('nose/nose-width1-incr', 0.5),
                    ('nose/nose-scale-vert-incr', 0.35), ('chin/chin-height-incr', 0.3), ('chin/chin-cleft-incr', 0.4),
                    ('forehead/forehead-scale-vert-incr', 0.4), ('mouth/mouth-lowerlip-volume-incr', 0.3),
                    ('eyes/l-eye-bag-incr', 0.4), ('eyes/r-eye-bag-incr', 0.4), ('neck/neck-scale-horiz-incr', 0.3)])
@@ -620,6 +620,16 @@ bpy.data.objects.remove(col, do_unlink=True)
 print('SHORTS', sv.min(0), sv.max(0), len(sv), len(sf))
 es = face_edges(sf)
 sv = lap_smooth(sv, es, 2, 0.4)
+# gathers under the elastic, and slow waves running down to the hem (outwards only, so the cloth
+# never cuts into the legs)
+for i in range(len(sv)):
+    if col_of[i] >= NC or row_of[i] <= 4:
+        continue
+    th = 2 * math.pi * col_of[i] / NC
+    dn = (row_of[i] - 4) / (NR - 4)
+    gather = (math.sin(13 * th + 1.1) + 0.7 * math.sin(19 * th + .4) + 1.2) * .0026 * smoothstep(0, .06, dn) * (1 - smoothstep(.12, .42, dn))
+    wave = (math.sin(7 * th + 2.0 * dn) + 0.6 * math.sin(11 * th - 1.5 * dn + 2) + 1.2) * .0050 * smoothstep(.2, .9, dn)
+    sv[i] += np.array([math.sin(th), -math.cos(th), 0]) * (gather + wave)
 W_s = lap_smooth(weights_from_body(sv, 24), es, 14, 0.5)
 for s in ('Left', 'Right'):  # cloth never follows the shin
     W_s[:, BI[s + 'UpLeg']] += W_s[:, BI[s + 'Leg']]
@@ -1204,6 +1214,8 @@ def save_image(name, rgb, fmt):
 IMG_N = save_image('skin_normal', NRM_T * 0.5 + 0.5, 'JPEG')
 half_ = lambda a: (a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2]) / 4
 fine_r = half_(np.clip(RGH[:, :, 0] - detail * 1.5 * w, .25, .9))
+face_ = half_(RGH[:, :, 1])
+AO_T = AO_T + (1 - AO_T) * 0.45 * face_
 IMG_ORM = save_image('skin_orm', np.dstack([AO_T, fine_r, np.zeros_like(AO_T)]), 'PNG')
 
 
@@ -1247,7 +1259,7 @@ def skin_material(name, hair_top, fade, beard, tint):
         return n_.outputs[0]
     hx, hy, hz = op('ABSOLUTE', sep.outputs[0]), sep.outputs[1], sep.outputs[2]
     grain = noise(160, 3)
-    wob = op('MULTIPLY', op('SUBTRACT', noise(22, 2), 0.5), 0.05)
+    wob = op('MULTIPLY', op('SUBTRACT', noise(22, 2), 0.5), 0.09)
     # hairline height by depth: forehead -> temple -> sideburn -> round the ear -> nape
     cr = N('ShaderNodeFloatCurve')
     cv = cr.mapping.curves[0]
@@ -1258,7 +1270,7 @@ def skin_material(name, hair_top, fade, beard, tint):
     cr.mapping.update()
     L(op('DIVIDE', op('ADD', hy, 0.15), 1.9), cr.inputs['Value'])
     limit = op('SUBTRACT', op('MULTIPLY', cr.outputs[0], 2.0), 1.0)
-    hair = ss(-0.015, 0.03, op('SUBTRACT', op('ADD', hz, wob), limit))
+    hair = ss(-0.07, 0.10, op('SUBTRACT', op('ADD', hz, wob), limit))
     dens = op('ADD', op('MULTIPLY', ss(0.10, 0.62, hz), hair_top - fade), fade)  # skin fade at the sides
     hair = op('MULTIPLY', op('MULTIPLY', hair, dens), op('ADD', 0.80, op('MULTIPLY', grain, 0.42)), True)
     # beard: jaw and chin, moustache, leaving the lips free
@@ -1421,7 +1433,7 @@ if '--blend' in argv:
 bpy.ops.export_scene.gltf(
     filepath=OUT, export_format='GLB', use_selection=True,
     export_apply=False, export_skins=True, export_animations=False,
-    export_morph=True, export_morph_normal=True, export_image_format='AUTO', export_yup=True,
+    export_morph=True, export_morph_normal=True, export_tangents=True, export_image_format='AUTO', export_yup=True,
     export_vertex_color='ACTIVE',
 )
 print('EXPORTED', OUT, os.path.getsize(OUT))

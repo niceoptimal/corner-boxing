@@ -208,7 +208,8 @@ export class HumanRig {
       map: partner && partnerMap ? partnerMap : bodySrc.map, color: kit.skin, normalMap: bodySrc.normalMap, normalScale: new THREE.Vector2(1, 1),
       roughnessMap: bodySrc.roughnessMap, aoMap: bodySrc.roughnessMap, roughness: 1, metalness: 0, envMapIntensity: 0.9,
     }));
-    // normalScale.y: GLTFLoader keeps glTF's +Y green channel, the same convention three uses here
+    // The model ships its own tangents, so the green channel is used as baked. Without them three derives
+    // tangents in a flipped v, and normalScale.y would have to be negative.
     if (skin.map) skin.map.anisotropy = 4;
     softSkin(skin);
     this.meshes.body.material = skin;
@@ -225,7 +226,7 @@ export class HumanRig {
     this.meshes.glove_L.material = this.gloveMat.L; this.meshes.glove_R.material = this.gloveMat.R;
     const mf = mittFaceTextures();
     tex(mf.map); tex(mf.bump); tex(mf.glow);
-    const face = new THREE.MeshStandardMaterial({ map: mf.map, bumpMap: mf.bump, bumpScale: 1.4, roughness: 0.44, vertexColors: true, emissive: 0x000000, emissiveMap: mf.glow });
+    const face = new THREE.MeshStandardMaterial({ map: mf.map, bumpMap: mf.bump, bumpScale: 1.4, roughness: 0.5, emissive: 0x000000, emissiveMap: mf.glow });
     this.faceMat = { L: keep(face), R: keep(face.clone()) };
     this.meshes.mittface_L.material = this.faceMat.L; this.meshes.mittface_R.material = this.faceMat.R;
     const eye = keep(new THREE.MeshStandardMaterial({ map: src('eyes').map, roughness: 0.06, metalness: 0, color: 0xc9c4bf, envMapIntensity: 1.6 }));
@@ -233,7 +234,7 @@ export class HumanRig {
     for (const n of ['brows', 'lashes']) {
       this.meshes[n].material = keep(new THREE.MeshStandardMaterial({ map: src(n).map, color: 0x1a1512, roughness: 0.9, alphaTest: n === 'brows' ? 0.35 : 0.4, side: THREE.DoubleSide, alphaToCoverage: true }));
     }
-    for (const [n, m] of Object.entries(this.meshes)) { m.castShadow = !/eyes|brows|lashes|face/.test(n); m.receiveShadow = !/brows|lashes/.test(n); }
+    for (const [n, m] of Object.entries(this.meshes)) { m.castShadow = !/eyes|brows|lashes|mitt/.test(n); m.receiveShadow = !/brows|lashes|mitt/.test(n); } // the pads stay clean, and cast no blobs over the muscles
     // face morphs: the pad holder's different features are folded in once; blink and effort stay live
     for (const n of ['body', 'brows', 'lashes', 'eyes']) {
       const m = this.meshes[n], dict = m.morphTargetDictionary;
@@ -515,8 +516,8 @@ export class HumanRig {
     for (const m of this.morphs) {
       const inf = m.mesh.morphTargetInfluences!;
       // upper lids rest slightly lowered: wide-open eyes look startled
-      if (m.blink >= 0) inf[m.blink] = clamp(0.10 + 0.9 * b, 0, 1);
-      if (m.effort >= 0) inf[m.effort] = 0.12 + 0.75 * eff;
+      if (m.blink >= 0) inf[m.blink] = clamp(0.20 + 0.8 * b, 0, 1);
+      if (m.effort >= 0) inf[m.effort] = 0.02 + 0.75 * eff;
     }
   }
 

@@ -19,7 +19,8 @@ export function PadHolderPreview({ stance, height = 190 }: { stance: 'orthodox' 
       raf = requestAnimationFrame(loop);
       if (!visible || document.hidden || now - last < 32) return;
       last = now;
-      const c = cv.current!;
+      const c = cv.current;
+      if (!c) return;
       if (c.clientWidth !== w || c.clientHeight !== h) {
         w = c.clientWidth; h = c.clientHeight;
         fig.resize(w, h);
