@@ -1,6 +1,7 @@
 // Shadowboxing rounds: round timer, occasional callouts, live punch count, guard warnings,
 // end-of-round report. The coach talks like one: repeated mistakes get a correction, fixed ones
 // get a "better", and there's room to breathe in between.
+import { FormWatch, fromGuard, fromPunch } from './review/report';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { params } from '../engine/adaptive';
@@ -10,7 +11,9 @@ import { totalPunches } from '../engine/metrics';
 import type { TrackerOutput } from '../engine/tracker';
 import type { WeakPoint } from '../engine/skillModel';
 import { CameraStage, type StageApi } from './CameraStage';
-import { allowAutoPause, Feedback, GetReady, Live, metricsDelta, PunchReport, Recovery, TopBar, useFeedback, usePauseWhenHidden, useReady, useTick, type BlockResult, type SessionCtx } from './common';
+import { reviewLog } from './review/moments';
+import type { CornerTalk } from './cornerMan';
+import { allowAutoPause, CornerCard, cornerOf, useTimers, Feedback, GetReady, Live, metricsDelta, PunchReport, Recovery, TopBar, useFeedback, usePauseWhenHidden, useReady, useTick, type BlockResult, type SessionCtx } from './common';
 import { CorrectionCoach, flawShort, roundLine, vary } from './coachLines';
 import { fmtTime } from '../ui/components';
 
@@ -19,6 +22,7 @@ const TIPS = [
   'Step off at an angle.', 'Throw in threes.', 'Jab to the body, then the head.', 'Sit down on your punches.', 'Breathe out on every shot.',
   'Pivot out after the hook.', 'Change levels.', 'Hands home, chin down.', 'Stay on your toes.', 'Last punch, then out.', 'Picture him in front of you.',
 ];
+const TITLE = 'Shadowboxing';
 const LABEL: Record<string, string> = { jab: 'jab', cross: 'cross', leadHook: 'hook', rearHook: 'rear hook', leadUppercut: 'uppercut', rearUppercut: 'rear uppercut' };
 
 export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: SessionCtx; cfg: { rounds: number; roundSec: number; restSec: number }; weakPoints?: WeakPoint[]; onDone: (r: BlockResult) => void }) {
@@ -43,7 +47,11 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
   const [gassed, setGassed] = useState<string | null>(null);
   const gassedRef = useRef(false);
   const lastPunch = useRef('');
+  const watch = useRef<FormWatch>(null as unknown as FormWatch);
   const ready = useReady(ctx.coach);
+  const corner = cornerOf(ctx.metrics.m, settings.stance);
+  const [talk, setTalk] = useState<CornerTalk | null>(null);
+  const later = useTimers();
   const coach = ctx.coach;
   usePauseWhenHidden(apiRef, coach, () => clock.current.phase === 'round' && !gassedRef.current && !finished.current);
 
@@ -59,19 +67,26 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
       if (e.type === 'roundStart') {
         coach.sfx.bell(1);
         coach.say(e.round === total && total > 1 ? vary('last', ['Last round. Leave it all here.', 'Last round. Let’s go.']) : `Round ${e.round}. ${vary('start', ['Work.', 'Let’s go.', 'Start behind the jab.'])}`, 'essential', 'urgent');
-        snap.current = structuredClone(ctx.metrics.m); setReport(null);
+        snap.current = structuredClone(ctx.metrics.m); setReport(null); setTalk(null);
         lastPunch.current = '';
         nextTipAt.current = performance.now() + 11000;
       }
       if (e.type === 'half') coach.say('Halfway.', 'normal');
       if (e.type === 'warning') { coach.sfx.clapper(); coach.say(vary('ten', ['Ten seconds! Finish strong!', 'Ten seconds! Let your hands go!']), 'normal'); }
-      if (e.type === 'restWarning') coach.say('Ten seconds. Back in your stance.', 'essential');
+      if (e.type === 'restWarning') coach.say(corner.reminder() ?? 'Ten seconds. Back in your stance.', 'essential');
       if (e.type === 'roundEnd') {
         coach.sfx.bell(3); ctx.metrics.addRound();
         const d = metricsDelta(snap.current, ctx.metrics.m);
         setReport(d);
         // the very last round of a workout: the closing line gives the numbers
-        coach.say(e.round >= total && ctx.last ? 'Time!' : roundLine(d, settings.stance, { last: e.round >= total }), 'essential', 'urgent');
+        if (e.round >= total) coach.say(ctx.last ? 'Time!' : roundLine(d, settings.stance, { last: true }), 'essential', 'urgent');
+        else {
+          coach.say('Time.', 'essential', 'urgent');
+          const t = corner.rest(TITLE, e.round, reviewLog(ctx.metrics.m).roundCounts(TITLE, e.round), d, cfg.restSec);
+          setTalk(t);
+          // after the bell, with a breath in between
+          later(() => { if (clock.current.phase === 'rest' && !gassedRef.current) coach.say(t.say, 'essential'); }, 2200);
+        }
       }
       if (e.type === 'done') finish({ gassed: false });
     }
@@ -95,13 +110,15 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
     if (!inRound) return;
     ctx.metrics.addActive(dt);
     if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false, dt);
+    watch.current ??= new FormWatch(api.tracker.opts.calib);
+    api.mistake(watch.current.feed(out, clock.current.round));
     const closing = clock.current.remainingSec < 11; // the last ten seconds are for throwing
     for (const ev of out.punches) {
       ctx.metrics.addPunch(ev);
       lastPunchAt.current = now;
       lastPunch.current = ev.base === 'unclear' ? '' : `${ev.target === 'body' ? 'body ' : ''}${LABEL[ev.base]}`;
       const say = closing ? null : corrections.onPunch(ev, now);
-      if (ev.verdict.status === 'flawed') api.flag(ev.verdict.reason ?? 'flawed');
+      api.mistake(fromPunch(ev, out, api.tracker, clock.current.round));
       if (say) {
         coach.say(say, 'normal');
         const good = ev.verdict.status === 'clean';
@@ -110,7 +127,7 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
       }
     }
     if (out.guardDropped) {
-      ctx.metrics.addGuardDrop(); api.flag('guard dropped');
+      ctx.metrics.addGuardDrop(); api.mistake(fromGuard(out, api.tracker, clock.current.round));
       coach.sfx.warn(); showFb(out.form?.cue ?? 'Hands up!', 'bad', 1600);
       const say = corrections.onGuardDrop(out.form?.cue, now);
       if (say) coach.say(say, 'essential');
@@ -154,7 +171,7 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
   const count = () => Math.max(0, totalPunches(ctx.metrics.m) - totalPunches(snap.current));
   return (
     <CameraStage boxing thresholds={thresholds} onOutput={onOutput} onGassed={onGassed} onPauseChange={onPause} apiRef={apiRef}
-      record={ctx.record ? { title: 'Shadowboxing' } : null} dim={phase !== 'round'}>
+      review={{ metrics: ctx.metrics.m, title: TITLE }} record={ctx.record ? { title: 'Shadowboxing' } : null} dim={phase !== 'round'}>
       <div className="hud">
         {phase !== 'rest' && <TopBar label={`Round ${Math.max(1, c.round)}/${c.cfg.rounds}`} time={() => (c.phase === 'ready' ? cfg.roundSec : c.remainingSec)} warn={() => c.phase === 'round' && c.remainingSec <= 10}
           statLabel="Guard drops" stat={drops} statClass={() => (drops() ? 'bad' : 'good')} />}
@@ -163,7 +180,8 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
           {phase === 'rest' && !holding && (
             <div className="s-panel">
               <Live className="s-count" get={() => fmtTime(c.remainingSec)} />
-              {report ? <PunchReport m={report} title={`Round ${c.round} of ${c.cfg.rounds} done`} /> : <div className="s-sub">Round {c.round + 1} next</div>}
+              {report && talk && <CornerCard talk={talk} />}
+              {report ? <PunchReport m={report} brief={!!talk} title={`Round ${c.round} of ${c.cfg.rounds} done`} /> : <div className="s-sub">Round {c.round + 1} next</div>}
             </div>
           )}
         </div>

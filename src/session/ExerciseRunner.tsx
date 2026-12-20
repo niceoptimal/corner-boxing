@@ -7,6 +7,7 @@ import type { TrackerOutput } from '../engine/tracker';
 import { CameraStage, type StageApi } from './CameraStage';
 import { allowAutoPause, capital, Feedback, Live, Recovery, useFeedback, usePauseWhenHidden, useReady, useTick, useTimers, type BlockResult, type SessionCtx } from './common';
 import { vary } from './coachLines';
+import { FormWatch, fromRep } from './review/report';
 import { distance } from '../data/settings';
 import { fmtTime, Ring } from '../ui/components';
 
@@ -31,6 +32,8 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
   const counter = useRef<RepCounter>(null as unknown as RepCounter);
   counter.current ??= makeCounter(items[0].id);
   const held = useRef(0);
+  const repAt = useRef(-Infinity);
+  const watch = useRef(new FormWatch(null, 1200));
   const scale = useRef(ctx.intensity < 1 ? 0.8 : 1);
   const paused = useRef(false);
   const anyGassed = useRef(false);
@@ -120,7 +123,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
       } else if (e.verdict.status === 'flawed') {
         coach.sfx.bad();
         const why = capital(e.verdict.reason ?? 'not clean');
-        api.flag(e.verdict.reason ?? 'flawed rep');
+        api.mistake(fromRep(e.verdict, item.id, out.t, repAt.current));
         showFb(why, 'bad', 2200);
         if (out.t - flawSaidAt.current > 3500) {
           coach.say(flawSaidAt.current < 0 ? `${why}. That one doesn’t count.` : `${why}.`, 'essential');
@@ -128,6 +131,8 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
         }
       } else showFb('Didn’t see that one', 'accent');
     }
+    if (u.events.length) repAt.current = out.t;
+    if (item.id === 'plank') api.mistake(watch.current.plank(u.cue, out.t));
     if (hold && u.held !== undefined) {
       const was = Math.floor(held.current), whole = Math.floor(u.held);
       ctx.metrics.addPlank(u.held - held.current); // as it goes, so stopping early keeps what you did
@@ -159,7 +164,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
   const size = Math.min(innerWidth * 0.84, innerHeight * 0.48);
   return (
     <CameraStage boxing={false} needFullBody onOutput={onOutput} onGassed={onGassed} onPauseChange={(v) => { paused.current = v; }} apiRef={apiRef}
-      record={ctx.record ? { title: info.name } : null} messages={phase !== 'between'}>
+      review={{ metrics: ctx.metrics.m, title: info.name }} record={ctx.record ? { title: info.name } : null} messages={phase !== 'between'}>
       <div className="hud">
         <div className="s-top">
           <div><div className="s-lbl">{title} {idx + 1}/{items.length}</div><div className="s-sub" style={{ marginTop: 6 }}>{info.name}</div></div>

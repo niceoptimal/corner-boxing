@@ -13,11 +13,14 @@ import { totalPunches } from '../engine/metrics';
 import type { PunchBase, PunchEvent } from '../engine/types';
 import type { TrackerOutput } from '../engine/tracker';
 import { CameraStage, type StageApi } from './CameraStage';
-import { allowAutoPause, CallChips, capital, Feedback, GetReady, metricsDelta, PunchReport, Recovery, TopBar, useFeedback, usePauseWhenHidden, useReady, useTick, useInterval, Live, type BlockResult, type SessionCtx } from './common';
-import { flawLine, flawShort, praise, roundLine, vary } from './coachLines';
+import { reviewLog } from './review/moments';
+import type { CornerTalk } from './cornerMan';
+import { allowAutoPause, CallChips, capital, CornerCard, cornerOf, useTimers, Feedback, GetReady, metricsDelta, PunchReport, Recovery, TopBar, useFeedback, usePauseWhenHidden, useReady, useTick, useInterval, Live, type BlockResult, type SessionCtx } from './common';
+import { flawLine, flawShort, praise, vary } from './coachLines';
 import { BotCanvas } from './BotCanvas';
 import type { BotScene } from './botDraw';
 import { fmtTime } from '../ui/components';
+import { FormWatch, fromAttack, fromGuard, fromMitt, fromPunch } from './review/report';
 
 export interface PadsConfig {
   rounds: number; roundSec: number; restSec: number;
@@ -73,8 +76,11 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
   const [gassed, setGassed] = useState<string | null>(null);
   const gassedRef = useRef(false);
   const [fb, showFb] = useFeedback();
-  const roundCombos = useRef({ total: 0, clean: 0 });
   const ready = useReady(ctx.coach);
+  const title = cfg.title ?? 'Pads';
+  const corner = cornerOf(ctx.metrics.m, settings.stance);
+  const [talk, setTalk] = useState<CornerTalk | null>(null);
+  const later = useTimers();
   const coach = ctx.coach;
   /** lessons and the placement test: same conditions for every combo, so no pace changes */
   const fixed = !!cfg.fixedCombos;
@@ -101,7 +107,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
 
   const startRound = (round: number) => {
     roundSnap.current = structuredClone(ctx.metrics.m);
-    roundCombos.current = { total: 0, clean: 0 };
+    setTalk(null);
     redo.current = { combo: null, n: 0 };
     closing.current = false; steppedUp.current = false;
     if (!fixed) flow.roundStart(round);
@@ -121,7 +127,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
       }
       if (e.type === 'half') coach.say('Halfway.', 'normal', 'low');
       if (e.type === 'warning') { coach.sfx.clapper(); closing.current = true; redo.current = { combo: null, n: 0 }; coach.say(vary('ten', ['Ten seconds! Empty the tank!', 'Ten seconds! Fast hands!']), 'normal'); }
-      if (e.type === 'restWarning') coach.say('Ten seconds. Back in your stance.', 'essential');
+      if (e.type === 'restWarning') coach.say(corner.reminder() ?? 'Ten seconds. Back in your stance.', 'essential');
       if (e.type === 'roundEnd') {
         coach.sfx.bell(3);
         ctx.metrics.addRound();
@@ -129,7 +135,13 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
         scene.current.resting = true;
         const d = metricsDelta(roundSnap.current, ctx.metrics.m);
         setReport(d);
-        if (e.round < clock.current.cfg.rounds) coach.say(roundLine(d, settings.stance, { pads: roundCombos.current }), 'essential', 'urgent');
+        if (e.round < clock.current.cfg.rounds) {
+          coach.say('Time.', 'essential', 'urgent');
+          const t = corner.rest(title, e.round, reviewLog(ctx.metrics.m).roundCounts(title, e.round), d, cfg.restSec);
+          setTalk(t);
+          // after the bell, with a breath in between
+          later(() => { if (clock.current.phase === 'rest' && !gassedRef.current) coach.say(t.say, 'essential'); }, 2200);
+        }
       }
       if (e.type === 'done') finish({ gassed: false });
     }
@@ -173,19 +185,21 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     redraw();
   };
 
+  const round = () => (fixed ? undefined : clock.current.round);
+  const watch = useRef<FormWatch>(null as unknown as FormWatch);
   const onCueResolved = (c: Cue, now: number, ev?: PunchEvent) => {
     if (c.kind === 'mitt') {
       if (c.grade === 'perfect' || c.grade === 'good' || c.grade === 'flawed')
         coach.sfx.pop({ base: c.token.base, target: c.token.target, speed: c.grade === 'perfect' ? 1 : ev ? Math.max(0.35, (420 - (ev.tPeak - ev.tStart)) / 260) : 0.6 });
       else if (c.grade !== 'unclear' && !buzzed.current) { buzzed.current = true; coach.sfx.bad(); } // one buzz per combo is plenty
-      if (c.grade === 'miss' || c.grade === 'wrong' || c.grade === 'flawed') apiRef.current?.flag(c.reason ?? c.grade);
+      if (combo.current) apiRef.current?.mistake(fromMitt(c, ev, combo.current, now, round()));
       redraw();
       return;
     }
     const a = c as AttackCue;
+    apiRef.current?.mistake(fromAttack(a, apiRef.current.tracker.head.offset(), round()));
     if (a.grade === 'tagged') {
       coach.sfx.thud(); scene.current.taggedAt = now; banner('TAGGED', '#ff3b3b');
-      apiRef.current?.flag(`tagged (${a.attack})`);
     } else if (a.grade === 'perfect' || a.grade === 'dodged') {
       coach.sfx.whoosh(); coach.sfx.good();
       banner(a.move === 'duck' || a.move === 'roll' ? 'UNDER IT!' : a.move === 'pullBack' ? 'SAFE!' : 'SLIPPED!', '#22e07a');
@@ -199,6 +213,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
 
   const onComboDone = (b: BotCombo, now: number) => {
     const r = b.result!;
+    if (b.noShow) apiRef.current?.takeBack(b); // resting isn't a mistake
     setCombo(null);
     redraw();
     const gap = 550 + Math.max(0, pRef.current.callIntervalMs - 2400) * 0.45;
@@ -218,7 +233,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     const status = r.verdict.status;
     const clean = status === 'clean';
     const hasPunch = r.combo.some((t) => t.kind === 'punch');
-    if (hasPunch && status !== 'unclear') { ctx.metrics.addCombo(clean); roundCombos.current.total++; if (clean) roundCombos.current.clean++; }
+    if (hasPunch && status !== 'unclear') ctx.metrics.addCombo(clean);
     const pace = fixed ? null : flow.record(b.noShow ? 'noShow' : status);
     if (clean) {
       redo.current = { combo: null, n: 0 };
@@ -242,7 +257,6 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
       const reason = r.verdict.reason ?? 'not clean';
       const f = b.flaw && b.firstFlaw === r.verdict.reason ? b.flaw : null;
       showFb((f && flawShort(f.code, f.hand, settings.stance)) ?? reason, 'bad', 2000);
-      apiRef.current?.flag(reason);
       const tagged = attacks.find((a) => a.grade === 'tagged');
       const why = f ? flawLine(f.code, f.base, f.hand, settings.stance) : `${capital(reason)}.`;
       const say = tagged && coach.verbosity === 'chatty' ? `${why} ${TELL_TEXT[tagged.tell].spoken}` : why;
@@ -304,7 +318,9 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     if (!inRound) return;
     ctx.metrics.addActive(dt);
     if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false, dt);
-    if (out.guardDropped) { ctx.metrics.addGuardDrop(); api.flag('guard dropped'); }
+    if (out.guardDropped) { ctx.metrics.addGuardDrop(); api.mistake(fromGuard(out, api.tracker, round())); }
+    watch.current ??= new FormWatch(api.tracker.opts.calib);
+    api.mistake(watch.current.feed(out, round()));
     const b = combo.current;
     for (const ev of out.impacts) {
       const c = b?.onImpact(ev);
@@ -312,6 +328,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     }
     for (const ev of out.punches) {
       ctx.metrics.addPunch(ev);
+      api.mistake(fromPunch(ev, out, api.tracker, round()));
       if (b?.onFinal(ev)) redraw(); // the chip turns red; the reason comes once, when the combo ends
     }
     if (out.head) b?.onHead(out.head);
@@ -360,7 +377,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
       onOutput={onOutput}
       onGassed={onGassed}
       onPauseChange={onPause}
-      record={ctx.record ? { title: cfg.title ?? 'Pad work' } : null}
+      review={{ metrics: ctx.metrics.m, title }} record={ctx.record ? { title: cfg.title ?? 'Pad work' } : null}
       apiRef={apiRef}
       background={<BotCanvas scene={scene} />}
     >
@@ -375,7 +392,8 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
           {phase === 'rest' && !holding && (
             <div className="s-panel">
               <Live className="s-count" get={() => fmtTime(c.remainingSec)} />
-              {report ? <PunchReport m={report} pads title={`Round ${c.round} of ${c.cfg.rounds} done`} /> : <div className="s-sub">Round {c.round + 1} next</div>}
+              {report && talk && <CornerCard talk={talk} />}
+              {report ? <PunchReport m={report} pads brief={!!talk} title={`Round ${c.round} of ${c.cfg.rounds} done`} /> : <div className="s-sub">Round {c.round + 1} next</div>}
             </div>
           )}
         </div>

@@ -2,13 +2,15 @@
 import type { FrameFeatures } from '../../engine/features';
 import type { FormState } from '../../engine/formChecks';
 import { HEAD_THRESHOLDS, type HeadOffset } from '../../engine/headMovement';
+import type { ComboToken } from '../../engine/combos';
 import type { AttackCue, MittCue } from '../../engine/padBot';
 import type { ComboResult } from '../../engine/padSession';
 import type { ExerciseId } from '../../engine/repCounters';
 import type { Tracker, TrackerOutput } from '../../engine/tracker';
-import type { CalibrationProfile, HandRole, PunchEvent, PunchToken, RepVerdict } from '../../engine/types';
+import type { CalibrationProfile, HandRole, PunchEvent, RepVerdict } from '../../engine/types';
 import { punchMistake, type Mistake, type MistakeKind } from './moments';
 
+type PunchToken = Extract<ComboToken, { kind: 'punch' }>;
 type Limits = Pick<Tracker, 'punch' | 'thresholds' | 'opts'>;
 const handMax = (tr: Limits, ff: FrameFeatures | null, h: HandRole) => (ff ? tr.punch.guardThreshold(h) * ff.sw * 100 : undefined);
 const other = (h: HandRole): HandRole => (h === 'lead' ? 'rear' : 'lead');

@@ -8,6 +8,7 @@ import type { PunchEvent } from '../engine/types';
 import type { TrackerOutput } from '../engine/tracker';
 import { CameraStage, type StageApi } from './CameraStage';
 import { allowAutoPause, CallChips, capital, Feedback, GetReady, Recovery, useFeedback, usePauseWhenHidden, useReady, useTimers, type BlockResult, type SessionCtx } from './common';
+import { FormWatch, fromGuard, fromMatch, fromPunch } from './review/report';
 import { flawLine, flawShort, praise, vary } from './coachLines';
 
 export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: DrillSpec; onDone: (r: BlockResult & { passed: boolean }) => void }) {
@@ -23,6 +24,8 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
   const done = useRef(false);
   const cleanRef = useRef(0), tries = useRef(0), idle = useRef(0), unclear = useRef(0);
   const lastFlaw = useRef<PunchEvent | null>(null);
+  const lastPunch = useRef<PunchEvent | null>(null);
+  const watch = useRef<FormWatch>(null as unknown as FormWatch);
   const lastT = useRef(0);
   const apiRef = useRef<StageApi | null>(null);
   const later = useTimers();
@@ -61,8 +64,10 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
       return;
     }
     ctx.metrics.addActive(dt);
-    if (out.guardDropped) { ctx.metrics.addGuardDrop(); api.flag('guard dropped'); }
-    for (const ev of out.punches) { ctx.metrics.addPunch(ev); if (ev.verdict.status === 'flawed') lastFlaw.current = ev; matcher.current?.feed(ev); }
+    if (out.guardDropped) { ctx.metrics.addGuardDrop(); api.mistake(fromGuard(out, api.tracker)); }
+    watch.current ??= new FormWatch(api.tracker.opts.calib);
+    api.mistake(watch.current.feed(out));
+    for (const ev of out.punches) { ctx.metrics.addPunch(ev); api.mistake(fromPunch(ev, out, api.tracker)); lastPunch.current = ev; if (ev.verdict.status === 'flawed') lastFlaw.current = ev; matcher.current?.feed(ev); }
     if (out.head) matcher.current?.feed(out.head);
     const m = matcher.current;
     if (!m) {
@@ -105,7 +110,7 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
       const f = lastFlaw.current;
       const reason = r.verdict.reason ?? 'not clean';
       const form = f?.base !== 'unclear' && f?.verdict.code && f.verdict.reason === reason ? f : null;
-      api.flag(reason);
+      api.mistake(fromMatch(r, lastPunch.current, now, m));
       showFb((form && flawShort(form.verdict.code, form.hand, settings.stance)) ?? reason, 'bad', 2000);
       coach.say(form ? flawLine(form.verdict.code!, form.base as 'jab', form.hand, settings.stance) : `${capital(reason)}.`, 'essential');
       nextAt.current = now + Math.max(1100, coach.freeInMs() + 200);
@@ -125,7 +130,7 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
 
   return (
     <CameraStage boxing thresholds={thresholds} onOutput={onOutput} onGassed={onGassed} onPauseChange={onPause} apiRef={apiRef}
-      record={ctx.record ? { title: drill.title } : null}>
+      review={{ metrics: ctx.metrics.m, title: drill.title }} record={ctx.record ? { title: drill.title } : null}>
       <div className="hud">
         <div className="s-top">
           <div><div className="s-sub">{drill.title}</div></div>

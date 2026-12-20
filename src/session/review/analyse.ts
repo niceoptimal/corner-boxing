@@ -83,6 +83,11 @@ const WEIGHT: Record<MistakeKind, number> = {
   hipsSag: 6, kneesIn: 7, leanForward: 6, shallow: 4, hipsHigh: 4, armsNotOverhead: 2, feetNotWide: 2, noJump: 2,
 };
 
+/** The order of everything: how much it matters, how often it happened, how sure the camera was. */
+export const mistakeScore = (kind: MistakeKind, count: number, certainShare: number) =>
+  // twice as often counts for less than twice as bad: one habit seen 20 times isn't five other problems
+  WEIGHT[kind] * Math.sqrt(count) * (0.35 + 0.65 * certainShare);
+
 export interface Group {
   key: string;
   title: string;
@@ -112,8 +117,7 @@ export function groupMoments(all: Moment[]): Group[] {
       key, title: titleOf(moments[0]), count, moments,
       rounds: rounds.map(([k, n]) => { const [b, r] = k.split('|'); return [blocks.size > 1 ? `${b}, round ${r}` : `Round ${r}`, n] as [string, number]; }),
       unsure: certain === 0,
-      // twice as often counts for less than twice as bad: one habit seen 20 times isn't five other problems
-      score: WEIGHT[moments[0].kind] * Math.sqrt(count) * (0.35 + 0.65 * certain),
+      score: mistakeScore(moments[0].kind, count, certain),
     });
   }
   return out.sort((a, b) => b.score - a.score);

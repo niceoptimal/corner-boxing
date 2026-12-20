@@ -170,12 +170,18 @@ export function trim(all: Moment[], perGroup = PER_GROUP, perSession = PER_SESSI
 
 interface Pending extends Mistake { finish: (x: Mistake) => Moment | null; readyAt: number }
 
+/** How often one mistake happened in one round, and how often that was clearly seen. */
+export interface RoundCount { key: string; kind: MistakeKind; hand?: HandRole; n: number; sure: number }
+
 /** Everything that went wrong in one session. */
 export class ReviewLog {
   private pending: Pending[] = [];
   private recent: { kind: MistakeKind; hand?: HandRole; t: number }[] = [];
   private kept: Moment[] = [];
   private tally = new Map<string, { n: number; rounds: Record<string, number> }>();
+  private perRound = new Map<string, RoundCount>();
+  /** anything else that belongs to the session, e.g. its corner man */
+  readonly extra: Record<string, unknown> = {};
   private combosMissed = new WeakSet<object>();
   /** set once the session is stored; resolves to whether the moments could be stored too */
   saved: Promise<boolean> | null = null;
@@ -233,7 +239,12 @@ export class ReviewLog {
     const t = this.tally.get(k) ?? { n: 0, rounds: {} };
     m.nth = ++t.n;
     const r = m.round === undefined ? '' : `${m.block}|${m.round}`;
-    if (r) t.rounds[r] = (t.rounds[r] ?? 0) + 1;
+    if (r) {
+      t.rounds[r] = (t.rounds[r] ?? 0) + 1;
+      const c = this.perRound.get(`${r}|${k}`) ?? { key: k, kind: m.kind, hand: m.hand, n: 0, sure: 0 };
+      c.n++; if (isSure(m)) c.sure++;
+      this.perRound.set(`${r}|${k}`, c);
+    }
     this.tally.set(k, t);
     this.kept.push(m);
     if (this.kept.length > PER_SESSION * 1.5) this.kept = trim(this.kept);
@@ -244,6 +255,18 @@ export class ReviewLog {
     this.kept = trim(this.kept);
     for (const m of this.kept) { const t = this.tally.get(groupKey(m)); if (t) { m.total = t.n; m.rounds = t.rounds; } }
     return this.kept;
+  }
+  /** The mistakes of one round, including those still being watched. */
+  roundCounts(block: string, round: number): RoundCount[] {
+    const out = new Map<string, RoundCount>();
+    for (const [k, c] of this.perRound) if (k.startsWith(`${block}|${round}|`)) out.set(c.key, { ...c });
+    for (const p of this.pending) {
+      if (p.round !== round) continue;
+      const key = groupKey(p), c = out.get(key) ?? { key, kind: p.kind, hand: p.hand, n: 0, sure: 0 };
+      c.n++; if (p.kind !== 'missed' && (p.confidence ?? 0.8) >= SURE) c.sure++;
+      out.set(key, c);
+    }
+    return [...out.values()];
   }
   get size() { return this.kept.length + this.pending.length; }
 }

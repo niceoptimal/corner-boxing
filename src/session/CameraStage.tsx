@@ -255,8 +255,7 @@ export function CameraStage(p: Props) {
       if (v?.videoWidth) aspect = v.videoWidth / v.videoHeight;
       if (recorderRef.current) {
         if (loop.fps <= 0 || loop.fps >= SLOW_FPS) slowSince = 0;
-        else if (!(slowSince ||= t)) { /* just noted */ }
-        else if (t - slowSince > SLOW_MS) { slowSince = 0; stopFilm(); setFilming(false); toast('Filming stopped: the phone needs its power for tracking.'); }
+        else if (t - (slowSince ||= t) > SLOW_MS) { slowSince = 0; stopFilm(); setFilming(false); toast('Filming stopped: the phone needs its power for tracking.'); }
       }
       if (fixture.current) {
         if (frame) fixture.current.frames.push(frame);

@@ -5,6 +5,7 @@ import type { TrackerOutput } from '../engine/tracker';
 import { CameraStage, type StageApi } from './CameraStage';
 import { allowAutoPause, GetReady, Live, usePauseWhenHidden, useReady, useTick, useTimers, type SessionCtx } from './common';
 import { CorrectionCoach } from './coachLines';
+import { FormWatch, fromGuard } from './review/report';
 import { RingLive } from './ExerciseRunner';
 import { fmtTime } from '../ui/components';
 
@@ -15,6 +16,7 @@ export function GuardHoldRunner({ ctx, seconds, label, onDone }: { ctx: SessionC
   const good = useRef(0), total = useRef(0), lastT = useRef(0);
   const done = useRef(false);
   const paused = useRef(false);
+  const watch = useRef<FormWatch>(null as unknown as FormWatch);
   const apiRef = useRef<StageApi | null>(null);
   const cueRef = useRef({ text: null as string | null, since: 0, saidAt: -Infinity });
   const corrections = useMemo(() => new CorrectionCoach(settings.verbosity, settings.stance), [settings.verbosity, settings.stance]);
@@ -52,6 +54,8 @@ export function GuardHoldRunner({ ctx, seconds, label, onDone }: { ctx: SessionC
     if (!ready.ok()) { if (ready.feed(out) === 'found') { coach.sfx.go(); coach.say('Hands up. Hold it.', 'essential'); } return; }
     if (!out.form) return; // not visible this frame: neither good nor bad
     total.current += dt;
+    watch.current ??= new FormWatch(api.tracker.opts.calib);
+    api.mistake(watch.current.feed(out));
     const f = out.form;
     const ok = f.guardUp && f.chin !== 'up' && (f.stanceWidth === 'ok' || f.stanceWidth === 'unknown') && f.leadFootForward !== false;
     if (ok) good.current += dt;
@@ -59,6 +63,7 @@ export function GuardHoldRunner({ ctx, seconds, label, onDone }: { ctx: SessionC
     const c = cueRef.current;
     if (text !== c.text) { c.text = text; c.since = out.t; setCue(text); }
     if (out.guardDropped) {
+      api.mistake(fromGuard(out, api.tracker));
       coach.sfx.warn();
       const say = corrections.onGuardDrop(f.cue, out.t);
       if (say) { c.saidAt = out.t; coach.say(say, 'essential'); }
@@ -66,7 +71,7 @@ export function GuardHoldRunner({ ctx, seconds, label, onDone }: { ctx: SessionC
   };
   const size = Math.min(innerWidth * 0.84, innerHeight * 0.48);
   return (
-    <CameraStage boxing onOutput={onOutput} gassedButton={false} apiRef={apiRef} onPauseChange={(v) => { paused.current = v; if (!v) ready.hold(); }}>
+    <CameraStage boxing review={{ metrics: ctx.metrics.m, title: label }} record={ctx.record ? { title: label } : null} onOutput={onOutput} gassedButton={false} apiRef={apiRef} onPauseChange={(v) => { paused.current = v; if (!v) ready.hold(); }}>
       <div className="hud">
         <div className="s-top"><div className="s-sub">{label}</div></div>
         <div className="hud-mid">

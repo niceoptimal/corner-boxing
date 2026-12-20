@@ -11,6 +11,7 @@ import { allowAutoPause, GetReady, useInterval, usePauseWhenHidden, useReady, ty
 import { vary } from './coachLines';
 import { BotCanvas } from './BotCanvas';
 import type { BotScene } from './botDraw';
+import { fromAttack } from './review/report';
 
 export interface ReadConfig {
   reps: number;
@@ -74,6 +75,7 @@ export function ReadRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: ReadCon
     for (const c of b.tick(now, apiRef.current?.tracker.head.offset() ?? null)) {
       if (c.kind !== 'attack') continue;
       const a = c as AttackCue;
+      apiRef.current?.mistake(fromAttack(a, apiRef.current.tracker.head.offset()));
       const r = res.current;
       r.total++;
       const t = (r.byTell[a.tell] ??= { ok: 0, n: 0 });
@@ -104,7 +106,7 @@ export function ReadRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: ReadCon
 
   const r = res.current;
   return (
-    <CameraStage boxing onOutput={onOutput} apiRef={apiRef} gassedButton={false} background={<BotCanvas scene={scene} />}
+    <CameraStage boxing review={{ metrics: ctx.metrics.m, title: 'Reading punches' }} record={ctx.record ? { title: 'Reading punches' } : null} onOutput={onOutput} apiRef={apiRef} gassedButton={false} background={<BotCanvas scene={scene} />}
       onPauseChange={(v) => { paused.current = v; if (!v) { set(null); ready.hold(); } }}>
       <div className="hud">
         <div className="s-top">

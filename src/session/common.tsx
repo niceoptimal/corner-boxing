@@ -11,7 +11,9 @@ import type { TrackerOutput } from '../engine/tracker';
 import { LM } from '../engine/landmarks';
 import { Stat, fmtTime, pct } from '../ui/components';
 import { PUNCH_NAME } from '../engine/punchDetector';
-import type { PunchBase } from '../engine/types';
+import type { PunchBase, Stance } from '../engine/types';
+import { CornerMan, type CornerTalk } from './cornerMan';
+import { reviewLog } from './review/moments';
 import './session.css';
 
 export { metricsDelta };
@@ -225,24 +227,39 @@ export function Recovery({ seconds, note, coach, onDone }: { seconds: number; no
 }
 
 /** Between rounds: three numbers you can read from where you're standing, details under them. */
-export function PunchReport({ m, title, footer, pads }: { m: SessionMetrics; title: string; footer?: ReactNode; pads?: boolean }) {
+/** The session's corner man: the same person in every part of it. */
+export function cornerOf(metrics: SessionMetrics, stance: Stance): CornerMan {
+  const x = reviewLog(metrics).extra;
+  return (x.corner ??= new CornerMan(stance)) as CornerMan;
+}
+
+/** The one thing to work on, readable from across the room. */
+export const CornerCard = ({ talk }: { talk: CornerTalk }) => (
+  <div className="s-corner">
+    <div className="s-lbl">{talk.show ? 'Work on' : 'Your corner'}</div>
+    <div className="big">{talk.show ?? 'Same again'}</div>
+    {talk.status && <div className="st">{talk.status}</div>}
+  </div>
+);
+
+export function PunchReport({ m, title, footer, pads, brief }: { m: SessionMetrics; title: string; /** three numbers only */ brief?: boolean; footer?: ReactNode; pads?: boolean }) {
   const rate = punchRate(m), ret = avgGuardReturn(m);
   const types = (Object.keys(m.punches) as PunchBase[]).filter((k) => m.punches[k].total > 0).sort((a, b) => m.punches[b].total - m.punches[a].total);
   return (
     <div className="s-report">
-      <div className="s-sub">{title}</div>
+      {!brief && <div className="s-sub">{title}</div>}
       <div className="grid">
         <Stat v={pads ? `${m.combos.clean}/${m.combos.total}` : totalPunches(m)} k={pads ? 'combos clean' : 'punches'} />
         <Stat v={pct(overallCleanPct(m))} k="clean" />
         <Stat v={m.guardDrops} k="guard drops" />
       </div>
-      <div className="more">
+      {!brief && <div className="more">
         {types.slice(0, 4).map((k) => <span key={k} className="chip">{PUNCH_NAME[k]} {m.punches[k].total} · {pct(cleanPct(m.punches[k]))}</span>)}
         {ret !== null && <span className="chip">back in {(ret / 1000).toFixed(2)} s</span>}
         {rate !== null && <span className="chip">{Math.round(rate)} a minute</span>}
         {m.head.called > 0 && <span className="chip">dodged {m.head.success}/{m.head.called}</span>}
         {m.unclearPunches > 0 && <span className="chip">unclear {m.unclearPunches}</span>}
-      </div>
+      </div>}
       {footer}
     </div>
   );

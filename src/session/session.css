@@ -60,6 +60,13 @@
 .card.s-focus h3 { font-family: var(--display); font-weight: 900; font-style: italic; text-transform: uppercase; font-size: 32px; line-height: .95; margin: 6px 0 8px; }
 .card.s-focus p { margin: 0; color: var(--text-2); line-height: 1.45; }
 
+/* corner man: the one thing to work on, readable from 2.5 m */
+.s-corner { width: 100%; text-align: center; }
+.s-corner .big { font-family: var(--display); font-weight: 900; font-style: italic; text-transform: uppercase; color: var(--accent); font-size: min(17vw, 13vh); line-height: .9; margin: 8px 0 4px; overflow-wrap: break-word; }
+.s-corner .st { font-size: clamp(15px, 2.2vmax, 22px); font-weight: 700; color: #fff; opacity: .9; }
+.s-rec { position: absolute; z-index: 5; left: calc(var(--sal) + 14px); bottom: calc(var(--sab) + 14px); display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; letter-spacing: .06em; color: #fff; background: rgba(8,8,10,.6); border-radius: 99px; padding: 5px 10px; pointer-events: none; }
+.s-rec i { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
+
 @media (orientation: landscape) {
   .s-clock { font-size: min(13vw, 27vh); }
   .s-low { left: calc(var(--sal) + 150px); right: calc(var(--sar) + 22vh + 84px); bottom: calc(var(--sab) + 12px); gap: 4px; }

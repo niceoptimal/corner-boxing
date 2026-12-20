@@ -23,7 +23,7 @@ import { keepAwake } from '../lib/wakeLock';
 
 const BETWEEN_SEC = 12;
 
-export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], record = false, onExit }: {
+export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], record, onExit }: {
   blocks: Block[]; level: number; title: string; type: SessionType; weakPoints?: WeakPoint[]; record?: boolean; onExit: () => void;
 }) {
   const { settings } = useStore();
@@ -41,7 +41,7 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   const coach = coachRef.current;
   const startedAt = useRef(0);
   const ended = useRef(false);
-  const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record, last: idx === blocks.length - 1 }), [metrics, coach, intensity, level, record, idx, blocks.length]);
+  const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record: record ?? settings.recordDrills, last: idx === blocks.length - 1 }), [metrics, coach, intensity, level, record, settings.recordDrills, idx, blocks.length]);
   const onStart = useCallback(() => { startedAt.current ||= Date.now(); }, []);
 
   const save = async () => {
