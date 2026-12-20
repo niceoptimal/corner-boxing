@@ -7,16 +7,16 @@ const read = (o: Partial<Extract<Practice, { type: 'read' }>> & { reps: number; 
   ({ type: 'read', feintRate: 0, tellAmp: 1, label: false, ...o });
 
 const TELLS_QUIZ: QuizQ[] = [
-  { q: 'His rear heel turns and his rear shoulder starts forward. What’s coming?', options: ['Jab', 'Right hand (cross)', 'Lead hook', 'Nothing'], answer: 1, why: 'The cross is driven by a quarter turn of the rear foot and a fast hip rotation, so the foot and hip move before the glove does.' },
-  { q: 'His lead elbow lifts toward shoulder height.', options: ['Jab', 'Uppercut', 'Lead hook', 'Body jab'], answer: 2, why: 'The lead hook is thrown with the elbow raised level with the shoulder. If it lifts early, the hook is loading.' },
-  { q: 'He bends his knees and drops his level.', options: ['Uppercut or body shot', 'Jab to the head', 'He’s tired', 'Lead hook upstairs'], answer: 0, why: 'Body shots are thrown by bending the knees until the shoulder is level with the target, and uppercuts are driven up by the legs. Both start with a level change.' },
-  { q: 'He pulls his hand back before throwing.', options: ['A feint', 'He’s telegraphing a punch from that hand', 'A block', 'Nothing'], answer: 1, why: 'Cocking or drawing back the hand is listed as a classic error: it signals the punch. Make him pay for it.' },
-  { q: 'Where should your eyes rest?', options: ['Following his gloves', 'A central point on the head and upper body', 'His feet', 'Wherever he moves'], answer: 1, why: 'Experts use fewer fixation points than novices. Expert boxers in one study read arm positions while looking at the head area, picking up the gloves with peripheral vision.' },
-  { q: 'His shoulder twitches but his hips and feet don’t move.', options: ['Big right hand coming', 'Probably a feint', 'A hook', 'He’s about to clinch'], answer: 1, why: 'Every power punch is driven by the legs and a turn of the hips. A movement without them can’t carry much power and is usually a feint.' },
+  { q: 'Their rear heel turns and the rear shoulder starts forward. What’s coming?', options: ['Jab', 'Right hand (cross)', 'Lead hook', 'Nothing'], answer: 1, why: 'The cross is driven by a quarter turn of the rear foot and a fast hip rotation, so the foot and hip move before the glove does.' },
+  { q: 'Their lead elbow lifts toward shoulder height.', options: ['Jab', 'Uppercut', 'Lead hook', 'Body jab'], answer: 2, why: 'The lead hook is thrown with the elbow raised level with the shoulder. If it lifts early, the hook is loading.' },
+  { q: 'They bend their knees and drop their level.', options: ['Uppercut or body shot', 'Jab to the head', 'They’re tired', 'Lead hook upstairs'], answer: 0, why: 'Body shots are thrown by bending the knees until the shoulder is level with the target, and uppercuts are driven up by the legs. Both start with a level change.' },
+  { q: 'They pull a hand back before throwing.', options: ['A feint', 'They’re telegraphing a punch from that hand', 'A block', 'Nothing'], answer: 1, why: 'Cocking or drawing back the hand is listed as a classic error: it signals the punch. Make them pay for it.' },
+  { q: 'Where should your eyes rest?', options: ['Following their gloves', 'A central point on the head and upper body', 'Their feet', 'Wherever they move'], answer: 1, why: 'Experts use fewer fixation points than novices. Expert boxers in one study read arm positions while looking at the head area, picking up the gloves with peripheral vision.' },
+  { q: 'A shoulder twitches but the hips and feet don’t move.', options: ['Big right hand coming', 'Probably a feint', 'A hook', 'They’re about to clinch'], answer: 1, why: 'Every power punch is driven by the legs and a turn of the hips. A movement without them can’t carry much power and is usually a feint.' },
   { q: 'A hook is coming. Best defence?', options: ['Slip toward it', 'Roll under it with the knees', 'Lean back with chin up', 'Turn away'], answer: 1, why: 'The hook travels on an arc from outside your view. Going down with the knees takes the head under it. Bending at the waist is an invitation to be hit.' },
   { q: 'Which slip should you learn first?', options: ['Inside slip', 'Outside slip', 'Neither, ducking is enough', 'Whichever feels natural'], answer: 1, why: 'The outside slip takes you outside the punching arm and away from the other hand. The inside slip is more advanced and must come with a counter.' },
   { q: 'Is fast reaction time what makes experts good at defence?', options: ['Yes, it’s the main factor', 'No, it’s mostly anticipation: reading what comes before the attack', 'Only for jabs', 'It’s pure luck'], answer: 1, why: 'Reviews found no clear evidence that reaction time predicts success in combat sports. Experts anticipate better, using information from before and during the attack.' },
-  { q: 'He steps in with his lead foot.', options: ['Back away in a straight line', 'Expect a punch: he’s closing the range', 'Drop your hands', 'Nothing'], answer: 1, why: 'Boxers use their feet to get into range before punching. The step is your moment to move off the line or counter.' },
+  { q: 'They step in with the lead foot.', options: ['Back away in a straight line', 'Expect a punch: they’re closing the range', 'Drop your hands', 'Nothing'], answer: 1, why: 'Boxers use their feet to get into range before punching. The step is your moment to move off the line or counter.' },
 ];
 
 export const EXTRA_TRACKS: Track[] = [
@@ -34,7 +34,7 @@ export const EXTRA_TRACKS: Track[] = [
             'Lead elbow rises toward shoulder height → the lead hook.',
             'Knees bend, level drops → a body shot or an uppercut.',
             'Hand drawn back or dropped first → a telegraphed punch from that hand.',
-            'Step in with the lead foot → he’s getting into range.',
+            'Step in with the lead foot → they’re getting into range.',
           ] },
           { h: 'Remember', items: [
             'It works both ways. Coaching manuals list these same tells as errors to fix in your own punches.',
@@ -55,7 +55,7 @@ export const EXTRA_TRACKS: Track[] = [
         explain: [
           'The jab is fast and short, with only a quarter turn of the hips, so react small: block it with the rear palm, parry it, or slip outside.',
           'The cross has further to travel and stays in your line of sight. The rear foot turns and the hips rotate first. Slip outside it or block it with the forearm.',
-          'Keep your eyes on him while you move.',
+          'Keep your eyes on them while you move.',
         ],
         practice: read({ reps: 12, pass: 0.7, moves: ['slipLeft', 'slipRight'], tells: ['shoulder', 'cock', 'weight', 'step'], tellAmp: 0.9, slow: 1.2 }), pass: 'Get off the line on 9 of 12.',
         sources: [c('eb', 'pp. 73, 75, 80–81, 85'), c('bc', 'pp. 75, 78')] },
@@ -144,7 +144,7 @@ export const EXTRA_TRACKS: Track[] = [
       { id: 'pb-chin', title: 'Chin up / eyes on the floor', demo: ['guard'],
         explain: ['Holding the chin up, or letting it rise as you move, is listed as an error for nearly every punch. Letting the eyes drop is an error in every defence.'],
         sections: [
-          { h: 'The fix', items: ['Chin down, look through your eyebrows.', 'Don’t force the chin down so hard that the shoulders tense.', 'When you change level, bend the knees and keep your eyes on him.'] },
+          { h: 'The fix', items: ['Chin down, look through your eyebrows.', 'Don’t force the chin down so hard that the shoulders tense.', 'When you change level, bend the knees and keep your eyes on your opponent.'] },
         ],
         practice: { type: 'guard', seconds: 45, label: 'Chin tucked, eyes up, hands home' }, pass: 'Good position 80% of 45 s.',
         sources: [c('eb', 'pp. 67, 73, 84'), c('bc', 'p. 66')] },
@@ -162,7 +162,7 @@ export const EXTRA_TRACKS: Track[] = [
         ],
         practice: { type: 'drill', combo: '1-2', reps: 10, criteria: '10 clean 1-2s, balanced, fast return', strictReturn: true }, pass: '10 clean.',
         sources: [c('eb', 'pp. 68, 74')] },
-      { id: 'pb-loadup', title: 'Loading up & headhunting', demo: ['jab', 'cross', 'leadHook'],
+      { id: 'pb-loadup', title: 'Loading up & headhunting', demo: ['jab', 'crossBody', 'leadHook'],
         explain: ['The successful boxer is the unpredictable boxer. Big single shots are easy to read, and only going to the head is predictable.'],
         sections: [
           { h: 'The fix', items: ['Switch the attack between head and body.', 'Use simple 2–3 punch combinations that finish on balance.', 'Lead hand to the head, then rear hand to the body: one punch sets up the other.'] },
