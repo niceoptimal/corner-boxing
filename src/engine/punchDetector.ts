@@ -53,6 +53,8 @@ interface Live {
   /** still close enough to the landing to move the peak */
   open: boolean;
   quietSince: number;
+  /** when the hand was first home again (0 = not yet) */
+  homeAt: number;
 }
 interface ArmState {
   history: Sample[];
@@ -76,6 +78,7 @@ export const GATES = {
 };
 const RELOAD = 0.25; // share of its reach a hand must give back before it can throw again
 const MIN_REPEAT_MS = 230; // one hand can't land twice faster than this: it's a wind-up and its punch
+const MIN_UPPER_RISE = 0.08; // sw above the lowest point of the dip
 const PEAK_WINDOW = 130; // ms after the first impact report in which the furthest point may still move
 const MAX_RETURN_WAIT = 1200; // landing → give up waiting for the hand to come home
 const QUIET_MS = 280; // hand parked away from the chin this long: it isn't coming home
@@ -357,7 +360,9 @@ export class PunchDetector {
     const L = st.live;
     if (!L || L.open) return;
     const back = s.guardDist <= this.guardThreshold(role) && reach(s, L.start) < L.peakReach * 0.7;
-    if (back) { this.finish(st, s, s.t - L.peak.t, false); return; }
+    if (back && !L.homeAt) L.homeAt = s.t;
+    // Stay correctable until a wind-up can no longer be mistaken for the punch (see MIN_REPEAT_MS).
+    if (L.homeAt) { if (s.t - L.peak.t >= MIN_REPEAT_MS) this.finish(st, s, L.homeAt - L.peak.t, false); return; }
     // Parked somewhere else (came back low, or stayed out).
     if (s.speed < 1) { if (!L.quietSince) L.quietSince = s.t; } else L.quietSince = 0;
     const parked = L.quietSince > 0 && s.t - L.quietSince > QUIET_MS && s.t - L.peak.t > this.thresholds.guardReturnMs;
@@ -371,7 +376,7 @@ export class PunchDetector {
     const hot = st.hot;
     st.hot = null;
     // Where did this stroke set off from? Walk back to the furthest point...
-    let far = 0, fi = -1, top = s.speed;
+    let far = 0, fi = -1;
     for (let i = n - 2; i >= 0 && h[i].t >= st.notBefore; i--) {
       const r = reach(s, h[i]);
       if (r > far) { far = r; fi = i; } else if (r < far - 0.2) break;
@@ -385,19 +390,35 @@ export class PunchDetector {
       const i = h.indexOf(hot.start);
       if (i >= 0) fi = i;
     }
-    const start = h[fi];
-    let peak = s, peakReach = 0;
-    for (let i = fi + 1; i < n; i++) { top = Math.max(top, h[i].speed); const r = reach(h[i], start); if (r >= peakReach) { peakReach = r; peak = h[i]; } }
-    if (top < GATES.peakSpeed || peakReach < GATES.reach * this.scale) return null;
+    const first = this.examine(role, st, s, ff, fi);
+    if (first instanceof Object) return first;
+    // That wasn't a punch, but the hand has since gone somewhere else: dip, then drive. Look at the
+    // second leg on its own (first = index of the turning point).
+    if (first === null) return null;
+    const second = this.examine(role, st, s, ff, first);
+    return second instanceof Object ? second : null;
+  }
+
+  /** One stroke, from history index `fi` to its furthest point. Returns the punch, or the index of
+   * the turning point if a new stroke started there, or null. */
+  private examine(role: HandRole, st: ArmState, s: Sample, ff: FrameFeatures, fi: number): Live | number | null {
+    const h = st.history, n = h.length, start = h[fi];
+    let peak = s, pi = n - 1, peakReach = 0, top = s.speed;
+    for (let i = fi + 1; i < n; i++) { top = Math.max(top, h[i].speed); const r = reach(h[i], start); if (r >= peakReach) { peakReach = r; peak = h[i]; pi = i; } }
+    if (top < GATES.peakSpeed) return null;
+    const turned = peak !== s && reach(s, peak) >= GATES.reach * this.scale ? pi : null;
+    if (peakReach < GATES.reach * this.scale) return null;
     if (s.speed > top * GATES.brake && peak === s) { st.hot = { start, peak: s, reach: peakReach }; return null; } // still accelerating
-    if (s.t - peak.t > PEAK_WINDOW) return null;
+    if (s.t - peak.t > PEAK_WINDOW) return turned;
     const path = h.slice(fi);
     const f = strokeFeatures(start, path, peak, s, role);
     const probs = runPunchModel(f, new Float64Array(4));
+    // The dip before an uppercut looks like one, but nothing lands while the fist is still going down.
+    if (probs[3] > 0.5 && f[2] < 0 && f[8] < MIN_UPPER_RISE) probs[0] = 1;
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
-    if (forced === false || (forced === undefined && 1 - probs[0] < GATES.accept)) return null;
+    if (forced === false || (forced === undefined && 1 - probs[0] < GATES.accept)) return turned;
     const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
-    return { ev, start, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0 };
+    return { ev, start, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
   }
 
   /** The stroke is complete: look once more with its true end point. Returns false to withdraw it. */
