@@ -1,6 +1,8 @@
 // JSON export/import of all data (videos optional: they are large). Import checks the whole file
 // first and writes it in one transaction, so a damaged file can never leave half-replaced data.
 import { dataChanged, db, type KV, type RecordingRecord, type SessionRecord } from './db';
+import { momentFromBackup, momentToBackup } from '../session/review/store';
+import type { Moment } from '../session/review/moments';
 import { isObj, normalizeSession, normalizeSettings } from './normalize';
 
 const CHUNK = 3 * 64 * 1024; // divisible by 3, so base64 pieces can be joined
@@ -31,7 +33,16 @@ export async function exportAll(includeVideos: boolean): Promise<Blob> {
   const kv = await db.kv.toArray();
   const sessions = await db.sessions.toArray();
   // Built in pieces: one giant string would hit the browser's string limit with many videos.
-  const parts: BlobPart[] = [`{"app":"corner","version":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"kv":${JSON.stringify(kv)},"sessions":${JSON.stringify(sessions)},"recordings":[`];
+  const parts: BlobPart[] = [`{"app":"corner","version":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"kv":${JSON.stringify(kv)},"sessions":${JSON.stringify(sessions)},"moments":[`];
+  const of = new Map(sessions.map((s) => [s.id, sessionKey(s)]));
+  let firstM = true;
+  for (const id of await db.moments.toCollection().primaryKeys()) {
+    const m = await db.moments.get(id), session = of.get(m?.sessionId);
+    if (!m || !session) continue;
+    parts.push((firstM ? '' : ',') + JSON.stringify({ ...momentToBackup(m), session }));
+    firstM = false;
+  }
+  parts.push('],"recordings":[');
   if (includeVideos) {
     const ids = await db.recordings.toCollection().primaryKeys();
     let first = true;
@@ -47,7 +58,9 @@ export async function exportAll(includeVideos: boolean): Promise<Blob> {
   return new Blob(parts, { type: 'application/json' });
 }
 
-export interface Backup { exportedAt: number | null; kv: KV[]; sessions: SessionRecord[]; recordings: Omit<RecordingRecord, 'id'>[]; skipped: number }
+const sessionKey = (s: { date: number; type: string }) => `${s.date}|${s.type}`;
+
+export interface Backup { /** mistakes, each with the session it belongs to */ moments?: { session: string; moment: Moment }[]; exportedAt: number | null; kv: KV[]; sessions: SessionRecord[]; recordings: Omit<RecordingRecord, 'id'>[]; skipped: number }
 
 /** Read and check a backup. Throws an Error whose message can be shown to the user. */
 export function parseBackup(text: string): Backup {
@@ -70,6 +83,11 @@ export function parseBackup(text: string): Backup {
     delete s.id;
     sessions.push(s);
   }
+  const moments: Backup['moments'] = [];
+  for (const r of Array.isArray(data.moments) ? data.moments : []) {
+    const moment = momentFromBackup(r);
+    if (moment && isObj(r) && typeof r.session === 'string') moments.push({ session: r.session, moment }); else skipped++;
+  }
   const recordings: Backup['recordings'] = [];
   for (const r of Array.isArray(data.recordings) ? data.recordings : []) {
     if (!isObj(r) || !r.blob) continue; // exported without videos
@@ -79,11 +97,12 @@ export function parseBackup(text: string): Backup {
       date: r.date, title: String(r.title ?? 'Recording'), mime: String(r.mime ?? blob.type), blob, size: blob.size,
       durationMs: typeof r.durationMs === 'number' ? r.durationMs : 0,
       poses: Array.isArray(r.poses) ? r.poses : [], flags: Array.isArray(r.flags) ? r.flags : [],
+      ...(typeof r.key === 'string' ? { key: r.key } : {}), ...(typeof r.offsetMs === 'number' ? { offsetMs: r.offsetMs } : {}), ...(r.keep ? { keep: 1 as const } : {}),
     });
   }
   if (!kv.length && !sessions.length && !recordings.length) throw new Error('This backup is empty.');
   const at = typeof data.exportedAt === 'string' ? Date.parse(data.exportedAt) : NaN;
-  return { exportedAt: Number.isFinite(at) ? at : null, kv, sessions, recordings, skipped };
+  return { exportedAt: Number.isFinite(at) ? at : null, kv, sessions, recordings, moments, skipped };
 }
 
 /**
@@ -92,17 +111,19 @@ export function parseBackup(text: string): Backup {
  */
 export async function restoreBackup(b: Backup, mode: 'replace' | 'merge'): Promise<{ sessions: number; recordings: number }> {
   let ns = 0, nr = 0;
-  await db.transaction('rw', db.kv, db.sessions, db.recordings, async () => {
-    if (mode === 'replace') { await db.kv.clear(); await db.sessions.clear(); await db.recordings.clear(); }
+  await db.transaction('rw', db.kv, db.sessions, db.recordings, db.moments, async () => {
+    if (mode === 'replace') { await db.moments.clear(); await db.kv.clear(); await db.sessions.clear(); await db.recordings.clear(); }
     const have = new Map((await db.kv.toArray()).map((r) => [r.key, r.value]));
     for (const r of b.kv) {
       if (!have.has(r.key)) { await db.kv.put(r); continue; }
       if (r.key === 'lessons' && isObj(r.value)) await db.kv.put({ key: 'lessons', value: { ...r.value, ...(have.get('lessons') as object) } });
     }
+    const added = new Map<string, number>();
     const seenS = new Set<string>(), seenR = new Set<string>();
-    await db.sessions.each((s) => { seenS.add(`${s.date}|${s.type}`); });
+    await db.sessions.each((s) => { seenS.add(sessionKey(s)); });
     await db.recordings.each((r) => { seenR.add(`${r.date}|${r.size}`); });
-    for (const s of b.sessions) { const k = `${s.date}|${s.type}`; if (mode === 'merge' && seenS.has(k)) continue; seenS.add(k); await db.sessions.add(s); ns++; }
+    for (const s of b.sessions) { const k = sessionKey(s); if (mode === 'merge' && seenS.has(k)) continue; seenS.add(k); added.set(k, await db.sessions.add(s)); ns++; }
+    for (const x of b.moments ?? []) { const sessionId = added.get(x.session); if (sessionId !== undefined) await db.moments.add({ ...x.moment, sessionId }); }
     for (const r of b.recordings) { const k = `${r.date}|${r.size}`; if (mode === 'merge' && seenR.has(k)) continue; seenR.add(k); await db.recordings.add(r as RecordingRecord); nr++; }
   });
   dataChanged();
@@ -110,7 +131,7 @@ export async function restoreBackup(b: Backup, mode: 'replace' | 'merge'): Promi
 }
 
 export async function resetAll() {
-  await db.transaction('rw', db.kv, db.sessions, db.recordings, async () => { await db.kv.clear(); await db.sessions.clear(); await db.recordings.clear(); });
+  await db.transaction('rw', db.kv, db.sessions, db.recordings, db.moments, async () => { await db.moments.clear(); await db.kv.clear(); await db.sessions.clear(); await db.recordings.clear(); });
   try { localStorage.removeItem('corner.plan'); } catch { /* storage blocked */ }
 }
 

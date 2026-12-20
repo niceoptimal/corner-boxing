@@ -15,7 +15,14 @@ import { SimLoop, simEnabled } from '../lib/simCamera';
 import { keepAwake } from '../lib/wakeLock';
 import { sfx } from '../lib/sfx';
 import { voice } from '../lib/speech';
-import { db } from '../data/db';
+import type { SessionMetrics } from '../engine/metrics';
+import { videoLimit } from '../data/settings';
+import { toast } from '../ui/sheet';
+import { analyse, titleOf } from './review/analyse';
+import { Clip, PoseRing } from './review/clip';
+import { measureClip, seenWell } from './review/measure';
+import { reviewLog, type Mistake, type Moment } from './review/moments';
+import { saveVideo } from './review/store';
 import { download } from '../data/backup';
 import { Ring } from '../ui/components';
 
@@ -25,6 +32,10 @@ export interface StageApi {
   tracker: Tracker;
   recorder: SessionRecorder | null;
   flag: (label: string) => void;
+  /** something went wrong: keep the movement around it for the review after the session */
+  mistake: (x: Mistake | null) => void;
+  /** a called combo that turned out not to count (nobody was punching) */
+  takeBack: (combo: object) => void;
   setPaused: (p: boolean) => void;
 }
 
@@ -40,6 +51,8 @@ interface Props {
   /** extra drawing on the overlay canvas (pads etc.), in screen pixels */
   draw?: (ctx: CanvasRenderingContext2D, project: Project, out: TrackerOutput | null, w: number, h: number) => void;
   record?: { title: string } | null;
+  /** where mistakes are kept: the session's metrics, and what this part is called */
+  review?: { metrics: SessionMetrics; title: string };
   onRecordingSaved?: (id: number) => void;
   gassedButton?: boolean;
   dim?: boolean;
@@ -56,6 +69,11 @@ type Loop = Pick<PoseLoop, 'fps' | 'brightness' | 'videoStamp' | 'start' | 'stop
 interface Ui { msg: string | null; gassed: number; resume: number; away: number; paused: boolean }
 /** progress rings only need 2% steps: fewer pointless re-renders */
 const step = (x: number) => Math.round(x * 50) / 50;
+
+/** How long to keep watching after a mistake before it's stored: the way back to the guard is part of it. */
+const AFTER_MS: Partial<Record<Mistake['kind'], number>> = { otherHandDropped: 1500, slowReturn: 1200, noReturn: 1600, guardDrop: 1700, wrongPunch: 1700, wrongLevel: 1700, feint: 1300 };
+/** Filming has to give way if tracking can't keep up for this long. */
+const SLOW_FPS = 18, SLOW_MS = 6000;
 
 const PART_BONES: Record<BodyPart, number[]> = {
   leadArm: [], rearArm: [], head: [0, 7, 8], legs: [23, 24, 25, 26, 27, 28, 29, 30, 31, 32], torso: [11, 12, 23, 24],
@@ -75,6 +93,7 @@ export function CameraStage(p: Props) {
     uiNow.current = n;
     setUi(n);
   };
+  const [filming, setFilming] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [debugText, setDebugText] = useState('');
   const propsRef = useRef(p);
@@ -99,10 +118,68 @@ export function CameraStage(p: Props) {
     let holding = false;
     let noVideo = 0, reviving = false;
     let stream: MediaStream | null = null;
+    const ring = new PoseRing();
+    const log = p.review ? reviewLog(p.review.metrics) : null;
+    const films: SessionRecorder[] = [];
+    let aspect = 0.75, slowSince = 0;
+
+    /** The moment itself, cut out of the last seconds once what follows has been seen. */
+    const finish = (x: Mistake): Moment | null => {
+      const until = x.until ?? x.t + 300;
+      const cut = ring.cut(x.t - (x.lead ?? 1.5) * 1000, until + (AFTER_MS[x.kind] ?? 1000), aspect);
+      const c = cut && Clip.read(cut.clip);
+      if (!cut || !c) return null; // nothing was seen, so there's nothing to show or to claim
+      const rel = (t: number) => Math.max(0, Math.min(c.durationMs, Math.round(t - cut.t0)));
+      const m: Moment = {
+        at: Math.round(Date.now() - (performance.now() - x.t)), block: propsRef.current.review?.title ?? '', kind: x.kind, stance: settings.stance,
+        m: { ...x.m }, confidence: x.confidence ?? 0.8, clip: cut.clip, badFrom: rel(x.t), badTo: Math.max(rel(until), rel(x.t) + 100),
+      };
+      if (x.hitT !== undefined) m.hit = rel(x.hitT);
+      for (const k of ['round', 'hand', 'base', 'exercise', 'called', 'thrown', 'attack', 'tell', 'move', 'also'] as const) if (x[k] !== undefined) (m as unknown as Record<string, unknown>)[k] = x[k];
+      if (x.features) m.features = x.features.map((v) => Math.round(v * 1000) / 1000);
+      measureClip(m, c);
+      m.confidence = Math.round(seenWell(m, c, analyse(m).parts) * 100) / 100;
+      const film = films.find((r) => r.at(x.t) !== null);
+      if (film) { m.recKey = film.key; m.recMs = Math.round((film.at(x.t) ?? 0) - (x.t - cut.t0)); film.flag(titleOf(m), x.t); }
+      return m;
+    };
+    const mistake = (x: Mistake | null) => {
+      if (!x || !log || cancelled) return;
+      // "Missed" can still be taken back when the whole combo turns out to be a break.
+      log.add(x, finish, (x.until ?? x.t + 300) + (x.kind === 'missed' ? 5000 : AFTER_MS[x.kind] ?? 1000));
+    };
+
+    const film = () => {
+      const title = propsRef.current.record?.title;
+      if (!title || !stream || cancelled) return;
+      const r = new SessionRecorder();
+      r.onEnded = () => { if (recorderRef.current === r) { recorderRef.current = null; setFilming(false); store(r, title); } };
+      try { r.start(stream); recorderRef.current = r; films.push(r); slowSince = 0; setFilming(true); }
+      catch (e) { console.warn(e); toast('Filming didn’t start. The session goes on without video.', 'bad'); }
+    };
+    /** Ends a video and keeps it. Whatever goes wrong here, the session itself isn't touched. */
+    const store = async (r: SessionRecorder, title: string) => {
+      try {
+        const v = await r.stop();
+        if (!v || !v.blob.size || v.durationMs < 1500) return;
+        const res = await saveVideo({ date: Date.now() - Math.round(v.durationMs), title, mime: v.mime, blob: v.blob, size: v.blob.size, durationMs: v.durationMs, poses: v.poses, flags: v.flags, key: v.key, offsetMs: v.offsetMs }, videoLimit(settings));
+        if (res.ok) propsRef.current.onRecordingSaved?.(res.id);
+        else toast(res.full ? 'No space left for the video. Your session and mistakes are saved.' : 'The video couldn’t be saved. Your session and mistakes are.', 'bad');
+      } catch (e) { console.warn(e); }
+    };
+    const stopFilm = () => {
+      const r = recorderRef.current;
+      recorderRef.current = null;
+      if (r) store(r, propsRef.current.record?.title ?? 'Session');
+      return !!r;
+    };
+
     const api: StageApi = {
       tracker,
       get recorder() { return recorderRef.current; },
       flag: (label) => recorderRef.current?.flag(label),
+      mistake,
+      takeBack: (combo) => log?.takeBack(combo),
       setPaused: (paused) => { tracker.gestures.setPaused(paused); showUi({ ...uiNow.current, paused }); propsRef.current.onPauseChange?.(paused); },
     };
     apiRef.current = api;
@@ -131,9 +208,7 @@ export function CameraStage(p: Props) {
         setStatus('loading');
         const engine = await engineP;
         if (cancelled) return;
-        if (propsRef.current.record && typeof MediaRecorder !== 'undefined') {
-          try { const r = new SessionRecorder(); r.start(stream); recorderRef.current = r; } catch (e) { console.warn(e); }
-        }
+        film();
         const loop = new PoseLoop(v, engine, (frame, t) => onFrame(frame, t, loop));
         loop.onNoVideo = () => { noVideo++; revive(noVideo > 1); };
         loop.onFatal = (e) => { setStatus('error'); setError(`Tracking stopped: ${(e as Error)?.message ?? e}`); };
@@ -156,7 +231,7 @@ export function CameraStage(p: Props) {
       try {
         const s = await reviveCamera(force);
         if (cancelled) return;
-        if (s !== stream) { stream = s; v.srcObject = s; watch(s); }
+        if (s !== stream) { stream = s; v.srcObject = s; watch(s); stopFilm(); film(); }
         await v.play().catch(() => {});
       } catch (e) {
         if (!cancelled && e === 'denied') { setStatus('error'); setError(cameraErrorMessage(e)); }
@@ -175,6 +250,14 @@ export function CameraStage(p: Props) {
       lastOut.current = out;
       if (out.punches.length) lastPunch.current = out.punches[out.punches.length - 1];
       recorderRef.current?.addPose(frame?.image ?? null, t);
+      if (log) { ring.push(out.frame, out.ff); log.tick(t); }
+      const v = videoRef.current;
+      if (v?.videoWidth) aspect = v.videoWidth / v.videoHeight;
+      if (recorderRef.current) {
+        if (loop.fps <= 0 || loop.fps >= SLOW_FPS) slowSince = 0;
+        else if (!(slowSince ||= t)) { /* just noted */ }
+        else if (t - slowSince > SLOW_MS) { slowSince = 0; stopFilm(); setFilming(false); toast('Filming stopped: the phone needs its power for tracking.'); }
+      }
       if (fixture.current) {
         if (frame) fixture.current.frames.push(frame);
         if (t > fixture.current.until) {
@@ -187,7 +270,6 @@ export function CameraStage(p: Props) {
         if (g === 'resume') { sfx.go(); voice.say('Back to work.', 'urgent'); propsRef.current.onPauseChange?.(false); }
         if (g === 'gassed') propsRef.current.onGassed?.();
       }
-      if (out.guardDropped) recorderRef.current?.flag('guard dropped');
       try { propsRef.current.onOutput?.(out, api); } catch (e) { console.error(e); }
       predictor.push(frame?.image ?? null, t, performance.now());
       badMask.current = formMask(out, settings.stance === 'orthodox');
@@ -200,20 +282,11 @@ export function CameraStage(p: Props) {
     }
 
     return () => {
+      log?.flush(); // before the recorder stops: the flags belong in its video
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisible);
       loopRef.current?.stop();
-      const rec = recorderRef.current;
-      recorderRef.current = null;
-      if (rec?.active) {
-        const title = propsRef.current.record?.title ?? 'Session';
-        rec.stop().then(async (r) => {
-          if (r && r.blob.size > 0) {
-            const id = await db.recordings.add({ date: Date.now() - r.durationMs, title, mime: r.mime, blob: r.blob, size: r.blob.size, durationMs: r.durationMs, poses: r.poses, flags: r.flags });
-            propsRef.current.onRecordingSaved?.(id);
-          }
-        });
-      }
+      stopFilm();
       if (holding) releaseCamera();
       keepAwake(false);
     };
@@ -307,6 +380,7 @@ export function CameraStage(p: Props) {
           <button className="btn primary big" onClick={() => apiRef.current?.setPaused(false)}>Resume</button>
         </div>
       )}
+      {filming && status === 'ready' && <div className="s-rec" role="status"><i /> REC</div>}
       {status === 'ready' && p.gassedButton !== false && !ui.paused && (
         <button className="gassed-btn" onClick={() => propsRef.current.onGassed?.()}>I’m<br />gassed</button>
       )}
