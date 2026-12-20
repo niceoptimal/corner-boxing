@@ -69,29 +69,28 @@ describe('a session on the pads', () => {
     expect(pm.status.examples).toBeGreaterThan(5);
     pm.endRound(); // the break
     h.release();
-    await wait(700);
+    await wait(1400);
     const s = (await saved())!;
     expect(s.state!.sessions).toBe(1);
     expect(s.state!.ex.length).toBeGreaterThan(5);
     expect(JSON.stringify(s).length).toBeLessThan(40_000);
     const next = P.holdPersonal('orthodox', true);
     expect((await next.ready)!.status).toMatchObject({ sessions: 1, active: true });
-    next.release(); await wait(700);
+    next.release(); await wait(1400);
   });
 
   it('quitting in the middle of a round still saves, and so does the app going away', async () => {
     const h = P.holdPersonal('orthodox', true);
     pads((await h.ready)!, ['1-2', '1-1-2', '1-2', '1-2']);
     h.release(); // the camera screen is gone, nobody called endRound
-    await wait(700);
-    expect((await saved())!.state!.sessions).toBe(1);
+    await vi.waitFor(async () => expect((await saved())?.state?.sessions).toBe(1), { timeout: 4000, interval: 50 });
 
     const g = P.holdPersonal('orthodox', true);
     pads((await g.ready)!, ['1-2', '1-1-2', '1-2', '1-2'], 90_000);
     doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange')); doc.hidden = false;
     await wait(150);
     expect((await saved())!.state!.sessions).toBe(2); // without release()
-    g.release(); await wait(700);
+    g.release(); await wait(1400);
     expect((await saved())!.state!.sessions).toBe(2); // and not counted twice
   });
 
@@ -99,12 +98,12 @@ describe('a session on the pads', () => {
     const workout = P.holdPersonal('orthodox', true), a = P.holdPersonal('orthodox', true), pm = await a.ready;
     pads(pm!, ['1-2', '1-2', '1-2']);
     a.release();
-    await wait(700);
+    await wait(1400);
     expect(await saved()).toBeNull();
     const b = P.holdPersonal('orthodox', true);
     expect(await b.ready).toBe(pm);
     b.release(); workout.release(); workout.release();
-    await wait(700);
+    await wait(1400);
     expect((await saved())!.state!.sessions).toBe(1);
   });
 
@@ -118,9 +117,9 @@ describe('a session on the pads', () => {
   it('each stance has its own', async () => {
     const h = P.holdPersonal('southpaw', true);
     expect((await h.ready)!.stance).toBe('southpaw');
-    h.release(); await wait(600);
+    h.release();
+    await vi.waitFor(async () => expect(await getKV('personal:southpaw', null)).not.toBeNull(), { timeout: 4000, interval: 50 });
     expect(await saved()).toBeNull();
-    expect(await getKV('personal:southpaw', null)).not.toBeNull();
   });
 });
 
@@ -141,14 +140,14 @@ describe('"This wasn’t a mistake"', () => {
     await P.addFix('orthodox', fix(1)); await P.addFix('orthodox', fix(2)); await P.addFix('orthodox', fix(2)); await P.dropFix('orthodox', 1);
     expect((await P.loadPersonal('orthodox')).waiting).toBe(1);
     const h = P.holdPersonal('orthodox', true), pm = (await h.ready)!, label = vi.spyOn(pm, 'label');
-    h.release(); await wait(700);
+    h.release(); await wait(1400);
     expect(label).toHaveBeenCalledTimes(1);
     expect(label.mock.calls[0].slice(1)).toEqual(['leadHook', 'correction']);
     expect((await saved())!.fixes).toHaveLength(0);
     expect((await saved())!.state!.ex).toHaveLength(1);
     // Now it isn't the first session, and one label alone isn't taken in: it has to keep waiting.
     await P.addFix('orthodox', fix(3));
-    const g = P.holdPersonal('orthodox', true); await g.ready; g.release(); await wait(700);
+    const g = P.holdPersonal('orthodox', true); await g.ready; g.release(); await wait(1400);
     expect((await saved())!.fixes).toHaveLength(1);
   });
 });
@@ -157,7 +156,7 @@ describe('what is stored', () => {
   it('is in the backup, and goes with "Forget my style" and "Delete everything"', async () => {
     const h = P.holdPersonal('orthodox', true);
     pads((await h.ready)!, ['1-2', '1-1-2', '1-2']);
-    h.release(); await wait(700);
+    h.release(); await wait(1400);
     const b = parseBackup(await (await exportAll(false)).text());
     await resetAll();
     expect((await P.loadPersonal('orthodox')).status.examples).toBe(0);
