@@ -43,7 +43,7 @@ describe('which counter', () => {
   });
   it('varies, and the styles really differ', () => {
     const share = (style: Style, f: (s: ReturnType<typeof counterStory> & object) => boolean) => { const a = many({ style }); return a.filter((s) => f(s)).length / a.length; };
-    for (const style of STYLES) expect(new Set(many({ style }).map((s) => s.key)).size).toBe(3);
+    for (const style of STYLES) expect(new Set(many({ style }).map((s) => s.key)).size).toBe(4);
     expect(share('patient', (s) => s.script.defence === 'stepBack')).toBeGreaterThan(share('counterpuncher', (s) => s.script.defence === 'stepBack') + 0.1);
     expect(share('pressure', (s) => s.key.includes('+'))).toBeGreaterThan(share('patient', (s) => s.key.includes('+')) + 0.1);
   });

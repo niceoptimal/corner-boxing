@@ -133,6 +133,7 @@ export function Settings() {
         <input ref={fileRef} type="file" accept="application/json,.json" hidden aria-label="Backup file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) doImport(f); }} />
       </div>
       <button className="btn ghost block bad-text" onClick={reset}>Delete everything</button>
+      <p className="small muted" style={{ textAlign: 'center', margin: '18px 0 0' }}>Boxing movement adapted from the Carnegie Mellon University Motion Capture Database (mocap.cs.cmu.edu). Character based on MakeHuman assets (CC0).</p>
       <button className="about" onClick={() => { if (++taps.current >= 7) { taps.current = 0; u({ debug: !s.debug }); toast(`Debug mode ${s.debug ? 'off' : 'on'}`); } }}>Corner {__APP_VERSION__}</button>
     </Page>
   );

@@ -80,10 +80,13 @@ function lateHand(open: Side, base: PunchBase): Plan[] {
     { defence: 'stepBack', punches: [first] },
     // outside the punching arm: that side's hand is loaded
     { defence: 'slipOutside', punches: [first] },
+    { defence: 'slipOutside', punches: [right ? 'leadUppercut' : 'rearUppercut'] },
     { defence: 'stepBack', punches: right ? ['leadHook', 'cross'] : ['rearHook'] },
   ];
   if (HOOK.includes(base)) return [
     { defence: 'roll', punches: [first] },
+    // coming up from under the hook
+    { defence: 'roll', punches: [right ? 'leadUppercut' : 'rearUppercut'] },
     { defence: 'stepBack', punches: [first] },
     { defence: 'roll', punches: right ? ['leadHook', 'cross'] : ['rearHook'] },
   ];
