@@ -45,6 +45,7 @@ export class Tracker {
   private body = new BodyScale();
   private qualityFilter = new QualityFilter();
   private formFilter = new FormFilter();
+  private lastPresent = -Infinity;
   private guardDownSince = 0;
   private guardUpSince = 0;
   private guardDropFired = false;
@@ -75,7 +76,11 @@ export class Tracker {
     let ff: FrameFeatures | null = null, form: FormState | null = null;
     let punches: PunchEvent[] = [], impacts: PunchEvent[] = [], head: HeadMoveEvent | null = null, guardDropped = false;
 
-    if (frame && present) {
+    // A slip or a turned head can hide the nose or a shoulder for a moment, often mid-punch: keep
+    // following someone who was properly in shot just now, as long as a body is still there.
+    if (present) this.lastPresent = t;
+    const follow = present || (quality.personOk && t - this.lastPresent < 600);
+    if (frame && follow) {
       ff = computeFeatures(frame, this.opts.stance, this.opts.calib ?? this.body.update(frame));
       if (ff) {
         const boxing = this.opts.boxing !== false;
