@@ -52,6 +52,18 @@ export interface Fighter {
   /** half shoulder width, upper arm, forearm, torso (hip→shoulder), leg */
   hs: number; U: number; F: number; torso: number; leg: number;
   blade: number; guard: GuardStyle; speed: number; bounce: number; bounceHz: number; fidget: number;
+  /** personal habits far outside the normal styles (tests/personas.ts) */
+  quirk?: Quirk;
+}
+export interface Quirk {
+  /** share of the normal travel each punch covers */
+  reach?: number;
+  /** extra sideways swing on hooks and uppercuts, m */
+  swing?: number;
+  /** 0..1: uppercuts thrown with the elbow out, hooks with the elbow down */
+  elbow?: number;
+  /** both hands held this much lower, m */
+  handsLow?: number;
 }
 export interface Camera {
   dist: number; height: number; yaw: number; fps: number; jitter: number;
@@ -116,6 +128,7 @@ export class Scene {
     const [l, rr] = g[f.guard];
     const fwd = Math.sin(f.blade * rad) * f.hs; // the lead shoulder, and its hand, sit further forward
     this.guardPos = { lead: add(add(l, V(0, 0, -0.03 - 0.85 * fwd)), V(j(0.02), j(0.03), j(0.03))), rear: add(rr, V(j(0.02), j(0.03), j(0.02))) };
+    if (f.quirk?.handsLow) for (const h of ['lead', 'rear'] as Hand[]) this.guardPos[h] = add(this.guardPos[h], V(0, f.quirk.handsLow, 0));
   }
 
   private wrist(h: Hand, t: number): { p: Vec3; pole: Vec3 } {
@@ -175,6 +188,12 @@ export class Scene {
       to = V(-s * range(r, -0.07, 0.06), chin + range(r, -0.05, 0.08) + low * 0.8, -reachZ);
       via = add(mix(from, to, 0.4), V(s * range(r, 0, 0.05), range(r, 0.16, 0.42) * (style === 'short' ? 0.7 : 1), 0.03));
       pole = V(s * range(r, 0.1, 0.4), 1, 0.35);
+    }
+    const q = f.quirk;
+    if (q) {
+      if (q.reach) to = mix(from, to, q.reach);
+      if (q.swing && !straight && via) via = add(via, V(s * q.swing, 0, 0));
+      if (q.elbow && !straight) pole = mix(pole, hook ? V(s * 0.3, 1, 0.2) : V(s * 1, 0.4, 0.1), q.elbow);
     }
     const land = t0 + out;
     this.move(h, t0, out, to, { via, pole, ease: range(r, 1, 1.35) });
@@ -368,13 +387,13 @@ function footwork(s: Scene, ms: number, maxYaw: number, r: Rng) {
 }
 
 /** A stretch of shadow boxing: combos in mixed styles, head movement, footwork. */
-export function boxingRound(seed: number, ms = 20000, opts: { fighter?: Fighter; camera?: Camera } = {}) {
+export function boxingRound(seed: number, ms = 20000, opts: { fighter?: Fighter; camera?: Camera; styles?: PunchStyle[] } = {}) {
   const r = rng(seed), f = opts.fighter ?? randomFighter(r), c = opts.camera ?? randomCamera(r), s = new Scene(f, r);
   footwork(s, ms, r() < 0.3 ? 80 : 25, r);
   let t = 900;
   while (t < ms - 2500) {
     const combo = pick(r, COMBOS);
-    const style: PunchStyle = pick(r, ['snappy', 'snappy', 'snappy', 'arm', 'looping', 'short', 'lazy']);
+    const style: PunchStyle = pick(r, opts.styles ?? ['snappy', 'snappy', 'snappy', 'arm', 'looping', 'short', 'lazy']);
     const overlap = range(r, 0.15, 0.95); // how far the last hand is on its way home when the next goes
     const free: Record<Hand, number> = { lead: 0, rear: 0 };
     let at = t;

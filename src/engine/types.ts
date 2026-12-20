@@ -44,6 +44,8 @@ export interface PunchEvent {
   features: number[];
   /** classifier probabilities for this hand's punch types (lets pads accept a close read) */
   probs?: Record<string, number>;
+  /** the general model's own [not a punch, straight, hook, uppercut], before anything personal */
+  model?: number[];
   verdict: RepVerdict;
 }
 
