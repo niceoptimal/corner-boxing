@@ -59,7 +59,8 @@ export class MetricsCollector {
   addGuardDrop() { this.m.guardDrops++; }
   addActive(ms: number) { this.m.activeMs += ms; }
   addRound() { this.m.rounds++; }
-  addStance(ok: boolean) { this.m.stanceFrames++; if (ok) this.m.stanceOkFrames++; }
+  /** Stored as 30-a-second frames (as in older sessions), but counted by time, so the camera rate doesn't matter. */
+  addStance(ok: boolean, ms: number) { const n = ms / (1000 / 30); this.m.stanceFrames += n; if (ok) this.m.stanceOkFrames += n; }
   addGassed(block: string, at: string) { this.m.gassed.push({ block, at, t: Date.now() }); }
 }
 

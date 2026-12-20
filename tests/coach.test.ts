@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { bestVoice, sayable, voiceScore } from '../src/lib/speech';
 import { renderSound, SOUND_IDS } from '../src/lib/sfx';
 import { CorrectionCoach, flawLine, roundLine, vary } from '../src/session/coachLines';
-import { emptyMetrics, metricsDelta } from '../src/engine/metrics';
-import { nextFocus } from '../src/engine/skillModel';
+import { emptyMetrics, MetricsCollector, metricsDelta } from '../src/engine/metrics';
+import { emptySkillModel, findWeakPoints, nextFocus } from '../src/engine/skillModel';
+import { drillFor } from '../src/engine/adaptive';
 import { BotCombo, botConfig, breakDown, PadFlow, type MittCue } from '../src/engine/padBot';
 import { callText, ComboPicker, parseCombo, rng } from '../src/engine/combos';
 import { ReadyGate, RoundClock, type ClockEvent } from '../src/engine/roundClock';
@@ -127,6 +128,34 @@ describe('clock and gate', () => {
     expect(g.update(3700, false)).toBeNull();
     expect(g.update(5300, false)).toBe('lost');
     expect(g.ok).toBe(false);
+  });
+});
+
+describe('calls', () => {
+  it('mirrors slip directions for a southpaw', () => {
+    const own = (st: 'orthodox' | 'southpaw') => { const p = new ComboPicker(rng(3), st); return Array.from({ length: 400 }, () => callText(p.next(4, {}, true), 'numbers', st)); };
+    const a = own('orthodox'), b = own('southpaw');
+    // after the slip comes the hand it loads: slip right -> right hand (2 for orthodox, 1/3 for southpaw)
+    expect(a.some((s) => s.includes('slip right, two'))).toBe(true);
+    expect(a.some((s) => s.includes('slip left, two'))).toBe(false);
+    expect(b.some((s) => s.includes('slip left, two'))).toBe(true);
+    expect(b.some((s) => s.includes('slip right, two'))).toBe(false);
+  });
+  it('drill titles and goals use real plurals', () => {
+    for (const base of ['jab', 'cross', 'leadHook', 'rearUppercut'] as PunchBase[])
+      for (const code of ['slowReturn', 'otherHandDropped', 'noRotation'] as const) {
+        const m = emptyMetrics(); m.punches[base] = { total: 20, clean: 4, flawed: 16, unclear: 0 }; m.flaws[`${base}:${code}`] = 16;
+        const text = JSON.stringify(findWeakPoints([m], emptySkillModel()).map((w) => drillFor(w, 4)));
+        expect(text).toContain('clean');
+        expect(text).not.toMatch(/crosss/i);
+      }
+  });
+  it('stance time does not depend on the camera rate', () => {
+    const a = new MetricsCollector(), b = new MetricsCollector();
+    for (let i = 0; i < 300; i++) a.addStance(i % 2 === 0, 1000 / 30);
+    for (let i = 0; i < 600; i++) b.addStance(i % 4 < 2, 1000 / 60);
+    expect(b.m.stanceFrames).toBeCloseTo(a.m.stanceFrames, 3);
+    expect(b.m.stanceOkFrames).toBeCloseTo(a.m.stanceOkFrames, 3);
   });
 });
 

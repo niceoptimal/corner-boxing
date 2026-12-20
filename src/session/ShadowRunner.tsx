@@ -93,7 +93,7 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
     }
     if (!inRound) return;
     ctx.metrics.addActive(dt);
-    if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false);
+    if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false, dt);
     const closing = clock.current.remainingSec < 11; // the last ten seconds are for throwing
     for (const ev of out.punches) {
       ctx.metrics.addPunch(ev);

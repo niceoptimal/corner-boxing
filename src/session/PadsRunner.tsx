@@ -303,7 +303,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     }
     if (!inRound) return;
     ctx.metrics.addActive(dt);
-    if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false);
+    if (out.ff?.feetVisible && out.form) ctx.metrics.addStance(out.form.stanceWidth === 'ok' && out.form.leadFootForward !== false, dt);
     if (out.guardDropped) { ctx.metrics.addGuardDrop(); api.flag('guard dropped'); }
     const b = combo.current;
     for (const ev of out.impacts) {
