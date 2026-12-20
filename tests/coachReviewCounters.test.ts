@@ -56,6 +56,7 @@ describe('a human opponent', () => {
       for (const s of many({ openTo, style, seenBefore, stance }, 80)) {
         expect(s.openMs).toBe(openTo); // what was measured is never touched
         expect(s.script.openToMs - s.script.openFromMs).toBe(openTo);
+        if (s.read) { expect(s.script.reactionMs).toBeUndefined(); continue; } // has its own test
         expect(s.script.reactionMs!).toBeGreaterThanOrEqual(MIN_REACTION);
         if (s.result === 'clean') expect(s.script.reactionMs! + TRAVEL[s.script.counter[0].punch][1]).toBeLessThanOrEqual(openTo);
         if (s.result === 'noticed') expect(s.script.counter).toEqual([]);
@@ -73,6 +74,13 @@ describe('a human opponent', () => {
   it('reads you better the more often he has seen it', () => {
     const clean = (seenBefore: number) => { const a = many({ openTo: 560, seenBefore }, 800); return a.filter((s) => s.result === 'clean').length / a.length; };
     expect(clean(4)).toBeGreaterThan(clean(0) + 0.15);
+  });
+  it('times a short habit only after seeing it a few times, and says so', () => {
+    const short = (seenBefore: number) => Array.from({ length: 200 }, (_, i) => counterStory(input({ fault: 'otherHandDown', openFrom: 0, openTo: 140, seed: seedOf(i), seenBefore }))!);
+    expect(short(2).some((s) => s.read || s.result === 'clean')).toBe(false);
+    const late = short(5), read = late.filter((s) => s.read);
+    expect(read.length).toBeGreaterThan(60); expect(read.length).toBeLessThan(180);
+    for (const s of read) { expect(s.script.counter.length).toBeGreaterThan(0); expect(s.note).toContain('5 times'); }
   });
   it('says the opening was there even when he doesn’t use it', () => {
     for (const s of many({ openTo: 480 })) {

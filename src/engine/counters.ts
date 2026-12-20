@@ -51,6 +51,8 @@ export interface CounterStory {
   /** for the fixed version: there he always tries, and hits your glove */
   fixedScript: CounterScript;
   result: Result;
+  /** too short to react to, but he knows the habit and punched along with you */
+  read: boolean;
   /** how long the opening was there (ms), as measured */
   openMs: number;
   /** names this answer, for `last` */
@@ -217,6 +219,9 @@ export function counterStory(x: CounterInput): CounterStory | null {
   let result: Result = spare >= 40 ? 'clean' : spare >= -60 ? 'partial' : spare >= -220 ? 'late' : 'noticed';
   if (x.fault === 'hit') { result = 'clean'; reactionMs = 0; } // this one wasn't a counter: it landed
   else if (result !== 'noticed' && rand() < HOLDS[x.style] * (1 - knows / 4)) result = 'noticed';
+  // A habit that comes with every punch can be timed: after a few of them he goes on your punch, not on the gap.
+  const read = (x.fault === 'otherHandDown' || x.fault === 'handLate') && x.seenBefore >= 3 && (result === 'late' || (result === 'noticed' && spare < -220)) && rand() < 0.3 + 0.1 * knows;
+  if (read) result = openMs >= 120 ? 'clean' : 'partial';
 
   // --- how it's told ---
   const open = x.hand ? handName(x.hand, x.stance) : null;
@@ -250,6 +255,7 @@ export function counterStory(x: CounterInput): CounterStory | null {
   const side = { handLate: `Your ${open} side was open for`, otherHandDown: `Your ${open} side was open for`, guardDown: open ? `Your ${open} side was open for` : 'Your chin was open for',
     chinUp: 'Your chin was up for', headDown: 'Your head was down for', feint: 'Your head was out of position for', hit: '' }[x.fault];
   const note = x.fault === 'hit' ? `You had ${secs(openMs)} from the first sign to the punch.`
+    : read ? `${side} ${secs(openMs)}. That’s too short to react to. But he had seen it ${x.seenBefore} times by then, so he punched along with you and didn’t wait for the gap.`
     : `${side} ${secs(openMs)}. ${{
       clean: 'That was enough for him.',
       partial: 'That was just enough to touch you. A little longer and it lands clean.',
@@ -266,10 +272,10 @@ export function counterStory(x: CounterInput): CounterStory | null {
     openSpot: spotOf(main, x), guiltyPart: guilty,
     seed: x.seed, style: x.style, seenBefore: x.seenBefore,
   };
-  if (x.fault !== 'hit') script.reactionMs = reactionMs;
+  if (x.fault !== 'hit' && !read) script.reactionMs = reactionMs;
   if (result !== 'noticed') script.result = result;
   return {
-    script, fixedScript: { ...script, counter: plan.punches.map((punch) => ({ punch, target: 'head' as const })), result: undefined }, result, openMs, key: keyOf(plan),
+    script, fixedScript: { ...script, counter: plan.punches.map((punch) => ({ punch, target: 'head' as const })), result: undefined }, result, read, openMs, key: keyOf(plan),
     lines: { punch: start, defence, opening, counter, freeze },
     fixedLines: {
       punch: start, defence: x.fault === 'feint' ? 'You stay where you are.' : defence, opening: fixed,
