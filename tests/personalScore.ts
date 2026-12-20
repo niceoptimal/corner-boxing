@@ -4,11 +4,13 @@
 // final report, PERSONAL_REGRESSION for the everyday test.
 import { PersonalModel, type PersonalState } from '../src/engine/personalModel';
 import { Tracker } from '../src/engine/tracker';
-import type { PunchEvent } from '../src/engine/types';
+import type { CalibrationProfile, PunchEvent } from '../src/engine/types';
 import { ACTIVITIES } from './fightSim';
 import { padRound, personaBoxing, personaCalibration, personaIdle, type Persona } from './personas';
 
-export const PERSONAL_TUNE = 100_000, PERSONAL_REGRESSION = 300_000, PERSONAL_HELD_OUT = 900_000;
+export const PERSONAL_TUNE = 100_000, PERSONAL_REGRESSION = 300_000, PERSONAL_HELD_OUT = 1_900_000;
+// (900_000 was the first final set. It showed that learning stalled when calibration was saved as its
+// own session; after that was fixed it no longer counted as unseen.)
 
 /** Calibration: the person is told what to throw, so every punch of that hand is labelled. */
 export function calibrateInto(m: PersonalModel, p: Persona, seed: number) {
@@ -32,8 +34,8 @@ export function trainSession(m: PersonalModel, p: Persona, seed: number, session
 export interface PersonalScore { n: number; counted: number; typed: number; falseP: number; min: number; idle: number; idleMin: number }
 export const zero = (): PersonalScore => ({ n: 0, counted: 0, typed: 0, falseP: 0, min: 0, idle: 0, idleMin: 0 });
 /** Shadow boxing and idling by this person (never used for learning), with a saved model or without. */
-export function evaluate(p: Persona, state: PersonalState | null, seed: number, into: PersonalScore, rounds = 3) {
-  const tracker = () => { const tr = new Tracker({ stance: p.fighter.stance, calib: null }); if (state) tr.setPersonal(PersonalModel.load(JSON.stringify(state), p.fighter.stance)); return tr; };
+export function evaluate(p: Persona, state: PersonalState | null, seed: number, into: PersonalScore, rounds = 3, calib: CalibrationProfile | null = null) {
+  const tracker = () => { const tr = new Tracker({ stance: p.fighter.stance, calib }); if (state) tr.setPersonal(PersonalModel.load(JSON.stringify(state), p.fighter.stance)); return tr; };
   for (let j = 0; j < rounds; j++) {
     const rd = personaBoxing(p, seed + 5000 + j, 50 + j), tr = tracker(), ev: PunchEvent[] = [], used = new Set<PunchEvent>();
     for (const { t, frame } of rd.frames) ev.push(...tr.process(frame, t).punches);

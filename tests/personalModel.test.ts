@@ -12,6 +12,14 @@ const trained = (kind: PersonaKind, i: number, sessions: number, o?: SessionOpts
   for (let s = 0; s < sessions; s++) trainSession(m, p, SEED + i * 9000 + 100 + s * 10, s, o);
   return { p, m };
 };
+/** like the app: calibration is saved first, training comes later */
+const separately = (kind: PersonaKind, i: number) => {
+  const p = persona(kind, SEED + i * 37), m = new PersonalModel(p.fighter.stance);
+  calibrateInto(m, p, SEED + i * 9000 + 1);
+  const later = PersonalModel.load(JSON.stringify(m.endSession()), p.fighter.stance);
+  trainSession(later, p, SEED + i * 9000 + 100, 1);
+  return later;
+};
 const typedGain = (kind: PersonaKind, people: number, sessions: number, o?: SessionOpts, calibrated = true) => {
   const a = zero(), b = zero();
   for (let i = 0; i < people; i++) { const { p, m } = trained(kind, i, sessions, o, calibrated); evaluate(p, null, SEED + i * 9000, a); evaluate(p, m.serialise(), SEED + i * 9000, b); }
@@ -22,11 +30,15 @@ const typedGain = (kind: PersonaKind, people: number, sessions: number, o?: Sess
 
 describe('personal model', () => {
   it('unusual form is read better after two sessions', { timeout: 60000 }, () => { expect(typedGain('mixedUpForm', 4, 2)).toBeGreaterThan(0.02); });
+  it('also learns when calibration was saved as a session of its own', { timeout: 60000 }, () => {
+    const hands = [0, 1, 2].map((i) => separately('mixedUpForm', i).status.learned.length);
+    expect(hands.reduce((a, b) => a + b)).toBeGreaterThanOrEqual(4);
+  });
   it('ordinary boxers lose next to nothing', { timeout: 60000 }, () => { expect(typedGain('average', 3, 2)).toBeGreaterThan(-0.015); });
   it('always throwing a hook when an uppercut is called teaches it nothing', { timeout: 60000 }, () => {
     expect(typedGain('average', 3, 2, { swap: { leadUppercut: 'leadHook', rearUppercut: 'rearHook' } }, false)).toBeGreaterThan(-0.02);
   });
-  it('wrong answers on the "not a mistake" button do little harm', { timeout: 60000 }, () => { expect(typedGain('average', 3, 2, { badLabels: 0.4 })).toBeGreaterThan(-0.04); });
+  it('wrong answers on the "not a mistake" button do little harm', { timeout: 60000 }, () => { expect(typedGain('average', 3, 2, { badLabels: 0.4 })).toBeGreaterThan(-0.02); });
 
   it('watching somebody box without any call or label changes nothing', () => {
     const p = persona('average', SEED), m = new PersonalModel(p.fighter.stance), tr = new Tracker({ stance: p.fighter.stance, calib: null });

@@ -13,7 +13,7 @@
 // and only matters if the person's calls differ from each other consistently.
 //
 // Every correction starts from the general model's own (stored) answer, is kept close to zero, and
-// is adopted only if it does better on labelled punches it was not trained on and hardly
+// is adopted only if it does better on labelled punches it was not fitted to and hardly
 // worse on a built-in set of ordinary punches. Otherwise the previous version stays.
 import type { HandRole, PoseFrame, PunchBase, PunchEvent, Stance } from './types';
 import { clamp } from './landmarks';
@@ -29,14 +29,14 @@ export interface StrokeAdjuster {
 const N = 11, D = N + 1; // stored punch features + bias
 const KIND: Record<PunchBase, number> = { jab: 0, cross: 0, leadHook: 1, rearHook: 1, leadUppercut: 2, rearUppercut: 2 };
 const HAND: Record<PunchBase, HandRole> = { jab: 'lead', cross: 'rear', leadHook: 'lead', rearHook: 'rear', leadUppercut: 'lead', rearUppercut: 'rear' };
+const FOLDS = 4;
 const ROLES: HandRole[] = ['lead', 'rear'];
 
 export const PERSONAL = {
   maxPerPunch: 24, // examples kept per punch type
   maxAnchors: 6, // of which from calibration, never pushed out by later ones
-  minExamples: 12, // per hand, before its type correction is tried
+  minExamples: 16, // per hand, before its type correction is tried
   minPerKind: 4,
-  minHeldOut: 7,
   maxType: 3, // log-odds; 1 + one per session up to this
   drillTolMs: 330,
   checkMs: 2000,
@@ -49,7 +49,7 @@ const WEIGHT: Record<LabelSource, number> = { calibration: 1.3, check: 1.5, corr
 interface Example {
   f: number[]; // 11 features
   p: number[]; // the GENERAL model's [none, straight, hook, upper]: never includes this module's own effect
-  base: PunchBase; w: number; anchor: boolean; held: boolean; n: number;
+  base: PunchBase; w: number; anchor: boolean; n: number;
 }
 type TypeModel = Record<HandRole, number[] | null>; // 3 × D
 interface Call { base: PunchBase; from: number; to: number; at: number; src: LabelSource }
@@ -80,6 +80,7 @@ export class PersonalModel implements StrokeAdjuster {
   private strikes = 0;
   // --- this session only ---
   private start: TypeModel = this.now;
+  private seen = 0;
   private fresh: Example[] = [];
   private calls: Call[] = [];
   private events: PunchEvent[] = [];
@@ -100,8 +101,8 @@ export class PersonalModel implements StrokeAdjuster {
       const okP = (p: TypeModel) => ROLES.every((h) => p[h] === null || nums(p[h], 3 * D));
       if (!okP(s.now) || (s.prev && !okP(s.prev)) || !s.ex.every((e) => nums(e[0], N) && nums(e[1], 4) && e[2] in KIND)) return m;
       if (s.body !== null && !nums(s.body, 4)) return m;
-      m.ex = s.ex.map(([f, p, base, w, flags, n]) => ({ f, p, base, w, anchor: !!(flags & 1), held: !!(flags & 2), n }));
-      m.now = s.now; m.prev = s.prev; m.sessions = s.sessions; m.body = s.body; m.bodyN = s.bodyN; m.seq = s.seq; m.strikes = s.strikes || 0; m.start = m.now;
+      m.ex = s.ex.map(([f, p, base, w, flags, n]) => ({ f, p, base, w, anchor: !!(flags & 1), n }));
+      m.now = s.now; m.prev = s.prev; m.sessions = s.sessions; m.body = s.body; m.bodyN = s.bodyN; m.seq = s.seq; m.strikes = s.strikes || 0; m.start = m.now; m.seen = m.seq;
     } catch { return new PersonalModel(stance); }
     return m;
   }
@@ -109,7 +110,7 @@ export class PersonalModel implements StrokeAdjuster {
   serialise(): PersonalState {
     return {
       v: 1, stance: this.stance, sessions: this.sessions, body: this.body, bodyN: this.bodyN, seq: this.seq,
-      ex: this.ex.map((e) => [e.f, e.p, e.base, e.w, (e.anchor ? 1 : 0) + (e.held ? 2 : 0), e.n]),
+      ex: this.ex.map((e) => [e.f, e.p, e.base, e.w, e.anchor ? 1 : 0, e.n]),
       now: this.now, prev: this.prev, strikes: this.strikes,
     };
   }
@@ -168,7 +169,7 @@ export class PersonalModel implements StrokeAdjuster {
     this.seq++;
     this.fresh.push({
       f: round(f, 100), p: round(Array.from({ length: 4 }, (_, i) => clamp(p[i], 0.002, 0.998)), 1000), base,
-      w: WEIGHT[src] * (src === 'drill' && disputed ? PERSONAL.disagree : 1), anchor: src === 'calibration', held: false, n: this.seq,
+      w: WEIGHT[src] * (src === 'drill' && disputed ? PERSONAL.disagree : 1), anchor: src === 'calibration', n: this.seq,
     });
     if (this.fresh.length > 160) this.fresh.shift();
   }
@@ -191,12 +192,12 @@ export class PersonalModel implements StrokeAdjuster {
   }
 
   // ----------------------------------------------------------------------------- learning ------
-  /** Between rounds (a few ms of work). Small steps: the saved model is only replaced by endSession(). */
+  /** Between rounds (about 0.1 s of work, so not while anything is moving; nothing if there are no new labels). Small steps: the saved model is only replaced by endSession(). */
   endRound() {
     while (this.calls.length) this.resolve(this.calls.shift()!);
     this.events = [];
     this.checkLabels();
-    if (this.reason === 'ok') this.update([...this.ex, ...this.fresh]);
+    if (this.reason === 'ok' && this.seq !== this.seen) { this.seen = this.seq; this.update([...this.ex, ...this.fresh]); }
   }
 
   /** After training. Returns what to save. Nothing from a session that looked like somebody else is kept. */
@@ -240,20 +241,24 @@ export class PersonalModel implements StrokeAdjuster {
   }
 
   private update(all: Example[]) {
-    all.forEach((e) => { e.held = e.n % 4 === 0; });
     const next: TypeModel = { ...this.now };
-    let changed = false;
+    const cap = this.cap();
     for (const h of ROLES) {
-      const own = undisputed(all.filter((e) => HAND[e.base] === h)), train = own.filter((e) => !e.held), test = own.filter((e) => e.held);
-      const kinds = [0, 1, 2].filter((k) => train.filter((e) => KIND[e.base] === k).length >= PERSONAL.minPerKind);
-      if (train.length < PERSONAL.minExamples || kinds.length < 2 || test.length < PERSONAL.minHeldOut) continue;
-      const w = fitType(train), cap = this.cap();
-      const loss = (m: number[] | null) => { let s = 0, n = 0; for (const e of test) { s += typeLoss(m, e, cap) * e.w; n += e.w; } return s / n; };
-      const cur = this.now[h], l = loss(w);
-      // Clearly better than no correction, not worse than the current one, and ordinary punches still read right.
-      if (l < loss(null) * 0.85 - 0.02 && l <= loss(cur) + 0.01 && refMistakes(w, cap) <= refMistakes(null, 0) + 4) { next[h] = w; changed = true; }
+      const own = undisputed(all.filter((e) => HAND[e.base] === h));
+      const kinds = [0, 1, 2].filter((k) => own.filter((e) => KIND[e.base] === k).length >= PERSONAL.minPerKind);
+      if (own.length < PERSONAL.minExamples || kinds.length < 2) continue;
+      // Every labelled punch is judged by a correction that was fitted without it.
+      let general = 0, personal = 0;
+      for (let fold = 0; fold < FOLDS; fold++) {
+        const w = fitType(own.filter((e) => e.n % FOLDS !== fold));
+        for (const e of own) if (e.n % FOLDS === fold) { general += typeLoss(null, e, cap) * e.w; personal += typeLoss(w, e, cap) * e.w; }
+      }
+      if (personal < general * 0.85 - 0.02 * own.length) {
+        const w = fitType(own);
+        if (refMistakes(w, cap) <= refMistakes(null, 0) + 4) next[h] = w; // ordinary punches must still read right
+      } else if (personal >= general) next[h] = null; // more evidence, and it doesn't hold up after all
     }
-    if (changed) { if (this.now === this.start) this.prev = this.start; this.now = next; }
+    if (next.lead !== this.now.lead || next.rear !== this.now.rear) { if (this.now === this.start) this.prev = this.start; this.now = next; }
   }
 }
 
