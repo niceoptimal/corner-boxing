@@ -34,14 +34,14 @@ export const personaCalibration = (p: Persona, seed: number) => calibrationRound
 
 const BASES: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
 export interface DrillCall { base: PunchBase; at: number; thrown: PunchBase | null }
-/** A pad round: single calls on a beat. `wrong` = share of calls answered with some other punch. */
-export function padRound(p: Persona, seed: number, session: number, calls: number, wrong = 0.05, skip = 0.05) {
+/** A pad round: single calls on a beat. `wrong` = share of calls answered with some other punch; `swap` = always throws B when A is called. */
+export function padRound(p: Persona, seed: number, session: number, calls: number, wrong = 0.05, skip = 0.05, swap?: Partial<Record<PunchBase, PunchBase>>) {
   const r = rng(seed), s = new Scene(p.fighter, r), out: DrillCall[] = [];
   let t = 1200, free = 0;
   for (let i = 0; i < calls; i++) {
     const base = BASES[Math.floor(r() * 6)], at = t + 650;
     const u = r(), other = BASES[Math.floor(r() * 6)];
-    const thrown = u < wrong ? other : u < wrong + skip ? null : base;
+    const thrown = swap?.[base] ? swap[base]! : u < wrong ? other : u < wrong + skip ? null : base;
     if (thrown) {
       const react = at - 190 / p.fighter.speed + (r() - 0.45) * 260;
       free = s.punch(thrown, Math.max(free + 60, react), p.styles[Math.floor(r() * p.styles.length)], r() < 0.1).home;

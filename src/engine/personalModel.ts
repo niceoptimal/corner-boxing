@@ -1,11 +1,11 @@
 // Learns how ONE person punches, while they train, on top of the general stroke model.
 //
-// Only RECOGNITION adapts ("was that a punch, and which one?"). Grading standards (guard, return
-// time, shoulder turn) live in Thresholds/judgePunch and nothing here can touch them.
+// Only RECOGNITION adapts, and only one thing about it: which punch was that? Grading standards
+// (guard, return time, shoulder turn) live in Thresholds/judgePunch and nothing here touches them.
 //
-// Two parts, each bounded:
-//  1. type   a small correction to straight / hook / uppercut per hand, from labelled punches.
-//  2. count  a small correction to punch / not a punch, so this person's kind of punch isn't missed.
+// What was tried and left out because simulated boxers gained nothing from it: a personal travel
+// threshold (no change), and a personal "is that a punch at all" correction (about as many extra
+// false punches as extra real ones). Shaky landmarks are handled for everybody by noiseMeter.ts.
 //
 // Labels come from outside the detector only: calibration, the tracking check, pads (the call is
 // known) and the "that wasn't a mistake" button. What the detector thinks it saw is never a label.
@@ -13,20 +13,17 @@
 // and only matters if the person's calls differ from each other consistently.
 //
 // Every correction starts from the general model's own (stored) answer, is kept close to zero, and
-// is adopted only if it does better on labelled punches it was not trained on and no worse on a
-// built-in set of ordinary punches and near-punches. Otherwise the previous version stays.
+// is adopted only if it does better on labelled punches it was not trained on and hardly
+// worse on a built-in set of ordinary punches. Otherwise the previous version stays.
 import type { HandRole, PoseFrame, PunchBase, PunchEvent, Stance } from './types';
 import { clamp } from './landmarks';
-import { REF_MEAN, REF_NOT, REF_PUNCH, REF_STD } from './personalRef';
+import { REF_MEAN, REF_PUNCH, REF_STD } from './personalRef';
 
 export type LabelSource = 'calibration' | 'check' | 'correction' | 'drill';
-/** What the detector asks for. Both return log-odds shifts, so 0 = the general model's answer. */
+/** What the detector asks for: log-odds shifts, so 0 = the general model's answer. */
 export interface StrokeAdjuster {
-  acceptShift(role: HandRole, f: ArrayLike<number>): number;
   /** adds to out[0..2] = straight, hook, uppercut */
   typeShift(role: HandRole, f: ArrayLike<number>, out: Float64Array): void;
-  /** a stroke that looked a bit like a punch but was turned down */
-  rejected(role: HandRole, t: number, f: ArrayLike<number>, probs: ArrayLike<number>): void;
 }
 
 const N = 11, D = N + 1; // stored punch features + bias
@@ -39,54 +36,53 @@ export const PERSONAL = {
   maxAnchors: 6, // of which from calibration, never pushed out by later ones
   minExamples: 12, // per hand, before its type correction is tried
   minPerKind: 4,
-  minHeldOut: 5,
-  minCount: 16, // labelled strokes before the punch / not-a-punch correction is tried
+  minHeldOut: 7,
   maxType: 3, // log-odds; 1 + one per session up to this
-  maxCount: 1.2,
   drillTolMs: 330,
   checkMs: 2000,
   bodyTol: 0.18, // how different the body may look before we assume it's somebody else
-  minMissed: 0.2, // only if at least this share of their called punches went uncounted
+  l2: 1.2, // pull towards no correction at all
+  disagree: 0.35, // weight of a pad call the general model disagrees with
 };
 const WEIGHT: Record<LabelSource, number> = { calibration: 1.3, check: 1.5, correction: 1.5, drill: 1 };
-const DISAGREE = 0.35; // a pad call the general model disagrees with
 
 interface Example {
   f: number[]; // 11 features
   p: number[]; // the GENERAL model's [none, straight, hook, upper]: never includes this module's own effect
-  base: PunchBase; w: number; anchor: boolean; held: boolean; missed: boolean; n: number;
+  base: PunchBase; w: number; anchor: boolean; held: boolean; n: number;
 }
 type TypeModel = Record<HandRole, number[] | null>; // 3 × D
-interface Params { type: TypeModel; count: number[] | null }
 interface Call { base: PunchBase; from: number; to: number; at: number; src: LabelSource }
 export interface PersonalState {
   v: 1; stance: Stance; sessions: number; body: number[] | null; bodyN: number; seq: number;
   ex: [number[], number[], PunchBase, number, number, number][];
-  now: Params; prev: Params | null;
+  now: TypeModel; prev: TypeModel | null; strikes: number;
 }
 export interface PersonalStatus {
   /** false while the person in front of the camera doesn't seem to be the one this belongs to */
   active: boolean; reason: 'ok' | 'stance' | 'body' | 'labels';
-  examples: number; sessions: number; typeLearned: HandRole[]; countLearned: boolean;
+  examples: number; sessions: number; learned: HandRole[];
 }
 
-const none = (): Params => ({ type: { lead: null, rear: null }, count: null });
+const none = (): TypeModel => ({ lead: null, rear: null });
 const std = (f: ArrayLike<number>, i: number) => clamp((f[i] - REF_MEAN[i]) / REF_STD[i], -3, 3);
 const round = (a: number[], k: number) => a.map((v) => Math.round(v * k) / k);
 
 export class PersonalModel implements StrokeAdjuster {
   private ex: Example[] = [];
-  private now: Params = none();
-  private prev: Params | null = null;
+  private now: TypeModel = none();
+  private prev: TypeModel | null = null;
   private sessions = 0;
   private body: number[] | null = null;
   private bodyN = 0;
   private seq = 0;
+  /** sessions in a row in which the labels said the correction was wrong */
+  private strikes = 0;
   // --- this session only ---
+  private start: TypeModel = this.now;
   private fresh: Example[] = [];
   private calls: Call[] = [];
   private events: PunchEvent[] = [];
-  private near: { role: HandRole; t: number; f: number[]; p: number[] }[] = [];
   private frames = 0;
   private bodyNow: number[][] = [[], [], [], []];
   private bodySeen = 0;
@@ -101,11 +97,11 @@ export class PersonalModel implements StrokeAdjuster {
       const s = (typeof saved === 'string' ? JSON.parse(saved) : saved) as PersonalState | null;
       if (!s || s.v !== 1 || s.stance !== stance) return m;
       const nums = (a: unknown, n: number) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
-      const okP = (p: Params) => ROLES.every((h) => p.type[h] === null || nums(p.type[h], 3 * D)) && (p.count === null || nums(p.count, D));
+      const okP = (p: TypeModel) => ROLES.every((h) => p[h] === null || nums(p[h], 3 * D));
       if (!okP(s.now) || (s.prev && !okP(s.prev)) || !s.ex.every((e) => nums(e[0], N) && nums(e[1], 4) && e[2] in KIND)) return m;
       if (s.body !== null && !nums(s.body, 4)) return m;
-      m.ex = s.ex.map(([f, p, base, w, flags, n]) => ({ f, p, base, w, anchor: !!(flags & 1), held: !!(flags & 2), missed: !!(flags & 4), n }));
-      m.now = s.now; m.prev = s.prev; m.sessions = s.sessions; m.body = s.body; m.bodyN = s.bodyN; m.seq = s.seq;
+      m.ex = s.ex.map(([f, p, base, w, flags, n]) => ({ f, p, base, w, anchor: !!(flags & 1), held: !!(flags & 2), n }));
+      m.now = s.now; m.prev = s.prev; m.sessions = s.sessions; m.body = s.body; m.bodyN = s.bodyN; m.seq = s.seq; m.strikes = s.strikes || 0; m.start = m.now;
     } catch { return new PersonalModel(stance); }
     return m;
   }
@@ -113,8 +109,8 @@ export class PersonalModel implements StrokeAdjuster {
   serialise(): PersonalState {
     return {
       v: 1, stance: this.stance, sessions: this.sessions, body: this.body, bodyN: this.bodyN, seq: this.seq,
-      ex: this.ex.map((e) => [e.f, e.p, e.base, e.w, (e.anchor ? 1 : 0) + (e.held ? 2 : 0) + (e.missed ? 4 : 0), e.n]),
-      now: this.now, prev: this.prev,
+      ex: this.ex.map((e) => [e.f, e.p, e.base, e.w, (e.anchor ? 1 : 0) + (e.held ? 2 : 0), e.n]),
+      now: this.now, prev: this.prev, strikes: this.strikes,
     };
   }
 
@@ -124,26 +120,14 @@ export class PersonalModel implements StrokeAdjuster {
   get status(): PersonalStatus {
     return {
       active: this.reason === 'ok', reason: this.reason, examples: this.ex.length + this.fresh.length, sessions: this.sessions,
-      typeLearned: ROLES.filter((h) => this.now.type[h]), countLearned: !!this.now.count,
+      learned: ROLES.filter((h) => this.now[h]),
     };
   }
 
   // ------------------------------------------------------------------ what the detector asks ---
-  acceptShift(_role: HandRole, f: ArrayLike<number>): number {
-    return this.reason === 'ok' && this.now.count ? countShift(this.now.count, f) : 0;
-  }
   typeShift(role: HandRole, f: ArrayLike<number>, out: Float64Array) {
-    const w = this.reason === 'ok' ? this.now.type[role] : null;
+    const w = this.reason === 'ok' ? this.now[role] : null;
     if (w) addType(w, f, this.cap(), out);
-  }
-  rejected(role: HandRole, t: number, f: ArrayLike<number>, p: ArrayLike<number>) {
-    if (!this.calls.length || 1 - p[0] < 0.15) return;
-    const last = this.near[this.near.length - 1];
-    const row = { role, t, f: Array.from({ length: N }, (_, i) => f[i]), p: [p[0], p[1], p[2], p[3]] };
-    // the same stroke is asked about on several frames: keep its best look
-    if (last && last.role === role && t - last.t < 150) { if (p[0] < last.p[0]) this.near[this.near.length - 1] = row; return; }
-    this.near.push(row);
-    if (this.near.length > 12) this.near.shift();
   }
   private cap() { return Math.min(PERSONAL.maxType, 1 + this.sessions); }
 
@@ -177,19 +161,14 @@ export class PersonalModel implements StrokeAdjuster {
       const m = own[0].model, k = KIND[c.base];
       const agrees = m[1 + k] >= Math.max(m[1], m[2], m[3]);
       this.learn(own[0].features, m, c.base, c.src, !agrees);
-    } else if (!inWin.length) {
-      // Nothing counted, though a punch was due and this hand did something close to one.
-      const near = this.near.filter((s) => s.role === hand && s.t >= c.from && s.t <= c.to + 80);
-      const best = near.sort((a, b) => a.p[0] - b.p[0])[0];
-      if (best) this.learn(best.f, best.p, c.base, c.src, true, true);
     }
   }
 
-  private learn(f: number[], p: ArrayLike<number>, base: PunchBase, src: LabelSource, disputed: boolean, missed = false) {
+  private learn(f: number[], p: ArrayLike<number>, base: PunchBase, src: LabelSource, disputed: boolean) {
     this.seq++;
     this.fresh.push({
       f: round(f, 100), p: round(Array.from({ length: 4 }, (_, i) => clamp(p[i], 0.002, 0.998)), 1000), base,
-      w: WEIGHT[src] * (src === 'drill' && disputed ? DISAGREE : 1), anchor: src === 'calibration', held: false, missed, n: this.seq,
+      w: WEIGHT[src] * (src === 'drill' && disputed ? PERSONAL.disagree : 1), anchor: src === 'calibration', held: false, n: this.seq,
     });
     if (this.fresh.length > 160) this.fresh.shift();
   }
@@ -215,7 +194,7 @@ export class PersonalModel implements StrokeAdjuster {
   /** Between rounds (a few ms of work). Small steps: the saved model is only replaced by endSession(). */
   endRound() {
     while (this.calls.length) this.resolve(this.calls.shift()!);
-    this.events = []; this.near = [];
+    this.events = [];
     this.checkLabels();
     if (this.reason === 'ok') this.update([...this.ex, ...this.fresh]);
   }
@@ -223,9 +202,14 @@ export class PersonalModel implements StrokeAdjuster {
   /** After training. Returns what to save. Nothing from a session that looked like somebody else is kept. */
   endSession(): PersonalState {
     this.endRound();
-    if (this.reason === 'ok' && (this.fresh.length >= 6 || (this.sessions === 0 && this.fresh.length))) {
+    if (this.reason !== 'ok') {
+      this.now = this.start;
+      // Three sessions in a row says it's the correction that is wrong, not the person: start over.
+      if (this.reason === 'labels' && ++this.strikes >= 3) { this.now = none(); this.prev = null; this.ex = prune(this.fresh); this.strikes = 0; }
+    } else if (this.fresh.length >= 6 || (this.sessions === 0 && this.fresh.length)) {
       this.ex = prune([...this.ex, ...this.fresh]);
       this.sessions++;
+      this.strikes = 0;
       if (this.bodySeen >= 100) {
         const m = medians(this.bodyNow), k = this.body ? 0.25 : 1;
         this.body = round(m.map((v, i) => (this.body ? this.body[i] : v) * (1 - k) + v * k), 1e4);
@@ -238,16 +222,16 @@ export class PersonalModel implements StrokeAdjuster {
   }
 
   private newSession() {
-    this.fresh = []; this.calls = []; this.events = []; this.near = []; this.frames = 0;
-    this.bodyNow = [[], [], [], []]; this.bodySeen = 0; this.reason = 'ok';
+    this.fresh = []; this.calls = []; this.events = []; this.frames = 0;
+    this.bodyNow = [[], [], [], []]; this.bodySeen = 0; this.reason = 'ok'; this.start = this.now;
   }
 
   /** Do today's labelled punches say the correction is wrong for whoever is here today? */
   private checkLabels() {
     if (this.reason === 'labels') return;
-    const score = (p: Params) => {
+    const score = (p: TypeModel) => {
       let s = 0;
-      for (const e of this.fresh.slice(-20)) { const w = p.type[HAND[e.base]]; if (w && !e.missed) s += clamp(typeLoss(w, e, this.cap()) - typeLoss(null, e, 0), -1.5, 1.5) * e.w; }
+      for (const e of this.fresh.slice(-20)) { const w = p[HAND[e.base]]; if (w) s += clamp(typeLoss(w, e, this.cap()) - typeLoss(null, e, 0), -1.5, 1.5) * e.w; }
       return s;
     };
     if (score(this.now) < 2.5) return;
@@ -257,25 +241,19 @@ export class PersonalModel implements StrokeAdjuster {
 
   private update(all: Example[]) {
     all.forEach((e) => { e.held = e.n % 4 === 0; });
-    const next: Params = { type: { ...this.now.type }, count: this.now.count };
+    const next: TypeModel = { ...this.now };
     let changed = false;
     for (const h of ROLES) {
-      const own = all.filter((e) => HAND[e.base] === h && !e.missed), train = own.filter((e) => !e.held), test = own.filter((e) => e.held);
+      const own = undisputed(all.filter((e) => HAND[e.base] === h)), train = own.filter((e) => !e.held), test = own.filter((e) => e.held);
       const kinds = [0, 1, 2].filter((k) => train.filter((e) => KIND[e.base] === k).length >= PERSONAL.minPerKind);
       if (train.length < PERSONAL.minExamples || kinds.length < 2 || test.length < PERSONAL.minHeldOut) continue;
       const w = fitType(train), cap = this.cap();
       const loss = (m: number[] | null) => { let s = 0, n = 0; for (const e of test) { s += typeLoss(m, e, cap) * e.w; n += e.w; } return s / n; };
-      const cur = this.now.type[h], l = loss(w);
-      // Better than no correction, not worse than the current one, and ordinary punches still read right.
-      if (l < loss(null) - 0.01 && l <= loss(cur) + 0.01 && refMistakes(w, cap) <= refMistakes(null, 0) + 4) { next.type[h] = w; changed = true; }
+      const cur = this.now[h], l = loss(w);
+      // Clearly better than no correction, not worse than the current one, and ordinary punches still read right.
+      if (l < loss(null) * 0.85 - 0.02 && l <= loss(cur) + 0.01 && refMistakes(w, cap) <= refMistakes(null, 0) + 4) { next[h] = w; changed = true; }
     }
-    const c = all.filter((e) => !e.anchor);
-    if (c.length >= PERSONAL.minCount && c.filter((e) => e.missed).length < c.length * PERSONAL.minMissed) { if (next.count) { next.count = null; changed = true; } } else if (c.length >= PERSONAL.minCount) {
-      const w = fitCount(c.filter((e) => !e.held));
-      const test = c.filter((e) => e.held), gain = (m: number[] | null) => { let s = 0; for (const e of test) s += countLoss(e.p, m ? countShift(m, e.f) : 0, 1); return s / Math.max(1, test.length); };
-      if (test.length >= PERSONAL.minHeldOut && gain(w) < gain(null) - 0.01 && gain(w) <= gain(this.now.count) + 0.01 && refFalse(w) <= refFalse(null)) { next.count = w; changed = true; }
-    }
-    if (changed) { if (!this.prev || this.fresh.length < 30) this.prev = this.now; this.now = next; }
+    if (changed) { if (this.now === this.start) this.prev = this.start; this.now = next; }
   }
 }
 
@@ -311,7 +289,7 @@ function fitType(train: Example[]): number[] {
     for (const e of train) step(e.f, e.p, KIND[e.base], e.w);
     // ordinary punches keep a small say, so the correction stays local to what this person does
     for (let k = 0; k < 3; k++) for (const r of REF_PUNCH[k]) step(r, REFP(r), k, 0.06);
-    for (let i = 0; i < w.length; i++) w[i] -= 0.02 * (g[i] + 1.2 * w[i]);
+    for (let i = 0; i < w.length; i++) w[i] -= 0.02 * (g[i] + PERSONAL.l2 * w[i]);
   }
   return round(w, 1000);
 }
@@ -322,31 +300,16 @@ function refMistakes(w: number[] | null, cap: number) {
   return n;
 }
 
-// ------------------------------------------------------------------- punch / not a punch -------
-function countShift(w: number[], f: ArrayLike<number>) { let s = w[N]; for (let i = 0; i < N; i++) s += w[i] * std(f, i); return clamp(s, 0, PERSONAL.maxCount); }
-const logit = (p: number[]) => Math.log((1 - p[0]) / p[0]);
-function countLoss(p: number[], shift: number, y: 0 | 1) { const q = 1 / (1 + Math.exp(-(logit(p) + shift))); return -Math.log(Math.max(0.01, y ? q : 1 - q)); }
-function fitCount(train: Example[]): number[] {
-  const w = new Array(D).fill(0), g = new Float64Array(D);
-  const step = (f: number[], p: number[], y: number, wt: number) => {
-    let s = w[N]; for (let i = 0; i < N; i++) s += w[i] * std(f, i);
-    const e = (1 / (1 + Math.exp(-(logit(p) + s))) - y) * wt;
-    for (let i = 0; i < N; i++) g[i] += e * std(f, i);
-    g[N] += e;
-  };
-  for (let it = 0; it < 120; it++) {
-    g.fill(0);
-    for (const e of train) step(e.f, e.p, 1, e.missed ? 1 : e.w);
-    for (let i = 0; i < REF_NOT.length; i += 2) step(REF_NOT[i], REFP(REF_NOT[i]), 0, 0.5);
-    for (let i = 0; i < D; i++) w[i] -= 0.01 * (g[i] + 2 * w[i]);
+/** Pad calls the general model disagreed with only back up what this person has also shown beyond
+ * dispute: somebody who always hooks when an uppercut is called hasn't shown us an uppercut. */
+function undisputed(own: Example[]): Example[] {
+  const doubtful = (e: Example) => e.w <= PERSONAL.disagree;
+  const out = own.filter((e) => !doubtful(e));
+  for (let k = 0; k < 3; k++) {
+    const sure = out.filter((e) => KIND[e.base] === k).length;
+    if (sure >= PERSONAL.minPerKind) out.push(...own.filter((e) => doubtful(e) && KIND[e.base] === k).slice(-sure));
   }
-  return round(w, 1000);
-}
-/** built-in near-punches (the half not trained on) that would be counted */
-function refFalse(w: number[] | null) {
-  let n = 0;
-  for (let i = 1; i < REF_NOT.length; i += 2) { const r = REF_NOT[i], p = REFP(r); if (logit(p) + (w ? countShift(w, r) : 0) > (p[3] > p[1] + p[2] ? 0 : 0.62)) n++; }
-  return n;
+  return out;
 }
 
 /** Keep memory small but varied: calibration anchors, then the newest, dropping near-duplicates first. */

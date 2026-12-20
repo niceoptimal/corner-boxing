@@ -16,10 +16,10 @@ export function calibrateInto(m: PersonalModel, p: Persona, seed: number) {
   tr.setPersonal(m);
   for (const { t, frame } of frames) for (const ev of tr.process(frame, t).punches) { const s = slots.find((x) => ev.tPeak < x.until); if (s && ev.tPeak > 5400) m.label(ev, s.base, 'calibration'); }
 }
-export interface SessionOpts { rounds?: number; calls?: number; wrong?: number; skip?: number; /** 'wasn't a mistake' pressed at random on this share of punches with a random answer */ badLabels?: number }
+export interface SessionOpts { rounds?: number; calls?: number; wrong?: number; skip?: number; /** 'wasn't a mistake' pressed at random on this share of punches with a random answer */ badLabels?: number; swap?: Parameters<typeof padRound>[6] }
 export function trainSession(m: PersonalModel, p: Persona, seed: number, session: number, o: SessionOpts = {}): PersonalState {
   for (let k = 0; k < (o.rounds ?? 3); k++) {
-    const rd = padRound(p, seed + k, session, o.calls ?? 14, o.wrong ?? 0.05, o.skip ?? 0.05), tr = new Tracker({ stance: p.fighter.stance, calib: null });
+    const rd = padRound(p, seed + k, session, o.calls ?? 14, o.wrong ?? 0.05, o.skip ?? 0.05, o.swap), tr = new Tracker({ stance: p.fighter.stance, calib: null });
     tr.setPersonal(m);
     for (const c of rd.calls) m.called(c.base, c.at);
     const evs: PunchEvent[] = [];

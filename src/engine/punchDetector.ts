@@ -434,11 +434,7 @@ export class PunchDetector {
     const f = strokeFeatures(start, path, peak, s, role, pre);
     const probs = runPunchModel(f, new Float64Array(4));
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
-    const sure = shifted(1 - probs[0], (this.adjuster?.acceptShift(role, f) ?? 0) - this.strictness);
-    if (forced === false || (forced === undefined && sure < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) {
-      this.adjuster?.rejected(role, peak.t, f, probs);
-      return turned;
-    }
+    if (forced === false || (forced === undefined && shifted(1 - probs[0], -this.strictness) < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) return turned;
     const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
     return { ev, start, pre, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
   }
