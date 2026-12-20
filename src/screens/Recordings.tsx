@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Flag, Pause, Play, Share2, SkipBack, SkipForward, Trash2, Video } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bookmark, ChevronLeft, Flag, Pause, Play, Share2, SkipBack, SkipForward, Trash2, Video } from 'lucide-react';
 import { useStore } from '../app/store';
 import { db, type RecordingRecord } from '../data/db';
 import { BONES } from '../engine/landmarks';
@@ -7,8 +7,10 @@ import { shareBlob } from '../lib/shareFile';
 import { Empty, Page, fmtDate, fmtTime, plural } from '../ui/components';
 import { useScreen } from '../ui/screen';
 import { askSheet, toast } from '../ui/sheet';
+import { videoLimit } from '../data/settings';
+import { MistakeReview, ReviewButton, useMistakes } from '../session/review/entry';
 
-type Item = Pick<RecordingRecord, 'id' | 'date' | 'title' | 'size' | 'durationMs'> & { flags: number };
+type Item = Pick<RecordingRecord, 'id' | 'date' | 'title' | 'size' | 'durationMs' | 'keep'> & { flags: number };
 const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(b >= 1e8 ? 0 : 1)} MB`);
 const ext = (mime: string) => (/webm/.test(mime) ? 'webm' : 'mp4');
 
@@ -19,7 +21,7 @@ async function confirmDelete(id: number): Promise<boolean> {
 }
 
 export function Recordings() {
-  const { go } = useStore();
+  const { go, settings } = useStore();
   const [list, setList] = useState<Item[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [free, setFree] = useState<number | null>(null);
@@ -28,7 +30,7 @@ export function Recordings() {
     try {
       // One at a time: holding every skeleton track in memory at once could take hundreds of MB.
       const out: Item[] = [];
-      await db.recordings.orderBy('date').reverse().each((r) => { out.push({ id: r.id, date: r.date, title: r.title, size: r.size, durationMs: r.durationMs, flags: r.flags?.length ?? 0 }); });
+      await db.recordings.orderBy('date').reverse().each((r) => { out.push({ id: r.id, date: r.date, title: r.title, size: r.size, durationMs: r.durationMs, keep: r.keep, flags: r.flags?.length ?? 0 }); });
       setList(out);
     } catch (e) { console.error(e); setFailed(true); }
     const est = await navigator.storage?.estimate?.().catch(() => null);
@@ -39,20 +41,24 @@ export function Recordings() {
     const r = await db.recordings.get(id).catch(() => undefined);
     if (r?.blob) setOpen(r); else toast('This recording can’t be opened', 'bad');
   };
-  if (open) return <Player rec={open} onClose={() => setOpen(null)} onDelete={async () => { if (await confirmDelete(open.id!)) { setOpen(null); load(); } }} />;
+  if (open) return <Player rec={open} onClose={() => setOpen(null)} onKeep={async () => { await keep(open); load(); }} onDelete={async () => { if (await confirmDelete(open.id!)) { setOpen(null); load(); } }} />;
+  const keep = async (r: RecordingRecord) => {
+    const on = r.keep ? undefined : (1 as const);
+    try { await db.recordings.update(r.id!, { keep: on }); setOpen({ ...r, keep: on }); toast(on ? 'Kept until you delete it' : 'Can be removed when space runs short'); } catch { toast('Couldn’t save that. Try again.', 'bad'); }
+  };
   const total = list?.reduce((a, r) => a + r.size, 0) ?? 0;
   return (
     <Page title="Recordings">
       {failed && <Empty icon={<Video size={30} />} title="Couldn’t read your recordings">Close the app fully and open it again.</Empty>}
-      {list?.length === 0 && <Empty icon={<Video size={30} />} title="No recordings yet">Switch on “Record” before pads, shadowboxing or a workout. You’ll get the video here with your skeleton drawn on it and every fault marked.<br /><button className="btn primary" onClick={() => go({ name: 'shadow' })}>Go to shadowboxing</button></Empty>}
+      {list?.length === 0 && <Empty icon={<Video size={30} />} title="No recordings yet">Switch on “Film my sessions” before pads, shadowboxing or a workout. You’ll get the video here with your skeleton drawn on it and every mistake marked.<br /><button className="btn primary" onClick={() => go({ name: 'shadow' })}>Go to shadowboxing</button></Empty>}
       {!!list?.length && (<>
-        <p className="small muted">{plural(list.length, 'recording')}, {mb(total)}. They stay on this phone{free !== null ? `, which has about ${mb(free)} left for the app` : ''}.</p>
+        <p className="small muted">{plural(list.length, 'recording')}, {mb(total)}. They stay on this phone{free !== null ? `, which has about ${mb(free)} left for the app` : ''}. Above {mb(videoLimit(settings))} the oldest are removed, except the ones you keep.</p>
         <div className="card list">
           {list.map((r) => (
             <div key={r.id} className="list-pair">
               <button className="list-row" onClick={() => show(r.id!)}>
                 <span className="icon-tile plain"><Play size={16} fill="currentColor" /></span>
-                <span className="grow"><b className="clip">{r.title}</b><span className="small muted">{fmtDate(r.date)} · {fmtTime(r.durationMs / 1000)} · {r.flags ? plural(r.flags, 'fault') : 'no faults'} · {mb(r.size)}</span></span>
+                <span className="grow"><b className="clip">{r.keep && <Bookmark size={13} fill="currentColor" aria-label="Kept" style={{ marginRight: 5, color: 'var(--accent)' }} />}{r.title}</b><span className="small muted">{fmtDate(r.date)} · {fmtTime(r.durationMs / 1000)} · {r.flags ? plural(r.flags, 'fault') : 'no faults'} · {mb(r.size)}</span></span>
               </button>
               <button className="row-del" aria-label={`Delete ${r.title}, ${fmtDate(r.date)}`} onClick={async () => { if (await confirmDelete(r.id!)) load(); }}><Trash2 size={18} /></button>
             </div>
@@ -63,7 +69,7 @@ export function Recordings() {
   );
 }
 
-function Player({ rec, onClose, onDelete }: { rec: RecordingRecord; onClose: () => void; onDelete: () => void }) {
+function Player({ rec, onClose, onDelete, onKeep }: { onKeep: () => void; rec: RecordingRecord; onClose: () => void; onDelete: () => void }) {
   const v = useRef<HTMLVideoElement>(null), c = useRef<HTMLCanvasElement>(null);
   const [url, setUrl] = useState('');
   const [t, setT] = useState(0);
@@ -72,9 +78,13 @@ function Player({ rec, onClose, onDelete }: { rec: RecordingRecord; onClose: () 
   const [skeleton, setSkeleton] = useState(true);
   const [slow, setSlow] = useState(false);
   const { setBack } = useScreen();
+  const source = useMemo(() => (rec.key ? { recKey: rec.key } : null), [rec.key]);
+  const mistakes = useMistakes(source);
+  const [review, setReview] = useState(false);
   const dur = Math.max(1, rec.durationMs), flags = rec.flags ?? [], poses = rec.poses ?? [];
-  useEffect(() => { setBack(onClose); return () => setBack(null); }, [setBack, onClose]);
-  useEffect(() => { const u = URL.createObjectURL(rec.blob); setUrl(u); return () => URL.revokeObjectURL(u); }, [rec]);
+  const close = useRef(onClose); close.current = onClose;
+  useEffect(() => { if (review) return; setBack(() => close.current()); return () => setBack(null); }, [setBack, review]);
+  useEffect(() => { const u = URL.createObjectURL(rec.blob); setUrl(u); return () => URL.revokeObjectURL(u); }, [rec.blob]);
   useEffect(() => { if (v.current) v.current.playbackRate = slow ? 0.5 : 1; }, [slow, url]);
   useEffect(() => {
     let raf = 0, shownT = -1e9, drawn = '';
@@ -112,6 +122,7 @@ function Player({ rec, onClose, onDelete }: { rec: RecordingRecord; onClose: () 
   const bar = (e: React.PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * dur); };
   const current = flags.find((f) => Math.abs(f.t - t) < 900);
   const share = async () => { try { if (await shareBlob(rec.blob, `corner-${new Date(rec.date).toISOString().slice(0, 10)}.${ext(rec.mime)}`) === 'saved') toast('Video saved'); } catch { toast('Couldn’t share the video', 'bad'); } };
+  if (review && mistakes) return <MistakeReview moments={mistakes} onClose={() => setReview(false)} />;
   return (
     <div className="stage player">
       {url && <video ref={v} src={url} playsInline preload="auto" onClick={toggle} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} onError={() => setBad(true)} />}
@@ -121,10 +132,12 @@ function Player({ rec, onClose, onDelete }: { rec: RecordingRecord; onClose: () 
       <div className="player-top">
         <button className="icon-btn" aria-label="Back to recordings" onClick={onClose}><ChevronLeft size={22} /></button>
         <div className="grow player-title"><b className="clip">{rec.title}</b><span className="small">{fmtDate(rec.date)}</span></div>
+        <button className={`icon-btn ${rec.keep ? 'accent' : ''}`} aria-pressed={!!rec.keep} aria-label="Keep this video" onClick={onKeep}><Bookmark size={20} fill={rec.keep ? 'currentColor' : 'none'} /></button>
         <button className="icon-btn" aria-label="Share video" onClick={share}><Share2 size={20} /></button>
         <button className="icon-btn" aria-label="Delete recording" onClick={onDelete}><Trash2 size={20} /></button>
       </div>
       <div className="player-panel">
+        {!!mistakes?.length && <div style={{ pointerEvents: 'auto' }}><ReviewButton quiet moments={mistakes} onOpen={() => setReview(true)} /></div>}
         <div className="scrub" role="slider" tabIndex={0} aria-label="Position" aria-valuemin={0} aria-valuemax={Math.round(dur / 1000)} aria-valuenow={Math.round(t / 1000)} aria-valuetext={fmtTime(t / 1000)}
           onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); bar(e); }} onPointerMove={(e) => { if (e.buttons) bar(e); }}
           onKeyDown={(e) => { const k = e.key === 'ArrowRight' ? 2000 : e.key === 'ArrowLeft' ? -2000 : 0; if (k) { e.preventDefault(); seek(t + k); } }}>

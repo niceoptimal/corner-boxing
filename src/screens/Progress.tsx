@@ -11,6 +11,8 @@ import { useCoachData } from '../data/coachData';
 import { BarChart, LineChart, Spark } from '../ui/charts';
 import { CountUp, Empty, Page, Seg, Stat, fmtAgo, fmtDate, fmtDur, fmtTime, pct, plural } from '../ui/components';
 import { Sheet, askSheet, toast } from '../ui/sheet';
+import { MistakeReview, ReviewButton, useMistakes } from '../session/review/entry';
+import type { Moment } from '../session/review/moments';
 import { PUNCH_LABEL, byMonth, cleanPoints, cleanReps, inRange, punches, returnPoints, trend, weakName, weakNow, weakShort, weekBars, type Range } from './progressStats';
 
 export const TYPE_ICON: Record<SessionType, LucideIcon> = { workout: Flame, pads: Crosshair, shadow: HandFist, lesson: BookOpen, conditioning: Dumbbell, drill: Target, timer: TimerIcon, placement: Gauge, calibration: Gauge };
@@ -45,6 +47,7 @@ export function Progress() {
   const [range, setRange] = useState<Range>('4w');
   const [punch, setPunch] = useState<PunchBase | 'all'>('all');
   const [openId, setOpenId] = useState<SessionRecord | null>(null);
+  const [review, setReview] = useState<Moment[] | null>(null);
   const [limit, setLimit] = useState(12);
   const [allWeak, setAllWeak] = useState(false);
   const s = d.sessions;
@@ -59,6 +62,7 @@ export function Progress() {
   const months = useMemo(() => byMonth([...s].reverse().slice(0, limit)), [s, limit]);
 
   if (d.failed) return <Page title="Progress"><Empty icon={<Activity size={30} />} title="Couldn’t read your history">Your phone’s storage didn’t answer. Close the app fully and open it again.</Empty></Page>;
+  if (review) return <MistakeReview moments={review} onClose={() => setReview(null)} />;
   if (!s.length) return (
     <Page title="Progress">
       <Empty icon={<Activity size={30} />} title="Nothing here yet">
@@ -166,7 +170,7 @@ export function Progress() {
         </section>
       ))}
       {s.length > limit && <button className="btn block" style={{ marginTop: 12 }} onClick={() => setLimit((n) => n + 25)}>Show older sessions</button>}
-      {openId && <SessionSheet x={openId} onClose={() => setOpenId(null)} />}
+      {openId && <SessionSheet x={openId} onClose={() => setOpenId(null)} onReview={setReview} />}
     </Page>
   );
 }
@@ -190,7 +194,9 @@ function HistoryRow({ x, onOpen }: { x: SessionRecord; onOpen: () => void }) {
   );
 }
 
-function SessionSheet({ x, onClose }: { x: SessionRecord; onClose: () => void }) {
+function SessionSheet({ x, onClose, onReview }: { x: SessionRecord; onClose: () => void; onReview: (m: Moment[]) => void }) {
+  const source = useMemo(() => (x.id === undefined ? null : { sessionId: x.id }), [x.id]);
+  const mistakes = useMistakes(source);
   const m = x.metrics, tp = totalPunches(m), g = avgGuardReturn(m);
   const types = PUNCHES.filter((k) => m.punches[k].total > 0);
   const reps = Object.entries(m.reps) as [ExerciseId, { clean: number; flawed: number }][];
@@ -202,6 +208,7 @@ function SessionSheet({ x, onClose }: { x: SessionRecord; onClose: () => void })
   return (
     <Sheet title={x.title} onClose={onClose} footer={(close) => (<><button className="btn big block primary" onClick={close}>Done</button>{x.id !== undefined && <button className="btn ghost block bad-text" onClick={() => remove(close)}><Trash2 size={16} /> Delete session</button>}</>)}>
       <p className="muted" style={{ marginTop: 0 }}>{new Date(x.date).toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })} · {fmtDur(x.durationSec)}</p>
+      <ReviewButton quiet moments={mistakes} onOpen={() => { onClose(); onReview(mistakes!); }} />
       {tp > 0 && <div className="kpis flat"><Stat v={tp} k="Punches" /><Stat v={pct(overallCleanPct(m))} k="Clean" /><Stat v={g === null ? '—' : (g / 1000).toFixed(2)} k="Return, s" /><Stat v={m.combos.total ? `${m.combos.clean}/${m.combos.total}` : m.guardDrops} k={m.combos.total ? 'Combos' : 'Guard drops'} /></div>}
       {types.map((k) => {
         const c = cleanPct(m.punches[k]);

@@ -71,7 +71,7 @@ export function sessionStories(all: Moment[], again: Record<number, number> = {}
     const s = counterStory({ ...w, stance: m.stance, attack: m.attack, move: m.move, seed: seedOf(m.at, again[m.at] ?? 0), style, seenBefore: Math.max(0, (m.nth ?? 1) - 1 - gone), last });
     if (!s) return;
     last = s.key;
-    s.script.clip = clipFrames(c, w.openFrom);
+    s.script.clip = s.fixedScript.clip = clipFrames(c, w.openFrom);
     out.set(m, s);
   });
   return out;

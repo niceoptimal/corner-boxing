@@ -48,6 +48,8 @@ export interface CounterInput {
 export interface CounterStory {
   /** the clip itself is added by whoever has it */
   script: CounterScript;
+  /** for the fixed version: there he always tries, and hits your glove */
+  fixedScript: CounterScript;
   result: Result;
   /** how long the opening was there (ms), as measured */
   openMs: number;
@@ -267,7 +269,7 @@ export function counterStory(x: CounterInput): CounterStory | null {
   if (x.fault !== 'hit') script.reactionMs = reactionMs;
   if (result !== 'noticed') script.result = result;
   return {
-    script, result, openMs, key: keyOf(plan),
+    script, fixedScript: { ...script, counter: plan.punches.map((punch) => ({ punch, target: 'head' as const })), result: undefined }, result, openMs, key: keyOf(plan),
     lines: { punch: start, defence, opening, counter, freeze },
     fixedLines: {
       punch: start, defence: x.fault === 'feint' ? 'You stay where you are.' : defence, opening: fixed,

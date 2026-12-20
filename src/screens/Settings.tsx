@@ -4,6 +4,7 @@ import { useStore, type Route } from '../app/store';
 import { useCoachData } from '../data/coachData';
 import { db } from '../data/db';
 import { exportAll, parseBackup, resetAll, restoreBackup, type Backup } from '../data/backup';
+import { VIDEO_LIMITS } from '../data/settings';
 import { shareBlob } from '../lib/shareFile';
 import { voice } from '../lib/speech';
 import { Page, Row, Seg, Toggle, fmtDate, plural } from '../ui/components';
@@ -26,7 +27,7 @@ export function Settings() {
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let on = true, n = 0, size = 0;
-    db.recordings.each((r) => { n++; size += r.size; }).then(() => { if (on) setRecs({ n, size }); }, () => {});
+    db.recordings.orderBy('[date+size]').eachKey((k) => { n++; size += (k as unknown as number[])[1]; }).then(() => { if (on) setRecs({ n, size }); }, () => {});
     return () => { on = false; };
   }, []);
   const sample = () => voice.say(s.callStyle === 'names' ? 'Jab, cross, lead hook!' : 'One, two, three!', 'urgent');
@@ -100,6 +101,14 @@ export function Settings() {
         <Row stack label="Tracking model" hint={s.model === 'lite' ? 'Smoothest. Best for most phones' : 'More precise, but slower and uses more battery'}><Seg label="Tracking model" value={s.model} options={[{ v: 'lite', l: 'Fast' }, { v: 'full', l: 'Precise' }]} onChange={(v) => u({ model: v })} /></Row>
         <Row stack label="Distances in"><Seg label="Distances in" value={s.units} options={[{ v: 'metric', l: 'Metres' }, { v: 'imperial', l: 'Feet' }]} onChange={(v) => u({ units: v })} /></Row>
         {s.debug && <Row label="Debug mode" hint="Live readouts and fixture recording"><Toggle label="Debug mode" on={s.debug} onChange={(v) => u({ debug: v })} /></Row>}
+      </div>
+
+      <h2>Video</h2>
+      <div className="card">
+        <Row label="Film my sessions" hint="Not needed for the mistake review: without video it shows your movement as a 3D figure"><Toggle label="Film my sessions" on={s.recordDrills} onChange={(v) => u({ recordDrills: v })} /></Row>
+        <Row stack label="Room for videos" hint="About 9 MB a minute. When it’s full, the oldest go first, never the ones you marked to keep"><Seg label="Room for videos" value={VIDEO_LIMITS.find((x) => x === s.videoLimitMB) ?? 1000} options={VIDEO_LIMITS.map((v) => ({ v, l: v < 1000 ? `${v} MB` : `${v / 1000} GB` }))} onChange={(v) => u({ videoLimitMB: v })} /></Row>
+        <p className="small muted" style={{ marginBottom: 0 }}>Videos stay on this phone. They’re never uploaded. Filming uses more battery, and if the phone gets too slow, tracking goes first and the filming stops.</p>
+        {!!recs?.n && <Link label="Recordings" to={{ name: 'recordings' }} value={`${recs.n} · ${(recs.size / 1e6).toFixed(0)} MB`} />}
       </div>
 
       <h2>Your data</h2>

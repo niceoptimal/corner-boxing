@@ -28,7 +28,7 @@ export function Shadow() {
       <div className="card">
         <Row stack label="Rounds"><Seg label="Rounds" value={rounds} options={[1, 2, 3, 4, 6].map((n) => ({ v: n, l: String(n) }))} onChange={setRounds} /></Row>
         <Row stack label="Round length" hint={`${p.restSec} s rest between rounds`}><Seg label="Round length" value={rs} options={[120, 180].map((n) => ({ v: n, l: `${n / 60} min` }))} onChange={setRoundSec} /></Row>
-        <Row label="Record" hint="Video stays on this phone"><Toggle label="Record" on={record} onChange={setRecord} /></Row>
+        <Row label="Film my session" hint="Video stays on this phone. Mistakes are saved either way"><Toggle label="Film my session" on={record} onChange={setRecord} /></Row>
       </div>
     </Page>
   );
