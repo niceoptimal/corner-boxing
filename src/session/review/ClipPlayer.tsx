@@ -52,7 +52,7 @@ export function ClipPlayer({ clip, parts, badFrom, badTo, film, height, compact 
             if (at >= dur || at < -400 || v.ended) { v.pause(); st.hold += dt; if (st.hold > PAUSE_MS) { st.hold = 0; v.currentTime = Math.max(0, film!.startMs) / 1000; } }
             else { if (v.playbackRate !== st.speed) v.playbackRate = st.speed; if (v.paused) v.play().catch(() => setFailed(true)); }
             st.t = Math.max(0, Math.min(dur, at));
-          } else { if (!v.paused) v.pause(); if (Math.abs(at - st.t) > 25) v.currentTime = Math.max(0, film!.startMs + st.t) / 1000; }
+          } else { if (!v.paused) v.pause(); if (Math.abs(at - st.t) > 6) v.currentTime = Math.max(0, film!.startMs + st.t) / 1000; }
         }
       } else if (st.playing) {
         if (st.t >= dur) { st.hold += dt; if (st.hold > PAUSE_MS) { st.hold = 0; st.t = 0; } } else st.t = Math.min(dur, st.t + dt * st.speed);

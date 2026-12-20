@@ -46,13 +46,13 @@ export function MistakeReview({ moments, onClose, inSession = false }: { moments
           {hidden ? 'You marked the rest as not a mistake.' : 'The camera saw nothing worth showing you here. It doesn’t see everything, but that’s a clean session.'}
         </Empty>
       ) : (<>
-        <p className="lead">Start at the top: that’s the one that would cost you the most.</p>
+        <p className="lead">{groups[0].unsure ? 'Nothing here is certain. Have a look and decide for yourself.' : 'Start at the top: that’s the one that would cost you the most.'}</p>
         <div className="mr-list">
           {groups.map((g, i) => (
-            <button key={g.key} className={`card mr-card ${i === 0 ? 'first' : ''}`} onClick={() => setOpen(g.key)}>
+            <button key={g.key} className={`card mr-card ${i === 0 && !g.unsure ? 'first' : ''}`} onClick={() => setOpen(g.key)}>
               <span className="mr-n num">{g.count}<small>×</small></span>
               <span className="grow">
-                {i === 0 && <span className="eyebrow accent">Fix this first</span>}
+                {i === 0 && !g.unsure && <span className="eyebrow accent">Fix this first</span>}
                 <b>{g.title}</b>
                 <span className="small muted">{[spreadText(g), g.count > g.moments.length ? `${plural(g.moments.length, 'clear example')} kept` : null, g.unsure ? 'not certain' : null].filter(Boolean).join(' · ') || (g.rounds[0]?.[0] ?? g.moments[0].block)}</span>
                 {g.rounds.length > 1 && <Rounds g={g} />}

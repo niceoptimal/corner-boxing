@@ -41,11 +41,11 @@ export function Recordings() {
     const r = await db.recordings.get(id).catch(() => undefined);
     if (r?.blob) setOpen(r); else toast('This recording can’t be opened', 'bad');
   };
-  if (open) return <Player rec={open} onClose={() => setOpen(null)} onKeep={async () => { await keep(open); load(); }} onDelete={async () => { if (await confirmDelete(open.id!)) { setOpen(null); load(); } }} />;
   const keep = async (r: RecordingRecord) => {
     const on = r.keep ? undefined : (1 as const);
     try { await db.recordings.update(r.id!, { keep: on }); setOpen({ ...r, keep: on }); toast(on ? 'Kept until you delete it' : 'Can be removed when space runs short'); } catch { toast('Couldn’t save that. Try again.', 'bad'); }
   };
+  if (open) return <Player rec={open} onClose={() => setOpen(null)} onKeep={async () => { await keep(open); load(); }} onDelete={async () => { if (await confirmDelete(open.id!)) { setOpen(null); load(); } }} />;
   const total = list?.reduce((a, r) => a + r.size, 0) ?? 0;
   return (
     <Page title="Recordings">
@@ -58,7 +58,7 @@ export function Recordings() {
             <div key={r.id} className="list-pair">
               <button className="list-row" onClick={() => show(r.id!)}>
                 <span className="icon-tile plain"><Play size={16} fill="currentColor" /></span>
-                <span className="grow"><b className="clip">{r.keep && <Bookmark size={13} fill="currentColor" aria-label="Kept" style={{ marginRight: 5, color: 'var(--accent)' }} />}{r.title}</b><span className="small muted">{fmtDate(r.date)} · {fmtTime(r.durationMs / 1000)} · {r.flags ? plural(r.flags, 'fault') : 'no faults'} · {mb(r.size)}</span></span>
+                <span className="grow"><b className="clip">{r.keep && <Bookmark size={13} fill="currentColor" aria-label="Kept" style={{ marginRight: 5, color: 'var(--accent)' }} />}{r.title}</b><span className="small muted">{fmtDate(r.date)} · {fmtTime(r.durationMs / 1000)} · {r.flags ? plural(r.flags, 'marked moment') : 'nothing marked'} · {mb(r.size)}</span></span>
               </button>
               <button className="row-del" aria-label={`Delete ${r.title}, ${fmtDate(r.date)}`} onClick={async () => { if (await confirmDelete(r.id!)) load(); }}><Trash2 size={18} /></button>
             </div>
@@ -145,12 +145,12 @@ function Player({ rec, onClose, onDelete, onKeep }: { onKeep: () => void; rec: R
           {flags.map((f, i) => <span key={i} className="scrub-flag" style={{ left: `${Math.min(100, (f.t / dur) * 100)}%` }} />)}
           <span className="scrub-knob" style={{ left: `${Math.min(100, (t / dur) * 100)}%` }} />
         </div>
-        <div className="row between small num"><span>{fmtTime(t / 1000)}</span><span className="muted">{flags.length ? plural(flags.length, 'fault') : 'No faults marked'}</span><span>{fmtTime(dur / 1000)}</span></div>
+        <div className="row between small num"><span>{fmtTime(t / 1000)}</span><span className="muted">{flags.length ? plural(flags.length, 'marked moment') : 'Nothing marked'}</span><span>{fmtTime(dur / 1000)}</span></div>
         <div className="player-controls">
           <button className={`chip tap ${skeleton ? 'on' : ''}`} aria-pressed={skeleton} onClick={() => setSkeleton(!skeleton)}>Skeleton</button>
-          <button className="icon-btn" aria-label="Previous fault" disabled={!flags.length} onClick={() => jump(-1)}><SkipBack size={20} /></button>
+          <button className="icon-btn" aria-label="Previous marked moment" disabled={!flags.length} onClick={() => jump(-1)}><SkipBack size={20} /></button>
           <button className="play-btn" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>{playing ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}</button>
-          <button className="icon-btn" aria-label="Next fault" disabled={!flags.length} onClick={() => jump(1)}><SkipForward size={20} /></button>
+          <button className="icon-btn" aria-label="Next marked moment" disabled={!flags.length} onClick={() => jump(1)}><SkipForward size={20} /></button>
           <button className={`chip tap ${slow ? 'on' : ''}`} aria-pressed={slow} aria-label="Half speed" onClick={() => setSlow(!slow)}>½×</button>
         </div>
       </div>

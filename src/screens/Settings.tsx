@@ -62,7 +62,7 @@ export function Settings() {
   };
 
   const reset = async () => {
-    const a = await askSheet({ title: 'Delete everything?', body: <p>This erases {plural(d.sessions.length, 'session')}{recs?.n ? `, ${plural(recs.n, 'recording')}` : ''}, your calibration, lessons and settings. There is no copy anywhere else.</p>, actions: [{ value: 'export', label: 'Save a backup first', tone: 'plain' }, { value: 'go', label: 'Continue', tone: 'danger' }] });
+    const a = await askSheet({ title: 'Delete everything?', body: <p>This erases {plural(d.sessions.length, 'session')}{recs?.n ? `, ${plural(recs.n, 'recording')}` : ''}, your saved mistakes, calibration, lessons and settings. There is no copy anywhere else.</p>, actions: [{ value: 'export', label: 'Save a backup first', tone: 'plain' }, { value: 'go', label: 'Continue', tone: 'danger' }] });
     if (a === 'export') { doExport(); return; }
     if (a !== 'go') return;
     const b = await askSheet({ title: 'Last check', body: <p>Your training history will be gone for good.</p>, actions: [{ value: 'yes', label: 'Delete everything', tone: 'danger' }], cancel: 'Keep my data' });
