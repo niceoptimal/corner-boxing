@@ -61,9 +61,9 @@
 .card.s-focus p { margin: 0; color: var(--text-2); line-height: 1.45; }
 
 /* mistake review */
-.mr-open { margin: 0; }
+.mr-open { margin: 0; } .mr-title { margin: 0 0 10px; font-size: 22px; line-height: 1.15; }
 .mr-list { display: grid; gap: 10px; margin-bottom: 14px; }
-.mr-card { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; margin: 0; padding: 14px 16px; }
+button.card.mr-card { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; margin: 0; padding: 14px 16px; }
 .mr-card.first { border-color: var(--accent); background: linear-gradient(var(--accent-soft), transparent), var(--card); }
 .mr-card b { display: block; font-size: 17px; line-height: 1.25; } .mr-card .small { display: block; margin-top: 2px; }
 .mr-n { font-family: var(--display); font-weight: 900; font-style: italic; font-size: 40px; line-height: 1; min-width: 52px; color: var(--bad); } .mr-n small { font-size: 22px; }
@@ -120,3 +120,5 @@
 }
 .s-under { min-height: min(26vw, 14vh); margin-top: 14px; }
 @media (orientation: landscape) { .s-under { margin-top: 2px; min-height: 12vh; } .s-ringbox .s-count { font-size: 25vh; } .s-under .s-fb { font-size: 12vh; } }
+/* on its side there's only room for one message in the break */
+@media (orientation: landscape) { .s-panel:has(.s-corner) .s-report { display: none; } .s-corner .big { font-size: min(11vw, 24vh); } }

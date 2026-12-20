@@ -138,6 +138,7 @@ export function CameraStage(p: Props) {
       for (const k of ['round', 'hand', 'base', 'exercise', 'called', 'thrown', 'attack', 'tell', 'move', 'also'] as const) if (x[k] !== undefined) (m as unknown as Record<string, unknown>)[k] = x[k];
       if (x.features) m.features = x.features.map((v) => Math.round(v * 1000) / 1000);
       measureClip(m, c);
+      if (!m.confidence) return null; // the recorded movement says it didn't happen
       m.confidence = Math.round(seenWell(m, c, analyse(m).parts) * 100) / 100;
       const film = films.find((r) => r.at(x.t) !== null);
       if (film) { m.recKey = film.key; m.recMs = Math.round((film.at(x.t) ?? 0) - (x.t - cut.t0)); film.flag(titleOf(m), x.t); }

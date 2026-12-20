@@ -172,7 +172,7 @@ export function analyse(m: Moment): Analysis {
     case 'otherHandDropped': {
       const punching = m.hand ? side(m, otherHand(m.hand)) : 'other';
       return out({
-        measure: far,
+        measure: far, practise: lesson(['pb-hands', 'Dropping your hands']),
         what: `You threw a ${p} with your ${punching} hand, and your ${h} hand left your chin.${away ? ` It was ${away}.` : ''}${also}`,
         look: `Your ${h} hand at the moment the ${p} lands.`,
         why: 'While one hand is out, the other is all that covers your chin. A good opponent throws at exactly that moment, and you’re busy punching, so you see it late.',

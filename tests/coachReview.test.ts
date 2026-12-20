@@ -62,12 +62,11 @@ describe('measuring the opening', () => {
     expect(r.maxCm).toBeGreaterThan(30);
     expect(handAway(c, 'lead', 1300, 15)).toBeNull();
   });
-  it('is less sure when the movement does not show what was reported', () => {
+  it('drops a report that the recorded movement contradicts', () => {
     const m = makeMoment('guardDrop', { hand: 'lead', m: { handMax: 15 } });
     measureClip(m, Clip.read(m.clip)!);
     expect(m.m.handCm).toBeUndefined();
-    expect(m.confidence).toBeLessThanOrEqual(0.6);
-    expect(analyse(m).doubt).toBeTruthy();
+    expect(m.confidence).toBe(0);
   });
 });
 

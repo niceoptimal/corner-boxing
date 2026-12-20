@@ -63,7 +63,11 @@ export function measureClip(m: Moment, c: Clip) {
   if (M.handMax && (m.kind === 'otherHandDropped' || m.kind === 'noReturn' || m.kind === 'guardDrop')) {
     const hands: HandRole[] = m.hand ? [m.hand] : ['lead', 'rear'];
     const r = hands.map((x) => handAway(c, x, (m.badFrom + m.badTo) / 2, M.handMax!)).filter((x) => x !== null);
-    if (r.length < hands.length) m.confidence = Math.min(m.confidence, 0.6); // the movement doesn't clearly show it
+    if (r.length < hands.length) {
+      // The movement doesn't show it. If that hand was in plain view all along, the report was wrong (0); if not, it may be.
+      const mid = (m.badFrom + m.badTo) / 2, seen = hands.every((x) => c.handCm(x, mid) !== null);
+      m.confidence = Math.min(m.confidence, seen ? 0 : 0.6);
+    }
     else {
       M.handCm = Math.round(Math.max(...r.map((x) => x.maxCm)));
       const from = Math.max(...r.map((x) => x.from)), to = Math.min(...r.map((x) => x.to));

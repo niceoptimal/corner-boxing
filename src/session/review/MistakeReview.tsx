@@ -96,7 +96,8 @@ function MomentView({ group, all, onBack, onDismiss, onGo }: { group: Group; all
   const tabs = [{ v: 'you' as Tab, l: 'You' }, ...(story ? [{ v: 'punished' as Tab, l: 'Punished' }, { v: 'fixed' as Tab, l: 'Fixed' }] : []), ...(a.demo && clip ? [{ v: 'compare' as Tab, l: 'Compare' }] : [])];
   const when = new Date(m.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   return (
-    <Page title={a.title} onBack={onBack}>
+    <Page title="Review" onBack={onBack}>
+      <h2 className="mr-title">{a.title}</h2>
       <div className="mr-two" ref={top}>
         <div className="mr-left">
           <div className="mr-nav">
