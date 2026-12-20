@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Activity, BookOpen, Check, ChevronRight, Crosshair, Dumbbell, Flame, Gauge, Hand, Minus, HandFist, Target, Timer as TimerIcon, Trash2, TrendingDown, TrendingUp, Zap, type LucideIcon } from 'lucide-react';
 import { useStore } from '../app/store';
-import { avgGuardReturn, cleanPct, overallCleanPct, totalPunches } from '../engine/metrics';
+import { handDrops, avgGuardReturn, cleanPct, overallCleanPct, totalPunches } from '../engine/metrics';
 import { EXERCISES, type ExerciseId } from '../engine/repCounters';
 import { SKILL_KEYS, SKILL_LABEL } from '../engine/skillModel';
 import type { PunchBase } from '../engine/types';
@@ -209,7 +209,7 @@ function SessionSheet({ x, onClose, onReview }: { x: SessionRecord; onClose: () 
     <Sheet title={x.title} onClose={onClose} footer={(close) => (<><button className="btn big block primary" onClick={close}>Done</button>{x.id !== undefined && <button className="btn ghost block bad-text" onClick={() => remove(close)}><Trash2 size={16} /> Delete session</button>}</>)}>
       <p className="muted" style={{ marginTop: 0 }}>{new Date(x.date).toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })} · {fmtDur(x.durationSec)}</p>
       <ReviewButton quiet moments={mistakes} onOpen={() => { onClose(); onReview(mistakes!); }} />
-      {tp > 0 && <div className="kpis flat"><Stat v={tp} k="Punches" /><Stat v={pct(overallCleanPct(m))} k="Clean" /><Stat v={g === null ? '—' : (g / 1000).toFixed(2)} k="Return, s" /><Stat v={m.combos.total ? `${m.combos.clean}/${m.combos.total}` : m.guardDrops} k={m.combos.total ? 'Combos' : 'Guard drops'} /></div>}
+      {tp > 0 && <div className="kpis flat"><Stat v={tp} k="Punches" /><Stat v={pct(overallCleanPct(m))} k="Clean" /><Stat v={g === null ? '—' : (g / 1000).toFixed(2)} k="Return, s" /><Stat v={m.combos.total ? `${m.combos.clean}/${m.combos.total}` : handDrops(m)} k={m.combos.total ? 'Combos' : 'Hand drops'} /></div>}
       {types.map((k) => {
         const c = cleanPct(m.punches[k]);
         return <div key={k} className="skill-row"><span className="small">{PUNCH_LABEL(k)}</span><div className="bar"><i style={{ width: `${(c ?? 0) * 100}%`, background: c === null ? 'transparent' : c < 0.6 ? 'var(--bad)' : c < 0.75 ? 'var(--warn)' : 'var(--good)' }} /></div><span className="num small">{pct(c)}</span></div>;

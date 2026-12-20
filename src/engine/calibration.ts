@@ -6,6 +6,8 @@ import type { CalibrationProfile, PoseFrame, PunchBase, PunchEvent, Stance, Vec3
 import type { QualityResult } from './frameQuality';
 import { PUNCH_LABELS, PUNCH_NAME } from './punchDetector';
 
+const plural = (s: string) => (s === 'cross' ? 'crosses' : `${s}s`);
+
 export type CalibStep = 'framing' | 'guard' | 'punches' | 'done';
 
 export interface CalibUi {
@@ -73,7 +75,7 @@ export class CalibrationSession {
             this.step = 'punches';
             this.punchSince = t;
             const first = PUNCH_LABELS[0];
-            return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${PUNCH_NAME[first]}s`, progress: 0, punch: first, punchCount: 0, say: `Guard recorded. Now throw ${PUNCHES_PER_TYPE} ${PUNCH_NAME[first]}s. Return to guard after each one.` };
+            return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[first])}`, progress: 0, punch: first, punchCount: 0, say: `Guard recorded. Now throw ${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[first])}. Return to guard after each one.` };
           }
           return { step: 'guard', prompt: 'Hold your guard', progress: p };
         }
@@ -111,7 +113,7 @@ export class CalibrationSession {
       return { step: 'done', prompt: 'Calibration complete', progress: 1, say: 'Calibration complete. Nice work.' };
     }
     const label = PUNCH_LABELS[this.punchIdx];
-    return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${PUNCH_NAME[label]}s`, progress: 0, punch: label, punchCount: 0, say: `${PUNCHES_PER_TYPE} ${PUNCH_NAME[label]}s.` };
+    return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[label])}`, progress: 0, punch: label, punchCount: 0, say: `${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[label])}.` };
   }
 
   skipPunchType(t: number) { if (this.step === 'punches') return this.nextPunch(t); return null; }

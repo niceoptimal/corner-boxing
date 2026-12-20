@@ -18,6 +18,7 @@ import { toast } from '../ui/sheet';
 import { Live } from './Live';
 import { Demo3D, DrillRunner, GuardHoldRunner, PadsRunner, ReadRunner, ShadowRunner } from './lazy';
 import { lessonAfter } from './nextStep';
+import { MistakeReview, ReviewButton, useMistakes } from '../session/review/entry';
 
 const KIND_LABEL = { drill: 'Tracked drill', guard: 'Tracked hold', shadow: 'Tracked round', pads: 'Pad work', read: 'Reading test', quiz: 'Quiz', none: 'Reading' };
 const secStyle = (h: string): [string, LucideIcon] =>
@@ -35,7 +36,10 @@ export function Lesson({ id }: { id: string }) {
   const [intensity, setIntensity] = useState(1);
   const startedAt = useRef(0), finished = useRef(false);
   const [level, setLevel] = useState(data.difficulty.level);
-  const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record: false }), [metrics, coach, intensity, level]);
+  const ctx: SessionCtx = useMemo(() => ({ metrics, coach, intensity, setIntensity, level, record: settings.recordDrills }), [metrics, coach, intensity, level, settings.recordDrills]);
+  const source = useMemo(() => (stage === 'result' ? { metrics: metrics.m } : null), [stage, metrics]);
+  const mistakes = useMistakes(source);
+  const [review, setReview] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => { if (stage === 'result') top.current?.closest('.page')?.scrollTo({ top: 0 }); }, [stage]);
   if (!found) return <Page title="Lesson"><p>This lesson isn’t in the app any more.</p><button className="btn" onClick={back}>Back to lessons</button></Page>;
@@ -97,6 +101,8 @@ export function Lesson({ id }: { id: string }) {
     );
   }
 
+  if (review && mistakes) return <MistakeReview moments={mistakes} inSession onClose={() => setReview(false)} />;
+
   const next = lessonAfter(lesson.id, data.lessons, data.placement, data.openedTracks);
   const done = result ? result.passed : !!passedAt;
   const type = lesson.practice.type;
@@ -122,6 +128,7 @@ export function Lesson({ id }: { id: string }) {
           <div className="grow"><div className="big">{result.passed ? 'Passed' : 'Not yet'}</div><div className="small">{result.detail}</div></div>
         </div>
       )}
+      {stage === 'result' && mistakes && <div style={{ marginBottom: 12 }}><ReviewButton quiet moments={mistakes} onOpen={() => setReview(true)} /></div>}
       <div className="card lesson-demo"><Demo3D moves={lesson.demo} southpaw={settings.stance === 'southpaw'} height={330} /></div>
       <div className="prose">{lesson.explain.map((e, i) => <p key={i}>{e}</p>)}</div>
       {lesson.sections?.map((sec) => {

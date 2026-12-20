@@ -2,7 +2,7 @@
 // you honestly whether it got better. Pure: counts in, words out.
 //
 // The counts are the same ones the mistake review uses, with the same ranking.
-import { avgGuardReturn, overallCleanPct, totalPunches, type SessionMetrics } from '../engine/metrics';
+import { avgGuardReturn, overallCleanPct, totalPunches, type SessionMetrics, handDrops } from '../engine/metrics';
 import { handName } from '../engine/punchDetector';
 import type { HandRole, Stance } from '../engine/types';
 import { mistakeScore } from './review/analyse';
@@ -105,7 +105,7 @@ function positive(d: SessionMetrics, before: SessionMetrics | null): string | nu
   if (d.head.called >= 4 && d.head.success / d.head.called >= 0.8) return 'Your head movement was good.';
   if (d.combos.total >= 6 && d.combos.clean / d.combos.total >= 0.75) return 'The combinations are sitting.';
   if (c !== null && n >= 15 && c >= 0.8) return 'Punches look clean.';
-  if (d.guardDrops === 0 && totalPunches(d) >= 25 && d.activeMs >= 60_000) return 'Your hands stayed up.';
+  if (handDrops(d) === 0 && totalPunches(d) >= 25 && d.activeMs >= 60_000) return 'Your hands stayed up.';
   if (r !== null && d.guardReturnN >= 15 && r < 380) return 'Your hands come home fast.';
   return null;
 }

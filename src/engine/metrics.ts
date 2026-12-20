@@ -64,6 +64,13 @@ export class MetricsCollector {
   addGassed(block: string, at: string) { this.m.gassed.push({ block, at, t: Date.now() }); }
 }
 
+/** Every time a hand left the chin: between punches (guard drops) and while the other hand was punching. */
+export function handDrops(m: SessionMetrics): number {
+  let n = m.guardDrops;
+  for (const k in m.flaws) if (k.endsWith(':otherHandDropped')) n += m.flaws[k];
+  return n;
+}
+
 export function totalPunches(m: SessionMetrics) {
   return Object.values(m.punches).reduce((a, s) => a + s.total, 0) + m.unclearPunches;
 }

@@ -49,7 +49,7 @@ export function Onboarding() {
     if (m.combos.total < COMBOS / 2 || judged < 8) { setStep('unclear'); return; }
     const p = scorePlacement({
       punchClean: overallCleanPct(m), comboClean: m.combos.total ? m.combos.clean / m.combos.total : null,
-      headSuccess: m.head.called ? m.head.success / m.head.called : null, guardReturnMs: avgGuardReturn(m),
+      headSuccess: m.head.called ? m.head.success / m.head.called : null, guardReturnMs: avgGuardReturn(m), combos: m.combos.total,
     });
     setPlacement(p);
     setStep('result');

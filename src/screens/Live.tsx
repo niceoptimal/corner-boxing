@@ -13,8 +13,8 @@ export function Live({ children, onLeave, what = 'session' }: { children: ReactN
   useEffect(() => {
     const release = holdBack(async () => {
       if (sheetIsOpen()) { dismissAsk(); return; }
-      // Still on "Tap to start": nothing to lose, so just go.
-      if (document.querySelector('.screen:not([inert]) .tap-start')) { leave.current(); return; }
+      // Still on "Tap to start", or already at the summary: nothing to lose, so just go.
+      if (document.querySelector('.screen:not([inert]) :is(.tap-start, .summary-hero)')) { leave.current(); return; }
       const a = await askSheet({ title: `Leave this ${what}?`, body: <p>Anything you haven’t finished won’t be saved.</p>, actions: [{ value: 'leave', label: 'Leave', tone: 'danger' }], cancel: 'Keep going' });
       if (a) leave.current();
     });

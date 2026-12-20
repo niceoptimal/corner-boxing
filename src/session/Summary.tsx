@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, CheckCircle2, Clock, Dumbbell, Flag, NotebookPen, Repeat, Target, Trophy } from 'lucide-react';
 import type { SessionMetrics } from '../engine/metrics';
 import { PUNCH_NAME } from '../engine/punchDetector';
-import { avgGuardReturn, cleanPct, overallCleanPct, punchRate, totalPunches } from '../engine/metrics';
+import { avgGuardReturn, cleanPct, handDrops, overallCleanPct, punchRate, totalPunches } from '../engine/metrics';
 import { nextFocus } from '../engine/skillModel';
 import { EXERCISES, type ExerciseId } from '../engine/repCounters';
 import type { PunchBase } from '../engine/types';
@@ -68,7 +68,7 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
               <div className="hero-stat accent"><div className="v num">{pct(clean)}</div><div className="k">clean</div></div>
             </div>
             <div className="card kpis" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginTop: 10 }}>
-              <Stat v={metrics.guardDrops} k="Guard drops" />
+              <Stat v={handDrops(metrics)} k="Hand drops" />
               <Stat v={ret === null ? '—' : `${(ret / 1000).toFixed(2)}s`} k="Avg return" />
               <Stat v={metrics.combos.total ? pct(metrics.combos.clean / metrics.combos.total) : rate === null ? '—' : Math.round(rate)} k={metrics.combos.total ? 'Combos clean' : 'Per min'} />
             </div>
@@ -146,7 +146,7 @@ function bestThing(m: SessionMetrics): string | null {
   const clean = overallCleanPct(m), ret = avgGuardReturn(m), tp = totalPunches(m), min = m.activeMs / 60_000;
   if (clean !== null && tp >= 30 && clean >= 0.85) return `${pct(clean)} of your punches were clean. That’s sharp.`;
   if (m.combos.total >= 8 && m.combos.clean / m.combos.total >= 0.75) return `${m.combos.clean} of ${m.combos.total} combos clean. Good timing.`;
-  if (min >= 2 && m.guardDrops === 0 && tp >= 20) return 'Your guard never dropped. That wins rounds.';
+  if (min >= 2 && handDrops(m) === 0 && tp >= 20) return 'Your guard never dropped. That wins rounds.';
   if (ret !== null && m.guardReturnN >= 20 && ret < 400) return `Hands back home in ${(ret / 1000).toFixed(2)} s. Quick.`;
   if (m.head.called >= 5 && m.head.success / m.head.called >= 0.8) return `You made him miss ${m.head.success} of ${m.head.called} times.`;
   if (m.gassed.length) return 'You found your limit and eased off in time. That’s smart training.';
