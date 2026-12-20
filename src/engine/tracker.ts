@@ -4,6 +4,7 @@ import { assessFrame, handsAboveHead, QualityFilter, type QualityResult } from '
 import { checkForm, FormFilter, type FormState } from './formChecks';
 import { GestureTracker, type GestureEvent, type GestureState } from './gestures';
 import { HeadMovementDetector } from './headMovement';
+import { NoiseMeter } from './noiseMeter';
 import { PunchDetector } from './punchDetector';
 import { PoseSmoother } from './smoothing';
 import type { CalibrationProfile, HeadMoveEvent, PoseFrame, PunchEvent, Stance, Thresholds } from './types';
@@ -41,6 +42,7 @@ export class Tracker {
   head: HeadMovementDetector;
   gestures = new GestureTracker();
   smoother = new PoseSmoother();
+  noise = new NoiseMeter();
   thresholds: Thresholds;
   private body = new BodyScale();
   private qualityFilter = new QualityFilter();
@@ -69,6 +71,8 @@ export class Tracker {
 
   process(rawFrame: PoseFrame | null, t: number, brightness?: number): TrackerOutput {
     // Smooth landmark jitter before anything reads it (the skeleton drawn also uses this).
+    this.noise.update(rawFrame);
+    this.punch.strictness = this.noise.strictness;
     const frame = rawFrame ? this.smoother.apply(rawFrame) : null;
     if (!rawFrame) this.smoother.miss(t);
     const quality = this.qualityFilter.update(assessFrame(frame?.image ?? null, !!this.opts.needFullBody, brightness), t);
