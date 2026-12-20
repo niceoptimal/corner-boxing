@@ -70,7 +70,8 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
         coach.sfx.bell(3); ctx.metrics.addRound();
         const d = metricsDelta(snap.current, ctx.metrics.m);
         setReport(d);
-        coach.say(roundLine(d, settings.stance, { last: e.round >= total }), 'essential', 'urgent');
+        // the very last round of a workout: the closing line gives the numbers
+        coach.say(e.round >= total && ctx.last ? 'Time!' : roundLine(d, settings.stance, { last: e.round >= total }), 'essential', 'urgent');
       }
       if (e.type === 'done') finish({ gassed: false });
     }
