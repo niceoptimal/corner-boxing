@@ -47,6 +47,8 @@ export interface FigureOpts {
   ring?: boolean;
   /** shares the GPU with live pose tracking: smaller shadow map */
   lowPower?: boolean;
+  /** only the stage: no fighter is loaded, the caller adds its own */
+  empty?: boolean;
   onReady?: () => void;
   bodyColor?: number;
   accent?: number;
@@ -85,11 +87,11 @@ export class Figure3D {
   points: THREE.Vector3[] = Array.from({ length: 33 }, () => new THREE.Vector3());
   rig: HumanRig | null = null;
   private mirror: boolean;
-  private lights = new THREE.Group();
+  lights = new THREE.Group();
   private env: THREE.WebGLRenderTarget;
-  private ring: Ring | null = null;
+  ring: Ring | null = null;
   private owned: { dispose(): void }[] = [];
-  private key: THREE.DirectionalLight;
+  key: THREE.DirectionalLight;
   private feet: THREE.Mesh[] = [];
   private markers: THREE.Sprite[] = [];
   private markerMat: THREE.SpriteMaterial;
@@ -150,7 +152,8 @@ export class Figure3D {
     for (let i = 0; i < MARKERS; i++) { const s = new THREE.Sprite(this.markerMat); s.visible = false; s.renderOrder = 10; this.markers.push(s); this.scene.add(s); }
     this.scene.add(this.root);
 
-    if (opts.human === false) this.buildFallback(opts.bodyColor);
+    if (opts.empty) { this.feet.forEach((m) => m.removeFromParent()); }
+    else if (opts.human === false) this.buildFallback(opts.bodyColor);
     else {
       HumanRig.create(`${import.meta.env.BASE_URL}models/boxer.glb`, opts.kit).then((rig) => {
         if (this.disposed) { rig.dispose(); return; }
@@ -253,14 +256,7 @@ export class Figure3D {
     this.markerMat.opacity = 0.72 + 0.28 * Math.sin(now / 170);
   }
 
-  /** Palm direction that suits the arm: facing in on guard, turning down as a straight extends. */
-  private naturalPalm(out: THREE.Vector3, i: number) {
-    const P = this.points, s = i ? -1 : 1;
-    const S = P[i ? LM.rightShoulder : LM.leftShoulder], E = P[i ? LM.rightElbow : LM.leftElbow], W = P[i ? LM.rightWrist : LM.leftWrist];
-    const ext = S.distanceTo(W) / Math.max(1e-3, S.distanceTo(E) + E.distanceTo(W));
-    const t = Math.min(1, Math.max(0, (ext - 0.62) / 0.3)), e = t * t * (3 - 2 * t);
-    out.set(-s * 0.85 * (1 - e), -e, -0.55 * (1 - e));
-  }
+  private naturalPalm(out: THREE.Vector3, i: number) { naturalPalm(this.points, out, i); }
 
   /** Real joint position of the model (not the pose's), so highlights sit on his body. */
   private jointPos(j: number): THREE.Vector3 {
@@ -310,6 +306,15 @@ export class Figure3D {
     const { renderer, canvas } = this;
     setTimeout(() => { if (!canvas.isConnected) renderer.forceContextLoss(); }, 0);
   }
+}
+
+/** Palm direction that suits the arm: facing in on guard, turning down as a straight extends. */
+export function naturalPalm(P: readonly THREE.Vector3[], out: THREE.Vector3, i: number) {
+  const s = i ? -1 : 1;
+  const S = P[i ? LM.rightShoulder : LM.leftShoulder], E = P[i ? LM.rightElbow : LM.leftElbow], W = P[i ? LM.rightWrist : LM.leftWrist];
+  const ext = S.distanceTo(W) / Math.max(1e-3, S.distanceTo(E) + E.distanceTo(W));
+  const t = Math.min(1, Math.max(0, (ext - 0.62) / 0.3)), e = t * t * (3 - 2 * t);
+  out.set(-s * 0.85 * (1 - e), -e, -0.55 * (1 - e));
 }
 
 const LIMBS: [number, number, number][] = [

@@ -84,6 +84,9 @@ export interface Body {
   root?: Vec3;
   /** foot lift while stepping (m) */
   leadLift?: number; rearLift?: number;
+  leadHeel?: number;
+  /** extra turn (deg, + = to his right) and nod (deg, + = chin up) of the head */
+  headYaw?: number; headPitch?: number;
   /** whole body turned about the ball of the lead foot (deg) */
   turn?: number;
 }
@@ -111,8 +114,8 @@ export function build(b: Body): Pose {
   p[LM.rightShoulder] = add(shC, add(yaw(v(-0.18, 0, 0), b.chest), v(0, -b.tilt - b.liftR, 0)));
   // head: sits on the neck, turned less than the chest (eyes stay on the opponent)
   const headC = add(add(shC, v(0, -0.19 + b.tuck, -0.02)), b.head);
-  const headYaw = b.chest * 0.25;
-  for (const [k, o] of Object.entries(FACE)) p[+k] = add(headC, yaw(o, headYaw));
+  const headYaw = b.chest * 0.25 + (b.headYaw ?? 0), nod = rad(b.headPitch ?? 0), cn = Math.cos(nod), sn = Math.sin(nod);
+  for (const [k, o] of Object.entries(FACE)) p[+k] = add(headC, yaw(nod ? v(o.x, o.y * cn + o.z * sn, o.z * cn - o.y * sn) : o, headYaw));
   // guard positions relative to the face: wrists below chin height, so the knuckles sit at eye level (lead) and cheekbone (rear)
   const nose = p[LM.nose];
   const leadGuard = add(nose, yaw(v(0.095, 0.135, -0.15), headYaw));
@@ -128,8 +131,8 @@ export function build(b: Body): Pose {
     return { heel: add(ankle, add(mul(dir, -0.06), v(0, 0.04 - heelUp, 0))), toe: add(ankle, add(mul(dir, 0.15), v(0, 0.06, 0))) };
   };
   const leadA = add(b.leadFoot, v(0, -(b.leadLift ?? 0), 0)), rearA = add(b.rearFoot, v(0, -(b.rearLift ?? 0), 0));
-  const lf = foot(leadA, b.leadPivot, 0), rf = foot(rearA, b.rearPivot, b.rearHeel);
-  const lk = ik(p[LM.leftHip], leadA, THIGH, SHIN, v(0.25, 0, -1));
+  const lf = foot(leadA, b.leadPivot, b.leadHeel ?? 0), rf = foot(rearA, b.rearPivot, b.rearHeel);
+  const lk = ik(p[LM.leftHip], add(leadA, v(0, -(b.leadHeel ?? 0) * 0.6, 0)), THIGH, SHIN, v(0.25, 0, -1));
   const rk = ik(p[LM.rightHip], add(rearA, v(0, -b.rearHeel * 0.6, 0)), THIGH, SHIN, v(-0.15, 0, -1));
   p[LM.leftKnee] = lk.mid; p[LM.leftAnkle] = lk.end; p[LM.leftHeel] = lf.heel; p[LM.leftFoot] = lf.toe;
   p[LM.rightKnee] = rk.mid; p[LM.rightAnkle] = rk.end; p[LM.rightHeel] = rf.heel; p[LM.rightFoot] = rf.toe;
@@ -352,6 +355,12 @@ export interface Life { t: number; amount: number }
 
 /** The fighter at progress u (0 → 1 out, 1 → 2 back) of a move. */
 export function sampleMove(move: DemoMove, u: number, southpaw = false, life?: Life): Pose {
+  const p = build(bodyAt(move, u, southpaw, life));
+  return southpaw ? finish([p], true)[0] : p;
+}
+
+/** The same as body parameters, always orthodox (hands resolved to positions). */
+export function bodyAt(move: DemoMove, u: number, southpaw = false, life?: Life): Body {
   // slips are named by direction (left is left, as the engine grades it), not by lead and rear side:
   // mirroring a southpaw's slip left means mirroring the orthodox slip right
   const m = !southpaw ? move : move === 'slipLeft' ? 'slipRight' : move === 'slipRight' ? 'slipLeft' : move;
@@ -383,8 +392,7 @@ export function sampleMove(move: DemoMove, u: number, southpaw = false, life?: L
     if (left) { b.lw = h; b.lBend = bend; } else { b.rw = h; b.rBend = bend; }
   }
   b.turn = turn;
-  const p = build(b);
-  return southpaw ? finish([p], true)[0] : p;
+  return b;
 }
 
 /** How far (0..1) the palm is turned towards the fighter's own face: uppercuts land that way. */

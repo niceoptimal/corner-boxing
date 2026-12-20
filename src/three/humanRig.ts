@@ -42,6 +42,8 @@ export interface HandPose {
   mitt: boolean;
   /** palm direction (gloves), or the way the mitt faces */
   palm: V;
+  /** gloves: pull the middle of the glove towards this point (rig space) by weight 0..1 */
+  reach?: V; pull?: number;
 }
 
 interface Joint { name: string; bone: THREE.Object3D; parent: Joint | null; restP: V; restQ: Q; parentRestInv: Q; d: Q; p: V }
@@ -78,7 +80,7 @@ function frameX(out: Q, main: V, up: V): Q {
 interface Arm {
   side: 1 | -1; clav: Joint; up: Joint; up1: Joint; up2: Joint; fore: Joint; fore1: Joint; fore2: Joint; hand: Joint;
   l1: number; l2: number; u0: V; f0: V; palm0: V; upRestInv: Q; foreRestInv: Q; handRestInv: Q; lm: [number, number, number];
-  clavDir: V; pole: V;
+  clavDir: V; pole: V; lastFore: V;
 }
 interface Leg {
   side: 1 | -1; up: Joint; low: Joint; foot: Joint; toe: Joint; l1: number; l2: number; upRestInv: Q; lowRestInv: Q; restYaw: number;
@@ -173,7 +175,7 @@ export class HumanRig {
         side, clav: J(`${s}Shoulder`), up, up1: J(`${s}ArmTwist1`), up2: J(`${s}ArmTwist2`), fore, fore1: J(`${s}ForeArmTwist1`), fore2: J(`${s}ForeArmTwist2`), hand,
         l1, l2, u0, f0, palm0, upRestInv: inv(u0, n0), foreRestInv: inv(f0, n0), handRestInv: inv(f0, palm0),
         lm: L ? [LM.leftShoulder, LM.leftElbow, LM.leftWrist] : [LM.rightShoulder, LM.rightElbow, LM.rightWrist],
-        clavDir: up.restP.clone().sub(J(`${s}Shoulder`).restP).normalize(), pole: new THREE.Vector3(),
+        clavDir: up.restP.clone().sub(J(`${s}Shoulder`).restP).normalize(), pole: new THREE.Vector3(), lastFore: f0.clone(),
       });
       const ul = J(`${s}UpLeg`), ll = J(`${s}Leg`), ft = J(`${s}Foot`), toe = J(`${s}ToeBase`);
       const th = ll.restP.clone().sub(ul.restP), sh = ft.restP.clone().sub(ll.restP), ftd = toe.restP.clone().sub(ft.restP);
@@ -259,6 +261,22 @@ export class HumanRig {
       g.emissiveIntensity = glow * 0.35;
     }
   }
+
+  /** Where a counter lands: a point on the skin of the last solved pose (rig space). */
+  spot(name: string, out: V): V {
+    const left = name.endsWith('Left') ? 1 : name.endsWith('Right') ? -1 : 0;
+    if (name.startsWith('body')) {
+      const c = this.by.get('Spine2')!, h = this.by.get('Hips')!;
+      out.set(left * 0.135, 0, left ? 0.075 : 0.135).applyQuaternion(c.d);
+      return out.addScaledVector(c.p, 0.45).addScaledVector(h.p, 0.55);
+    }
+    const head = this.by.get('Head')!;
+    if (name.startsWith('temple')) out.set(left * 0.072, 0.02, -0.035); else out.set(left * 0.047, -0.085, left ? -0.03 : 0.002);
+    return out.add(this.eyeMid0).sub(head.restP).applyQuaternion(head.d).add(head.p);
+  }
+
+  /** Hide the head's small parts when the camera sits inside it. */
+  showFace(on: boolean) { for (const n of ['eyes', 'brows', 'lashes']) this.meshes[n].visible = on; }
 
   /** World position of a joint of the last solved pose. Do not modify the result. */
   pos(n: string): V { return this.by.get(n)!.p; }
@@ -434,10 +452,17 @@ export class HumanRig {
       this.mittGrip(grip, palm, t2.copy(W).sub(E).normalize());
       T.addScaledVector(grip, -0.052).addScaledVector(palm, -0.010);
     }
+    const pull = !hp.mitt && hp.reach ? hp.pull ?? 0 : 0;
+    if (pull > 0) { // natural length first, then towards the target
+      t2.copy(T).sub(sh); const l0 = t2.length(), l1 = clamp(l0 + (ext * reach - l0) * e, 0.16, reach * 0.992);
+      T.copy(sh).addScaledVector(t2, l1 / Math.max(1e-4, l0));
+      t2.copy(A.lastFore).multiplyScalar(-0.1).add(hp.reach!);
+      T.lerp(t2, pull);
+    }
     const d = t2.copy(T).sub(sh);
     let dl = d.length();
     d.multiplyScalar(1 / Math.max(1e-4, dl));
-    if (!hp.mitt) dl += (ext * reach - dl) * e;
+    if (!hp.mitt && pull <= 0) dl += (ext * reach - dl) * e;
     dl = clamp(dl, 0.16, reach * 0.992);
 
     // --- elbow ---
@@ -459,6 +484,7 @@ export class HumanRig {
     A.up1.p.copy(sh); A.up2.p.copy(sh);
     A.fore.p.copy(sh).addScaledVector(u, A.l1);
     const f = t4.copy(sh).addScaledVector(d, dl).sub(A.fore.p).normalize();
+    A.lastFore.copy(f);
     frameQ(A.fore.d, f, n).multiply(A.foreRestInv);
     // --- hand: palm as asked for, within what a forearm can turn ---
     const pr = t3.copy(palm).addScaledVector(f, -palm.dot(f));
