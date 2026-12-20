@@ -44,6 +44,7 @@ export interface Sample {
 interface Live {
   ev: PunchEvent;
   start: Sample;
+  pre: Sample;
   path: Sample[];
   peak: Sample;
   peakReach: number;
@@ -73,12 +74,12 @@ export const GATES = {
   peakSpeed: 2.2, // sw/s: the fist must get this fast
   reach: 0.28, // sw (incl. change of arm shape): and get this far from where it set off
   brake: 0.62, // evaluated once the speed is below this share of the stroke's top speed
-  accept: 0.7, // model probability that this is a punch
+  accept: 0.65, // model probability that this is a punch
+  acceptUpper: 0.5, // ...for uppercuts, the rarest and shortest: same evidence, lower prior
   acceptFinal: 0.35, // ...and when looked at again with the whole stroke known
 };
 const RELOAD = 0.25; // share of its reach a hand must give back before it can throw again
 const MIN_REPEAT_MS = 230; // one hand can't land twice faster than this: it's a wind-up and its punch
-const MIN_UPPER_RISE = 0.08; // sw above the lowest point of the dip
 const PEAK_WINDOW = 130; // ms after the first impact report in which the furthest point may still move
 const MAX_RETURN_WAIT = 1200; // landing → give up waiting for the hand to come home
 const QUIET_MS = 280; // hand parked away from the chin this long: it isn't coming home
@@ -117,9 +118,17 @@ export function trajectoryFeatures(start: Sample, samples: Sample[], peak: Sampl
 }
 const N_STORED = 11;
 
+/** Highest point of the hand in the moments before a stroke (the stroke's own start if it didn't dip). */
+function beforeDip(h: Sample[], fi: number): Sample {
+  let pre = h[fi];
+  for (let i = fi - 1; i >= 0 && h[fi].t - h[i].t < DIP_MS; i--) if (h[i].rel.y < pre.rel.y) pre = h[i];
+  return pre;
+}
+const DIP_MS = 350;
+
 /** The full description of a stroke that the model reads: the 11 stored features plus speed,
  * timing, what the other hand and the shoulders did, and the same motion seen in the image. */
-export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now: Sample, role: HandRole): number[] {
+export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now: Sample, role: HandRole, pre: Sample): number[] {
   const f = trajectoryFeatures(start, path, peak, role);
   const side = role === 'lead' ? 1 : -1;
   let top = 0, length = 0, prev = start;
@@ -155,6 +164,11 @@ export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now:
     dArm / Math.max(0.1, length), // 32 straightness of the path
     start.rel.y, // 33 how low the hand set off from
     -peak.arm.y, // 34 height above its own shoulder, world vertical
+    // A drive up out of a dip is an uppercut; a hand that was resting low is just coming home.
+    start.rel.y - pre.rel.y, // 35 how far the hand dipped just before
+    pre.rel.z - peak.rel.z, // 36 further out than before the dip?
+    peak.guardDist - pre.guardDist, // 37
+    pre.rel.y - peak.rel.y, // 38
   );
   for (let i = N_STORED; i < f.length; i++) f[i] = clamp(f[i], -4, 4);
   return f;
@@ -410,20 +424,18 @@ export class PunchDetector {
     if (peakReach < GATES.reach * this.scale) return null;
     if (s.speed > top * GATES.brake && peak === s) { st.hot = { start, peak: s, reach: peakReach }; return null; } // still accelerating
     if (s.t - peak.t > PEAK_WINDOW) return turned;
-    const path = h.slice(fi);
-    const f = strokeFeatures(start, path, peak, s, role);
+    const path = h.slice(fi), pre = beforeDip(h, fi);
+    const f = strokeFeatures(start, path, peak, s, role, pre);
     const probs = runPunchModel(f, new Float64Array(4));
-    // The dip before an uppercut looks like one, but nothing lands while the fist is still going down.
-    if (probs[3] > 0.5 && f[2] < 0 && f[8] < MIN_UPPER_RISE) probs[0] = 1;
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
-    if (forced === false || (forced === undefined && 1 - probs[0] < GATES.accept)) return turned;
+    if (forced === false || (forced === undefined && 1 - probs[0] < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) return turned;
     const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
-    return { ev, start, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
+    return { ev, start, pre, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
   }
 
   /** The stroke is complete: look once more with its true end point. Returns false to withdraw it. */
   private settle(role: HandRole, L: Live, ff: FrameFeatures): boolean {
-    const f = strokeFeatures(L.start, L.path, L.peak, L.peak, role);
+    const f = strokeFeatures(L.start, L.path, L.peak, L.peak, role, L.pre);
     const p = runPunchModel(f, new Float64Array(4));
     if (!this.onStroke && Math.max(1 - p[0], 1 - L.probs[0]) < GATES.acceptFinal) return false;
     for (let i = 0; i < 4; i++) L.probs[i] = (L.probs[i] + p[i]) / 2;

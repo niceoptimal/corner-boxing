@@ -9,9 +9,9 @@ describe('fight simulator', () => {
   it('shadow boxing: punches counted, typed, and reported as they land', { timeout: 60000 }, () => {
     const s = scoreBoxing(CURRENT, REGRESSION_SEED, 40, false);
     console.info(reportBoxing('FIGHT', s));
-    expect(s.counted / s.truth).toBeGreaterThanOrEqual(0.85);
-    expect(s.typed / s.truth).toBeGreaterThanOrEqual(0.82);
-    expect(s.falsePunches / s.minutes).toBeLessThanOrEqual(3.5);
+    expect(s.counted / s.truth).toBeGreaterThanOrEqual(0.87);
+    expect(s.typed / s.truth).toBeGreaterThanOrEqual(0.85);
+    expect(s.falsePunches / s.minutes).toBeLessThanOrEqual(1.5);
     expect(quantile(s.latency, 0.5)).toBeLessThanOrEqual(45);
     expect(s.headType / s.heads).toBeGreaterThanOrEqual(0.65);
     expect(s.falseHeads / s.minutes).toBeLessThanOrEqual(1);
@@ -19,7 +19,7 @@ describe('fight simulator', () => {
   it('everything that is not boxing', { timeout: 60000 }, () => {
     const s = scoreIdle(CURRENT, REGRESSION_SEED, 6, false);
     console.info(reportIdle('IDLE', s));
-    expect(s.falsePunches / s.minutes).toBeLessThanOrEqual(2.5);
+    expect(s.falsePunches / s.minutes).toBeLessThanOrEqual(1.6);
     expect(s.falseHeads / s.minutes).toBeLessThanOrEqual(0.5);
   });
 });
