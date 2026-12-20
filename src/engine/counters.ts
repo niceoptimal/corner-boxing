@@ -148,7 +148,7 @@ const keyOf = (p: Plan) => `${p.defence}:${p.punches.join('+')}`;
 function taste(p: Plan, s: Style): number {
   const combo = p.punches.length > 1;
   if (s === 'patient') return (p.defence === 'stepBack' ? 1.8 : 1) * (combo ? 0.5 : 1.2);
-  if (s === 'pressure') return (combo ? 2 : 1) * (p.defence === 'stepBack' ? 0.5 : p.defence === 'block' || p.defence === 'parry' || p.defence === 'roll' ? 1.4 : 1);
+  if (s === 'pressure') return (combo ? 2.4 : 1) * (p.defence === 'stepBack' ? (combo ? 1 : 0.5) : p.defence === 'block' || p.defence === 'parry' || p.defence === 'roll' ? 1.4 : 1);
   return (p.defence === 'slipOutside' || p.defence === 'slipInside' || p.defence === 'roll' ? 1.8 : 1) * (combo ? 0.8 : 1);
 }
 
