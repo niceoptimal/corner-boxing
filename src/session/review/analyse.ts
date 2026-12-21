@@ -2,7 +2,7 @@
 // matters in a fight, how to fix it, one drill, and where to practise. Pure, so it can be tested.
 import type { Route } from '../../app/store';
 import { EXERCISES } from '../../engine/repCounters';
-import { handName, PUNCH_NAME } from '../../engine/punchDetector';
+import { handName, PUNCH_NAME, PUNCH_NUMBER } from '../../engine/punchDetector';
 import { ANSWERS, TELL_TEXT, type AttackKind } from '../../engine/padBot';
 import type { HandRole, HeadMoveType, PunchBase } from '../../engine/types';
 import type { DemoMove } from '../../ui/StickFigure';
@@ -146,8 +146,8 @@ const BODY: Record<PunchBase, DemoMove> = { jab: 'jabBody', cross: 'crossBody', 
 const NUM: Record<string, PunchBase> = { 1: 'jab', 2: 'cross', 3: 'leadHook', 4: 'rearHook', 5: 'leadUppercut', 6: 'rearUppercut' };
 /** "3B" → lead hook */
 export const baseOf = (called?: string): PunchBase | null => (called ? NUM[called.charAt(0)] ?? null : null);
-/** "a 3 (lead hook)" */
-function calledText(m: Moment): string { const b = baseOf(m.called); return b ? (b.endsWith('Uppercut') ? `a ${PUNCH_NAME[b]}` : `a ${m.called!.charAt(0)} (${PUNCH_NAME[b]})`) : 'a punch'; }
+/** "a 3 (lead hook)". Stored as written in combos.ts: 3 and 4 are hooks, 5 and 6 uppercuts. */
+function calledText(m: Moment): string { const b = baseOf(m.called); return b ? `a ${PUNCH_NUMBER[b]} (${PUNCH_NAME[b]})` : 'a punch'; }
 const attackName = (m: Moment) => (m.attack ? PUNCH_NAME[m.attack] : 'punch');
 
 type Text = Pick<Analysis, 'what' | 'why' | 'fix' | 'drill' | 'look'> & Partial<Analysis>;
@@ -234,8 +234,8 @@ export function analyse(m: Moment): Analysis {
       what: `The call was ${calledText(m)}, and you answered with your ${h} hand.`,
       look: 'Which hand goes.',
       why: 'The order of the hands isn’t random: each punch loads the next one. With the wrong hand you’re off balance for everything that follows.',
-      fix: '1, 3 and 5 are your front hand. 2, 4 and 6 are your back hand. For one round, think of nothing else.',
-      drill: { name: 'Odd and even', how: 'Call random numbers to yourself and only lift the correct hand, without punching. One minute.' },
+      fix: 'The jab is always your front hand, the cross your back hand. A hook or uppercut usually comes from the hand that didn’t just punch: 1-2-3 ends with the front hand.',
+      drill: { name: 'Hands take turns', how: 'Say 1-2-3 and 1-4-3 to yourself and only lift the hand that goes, without punching. One minute.' },
     });
     case 'missed': return out({
       demo: called ?? 'jab', parts: [], practise: lesson(['c-12', '1-2']),

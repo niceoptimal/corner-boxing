@@ -73,7 +73,7 @@ function words(kind: MistakeKind, hand: HandRole | undefined, stance: Stance): W
       simple: ['Small steps', 'Only small steps. Your feet stay under you.'], did: (t) => `Too wide ${t}` };
     case 'wrongPunch': case 'wrongHand': return { title: 'The punch that’s called', show: 'Listen, then throw',
       say: ['You’re mixing up the punches. Hear the number, then throw it.', 'Say the number yourself while you throw it.'],
-      simple: ['Odd is front, even is back', 'Odd numbers, front hand. Even numbers, back hand. That’s all.'], did: (t) => `Mixed up ${t}` };
+      simple: ['Hands take turns', 'Your hands take turns. After a cross, the hook is your front hand.'], did: (t) => `Mixed up ${t}` };
     case 'wrongLevel': return { title: 'Bend for body shots', show: 'Bend your knees',
       say: ['Your body shots go too high. Bend your knees first.', 'Get your shoulder down to his belt, then punch straight.'],
       simple: ['Down, then punch', 'Down first. Then punch. Two separate things.'], did: (t) => `Too high ${t}` };

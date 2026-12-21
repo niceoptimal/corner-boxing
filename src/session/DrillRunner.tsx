@@ -147,7 +147,7 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
         <div className="s-low s-low-full">
           <Feedback fb={fb} />
           <div className="s-num"><span key={clean} className="bump" style={{ color: 'var(--good)' }}>{clean}</span><small>/{goal}</small></div>
-          {drill.combo.length > 1 ? <CallChips combo={drill.combo} states={[]} /> : <div className="s-sub">clean</div>}
+          {drill.combo.length > 1 ? <CallChips combo={drill.combo} states={[]} stance={settings.stance} /> : <div className="s-sub">clean</div>}
         </div>
       )}
       {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={() => { setGassed(null); finish(false, true); }} />}

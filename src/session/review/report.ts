@@ -14,7 +14,7 @@ type PunchToken = Extract<ComboToken, { kind: 'punch' }>;
 type Limits = Pick<Tracker, 'punch' | 'thresholds' | 'opts'>;
 const handMax = (tr: Limits, ff: FrameFeatures | null, h: HandRole) => (ff ? tr.punch.guardThreshold(h) * ff.sw * 100 : undefined);
 const other = (h: HandRole): HandRole => (h === 'lead' ? 'rear' : 'lead');
-/** Stored notation (5 and 6 = uppercuts); analyse.ts turns it into words. */
+/** Stored notation (as written in combos.ts); analyse.ts turns it into words. */
 export const calledAs = (t: PunchToken) => `${t.num}${t.target === 'body' ? 'B' : ''}`;
 
 /** A judged punch, or null if it was fine (or not clear enough to say). */

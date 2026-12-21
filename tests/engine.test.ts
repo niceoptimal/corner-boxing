@@ -7,7 +7,7 @@ import { assessFrame, handsAboveHead } from '../src/engine/frameQuality';
 import { CalibrationSession } from '../src/engine/calibration';
 import { Tracker } from '../src/engine/tracker';
 import { ComboMatcher } from '../src/engine/padSession';
-import { parseCombo, callText, displayToken, comboToString, pickCombo, rng } from '../src/engine/combos';
+import { parseCombo, callText, comboLabels, displayToken, comboToString, pickCombo, rng } from '../src/engine/combos';
 import { LM } from '../src/engine/landmarks';
 import type { HeadMoveEvent, PunchEvent } from '../src/engine/types';
 import { guardPose, headMoveSequence, holdSequence, punchSequence, toFrame } from '../src/engine/synthPose';
@@ -158,11 +158,16 @@ describe('combos + pad matcher', () => {
     expect(callText(c, 'numbers')).toBe('one, two, three body, slip left!');
     expect(callText(parseCombo('1-2-3'), 'names')).toBe('jab, right hand, hook!');
     expect(callText(parseCombo('2'), 'names', 'southpaw')).toBe('left hand!');
-    // nobody calls a 5 or a 6 on the pads
-    expect(callText(parseCombo('1-2-5-2'), 'numbers')).toBe('one, two, uppercut, two!');
-    expect(callText(parseCombo('1-6-3'), 'numbers')).toBe('one, uppercut, three!');
-    expect(callText(parseCombo('5-6-3'), 'numbers')).toBe('lead uppercut, uppercut, three!');
-    expect(parseCombo('1-6-3b').map(displayToken)).toEqual(['1', 'UPPER', '3B']);
+    // 1 jab, 2 cross, 3 hook, 4 uppercut; the hand is only named when the combo doesn't give it away
+    expect(callText(parseCombo('1-2-5-2'), 'numbers')).toBe('one, two, four, two!');
+    expect(callText(parseCombo('1-6-3'), 'numbers')).toBe('one, four, three!');
+    expect(callText(parseCombo('5-6-3'), 'numbers')).toBe('left uppercut, right uppercut, three!');
+    expect(callText(parseCombo('1-2-3-4'), 'numbers')).toBe('one, two, three, right hook!');
+    expect(callText(parseCombo('3b-3-2'), 'numbers')).toBe('left hook body, left hook, two!');
+    expect(callText(parseCombo('1-2-slipL-3'), 'numbers', 'southpaw')).toBe('one, two, slip left, right hook!');
+    expect(parseCombo('1-6-3b').map(displayToken)).toEqual(['1', '4', '3B']);
+    expect(comboLabels(parseCombo('3-2-3-4'), 'orthodox')).toEqual(['L3', '2', '3', 'R3']);
+    expect(comboLabels(parseCombo('3-2'), 'southpaw')).toEqual(['R3', '2']);
   });
   it('picks harder combos at higher levels', () => {
     const r = rng(42);

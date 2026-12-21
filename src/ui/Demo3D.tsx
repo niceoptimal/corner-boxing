@@ -11,8 +11,8 @@ const PAUSE_MS = 2200;
 const NO_JOINTS = new Set<number>();
 
 const LABEL: Record<DemoMove, string> = {
-  guard: 'Guard', jab: 'Jab (1)', cross: 'Cross (2)', leadHook: 'Lead hook (3)', rearHook: 'Rear hook (4)', leadUppercut: 'Lead uppercut', rearUppercut: 'Rear uppercut',
-  jabBody: 'Jab to the body (1B)', crossBody: 'Cross to the body (2B)', leadHookBody: 'Lead hook to the body (3B)', rearHookBody: 'Rear hook to the body (4B)',
+  guard: 'Guard', jab: 'Jab (1)', cross: 'Cross (2)', leadHook: 'Lead hook (3)', rearHook: 'Rear hook (3)', leadUppercut: 'Lead uppercut (4)', rearUppercut: 'Rear uppercut (4)',
+  jabBody: 'Jab to the body (1B)', crossBody: 'Cross to the body (2B)', leadHookBody: 'Lead hook to the body (3B)', rearHookBody: 'Rear hook to the body (3B)',
   slipLeft: 'Slip left', slipRight: 'Slip right', roll: 'Roll', duck: 'Duck', pullBack: 'Pull back', pivot: 'Pivot', stepBack: 'Step back',
 };
 

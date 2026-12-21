@@ -170,7 +170,7 @@ function CheckResult({ r, onAgain }: { r: Result; onAgain: () => void }) {
           const t = s.perType[p];
           return (
             <div key={p} className="check-row">
-              <span className="num">{PUNCH_NUMBER[p] ?? 'U'}</span>
+              <span className="num">{PUNCH_NUMBER[p]}</span>
               <span className="name">{PUNCH_NAME[p]}</span>
               <span className="dots" role="img" aria-label={`${t.hits} right, ${t.counted - t.hits} wrong punch, ${t.calls - t.counted} missed`}>{Array.from({ length: t.calls }, (_, i) => i < t.hits ? <i key={i} className="hit"><Check size={13} strokeWidth={3.5} /></i> : i < t.counted ? <i key={i} className="part"><Minus size={13} strokeWidth={3.5} /></i> : <i key={i} className="miss"><X size={13} strokeWidth={3.5} /></i>)}</span>
             </div>

@@ -193,11 +193,11 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     const line = isRedo ? `${slower ? 'Slower.' : 'Again.'} ${spoken}` : spoken;
     coach.say(line, 'essential', 'urgent');
     scene.current.beatMs = c.beatMs;
-    // A combination you haven't seen yet: he throws it first, like any pad holder would.
+    // A combination you haven't seen yet: he calls it, then throws it, then it's your turn.
     const key = comboToString(toks);
     if (settings.showCombos && !closing.current && toks.some((t) => t.kind === 'punch') && (slower || key !== lastShown.current)) {
       lastShown.current = key;
-      const s = new ComboShow(toks, now + (slower ? coach.estimateMs('Slower.') : 0), c.beatMs);
+      const s = new ComboShow(toks, now + Math.max(0, coach.estimateMs(line) - 450), c.beatMs);
       setCombo(null);
       showing.current = { s, c };
       scene.current.show = s;
@@ -435,8 +435,8 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
       </div>
       {phase === 'round' && !holding && <div className="s-low">
         <Feedback fb={fb} />
-        {chips && <CallChips combo={chips.combo} states={chips.cues.map((q) => chipClass(q, chips.cues))} />}
-        {phase === 'round' && showing.current && <ShowChips show={showing.current.s} />}
+        {chips && <CallChips combo={chips.combo} states={chips.cues.map((q) => chipClass(q, chips.cues))} stance={settings.stance} />}
+        {phase === 'round' && showing.current && <ShowChips show={showing.current.s} stance={settings.stance} />}
       </div>}
       {gassed && <Recovery seconds={Math.round(60 / Math.max(0.6, ctx.intensity))} note={gassed} coach={coach} onDone={afterRecovery} />}
     </CameraStage>
@@ -444,10 +444,10 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
 }
 
 /** The combination while he shows it: the chip of the move he's on lights up. */
-function ShowChips({ show }: { show: ComboShow }) {
+function ShowChips({ show, stance }: { show: ComboShow; stance: 'orthodox' | 'southpaw' }) {
   const [i, setI] = useState(-1);
   useInterval(() => setI(show.index(performance.now())), 60);
-  return <CallChips combo={show.combo} states={show.combo.map((_, k) => (k === i ? 'cur' : ''))} />;
+  return <CallChips combo={show.combo} states={show.combo.map((_, k) => (k === i ? 'cur' : ''))} stance={stance} />;
 }
 
 function chipClass(q: Cue, all: Cue[]): string {

@@ -1,7 +1,7 @@
 // Combo notation, spoken calls and generators.
-// Tokens: 1..6 = jab, cross, lead hook, rear hook, lead uppercut, rear uppercut. 5 and 6 are only
-// a way to write combos down here: nobody calls them on the pads, so people always hear and read
-// "uppercut" (punchCall, displayToken).
+// Tokens as written here and as stored: 1..6 = jab, cross, lead hook, rear hook, lead uppercut, rear
+// uppercut. What people hear and read is 1 jab, 2 cross, 3 hook, 4 uppercut (callNumber). Which hand
+// follows from the combo; where it doesn't, the call names it: "left hook" (handUnclear).
 // Suffix "b" = to the body (e.g. "3b"). Defense tokens: "slipL", "slipR", "roll", "duck", "pull".
 import type { HeadMoveType, PunchBase, Target } from './types';
 
@@ -33,25 +33,28 @@ const DEF_SPOKEN: Record<HeadMoveType, string> = { slipLeft: 'slip', slipRight: 
 const DEF_SHORT: Record<HeadMoveType, string> = { slipLeft: 'SLIP L', slipRight: 'SLIP R', roll: 'ROLL', duck: 'DUCK', pullBack: 'PULL' };
 
 const NUM_WORD = ['', 'one', 'two', 'three', 'four'];
-const isUpper = (t: PunchToken) => t.num > 4;
 const isLead = (t: PunchToken) => t.num % 2 === 1;
+/** 1 jab, 2 cross, 3 hook, 4 uppercut */
+export const callNumber = (t: PunchToken): number => (t.num <= 2 ? t.num : t.num <= 4 ? 3 : 4);
+const sideOf = (t: PunchToken, stance: 'orthodox' | 'southpaw') => (isLead(t) === (stance === 'orthodox') ? 'left' : 'right');
 
-/** The uppercut's hand is only named when it isn't simply "the other one": after a 2 it's the lead hand. */
-function upperName(c: readonly ComboToken[], i: number): string {
-  const t = c[i] as PunchToken, prev = c[i - 1];
-  const obvious = prev?.kind === 'punch' && isLead(prev) !== isLead(t);
-  return obvious ? 'uppercut' : `${isLead(t) ? 'lead' : 'rear'} uppercut`;
+/** A hook or uppercut whose hand doesn't follow from the combo. After a punch with the other hand it
+ * does (1-2-3: the left hook), unless the same number comes twice. */
+function handUnclear(c: readonly ComboToken[], i: number): boolean {
+  const t = c[i], prev = c[i - 1];
+  if (t.kind !== 'punch' || callNumber(t) < 3) return false;
+  return !(prev?.kind === 'punch' && isLead(prev) !== isLead(t) && callNumber(prev) !== callNumber(t));
 }
 
-/** What a punch is called in a sentence: "the 3", "the uppercut". */
-export const punchCall = (t: PunchToken): string => (isUpper(t) ? 'uppercut' : String(t.num));
+/** What a punch is called in a sentence: "the 3". */
+export const punchCall = (t: PunchToken): string => String(callNumber(t));
 
 /** The call as the coach actually says it: number words (never "1-2" read as "one to two"),
  * both slip directions named, and "body" attached to its punch. */
 export function callText(c: ComboToken[], style: 'numbers' | 'names', stance: 'orthodox' | 'southpaw' = 'orthodox'): string {
   const parts = c.map((t, i) => {
     if (t.kind === 'defense') return t.move === 'slipLeft' ? 'slip left' : DEF_SPOKEN[t.move];
-    if (style === 'numbers') return `${isUpper(t) ? upperName(c, i) : NUM_WORD[t.num]}${t.target === 'body' ? ' body' : ''}`;
+    if (style === 'numbers') return `${handUnclear(c, i) ? `${sideOf(t, stance)} ${callNumber(t) === 3 ? 'hook' : 'uppercut'}` : NUM_WORD[callNumber(t)]}${t.target === 'body' ? ' body' : ''}`;
     let n = SPOKEN_NAME[t.base];
     if (stance === 'southpaw') n = n.replace('right', 'left');
     return t.target === 'body' ? `${n} body` : n;
@@ -65,8 +68,13 @@ export function mirrorSlips(c: ComboToken[]): ComboToken[] {
     : t.kind === 'defense' && t.move === 'slipRight' ? { ...t, move: 'slipLeft' } : t));
 }
 
+/** A whole combo on screen: the plain numbers, with L or R where the call names the hand. */
+export const comboLabels = (c: readonly ComboToken[], stance: 'orthodox' | 'southpaw'): string[] =>
+  c.map((t, i) => (t.kind === 'punch' && handUnclear(c, i) ? sideOf(t, stance)[0].toUpperCase() : '') + displayToken(t));
+
+/** One move by itself (on a mitt, where the side is plain to see). */
 export function displayToken(t: ComboToken): string {
-  return t.kind === 'punch' ? `${isUpper(t) ? 'UPPER' : t.num}${t.target === 'body' ? 'B' : ''}` : DEF_SHORT[t.move];
+  return t.kind === 'punch' ? `${callNumber(t)}${t.target === 'body' ? 'B' : ''}` : DEF_SHORT[t.move];
 }
 
 // Seeded PRNG so plans/combos are reproducible in tests.
@@ -108,8 +116,8 @@ function weightedPick(pool: string[], rand: () => number, weights: Partial<Recor
   return scored[scored.length - 1].c;
 }
 
-/** Straight-punch bursts for the last ten seconds of a round. */
-const FINISHERS = ['1-2-1-2', '1-1-2-1-2', '1-2-1-2-1-2', '1-2-3-2'];
+/** Bursts for the last ten seconds of a round. There's no time to show them, so only jabs and crosses. */
+const FINISHERS = ['1-2-1-2', '1-1-2-1-2', '1-2-1-2-1-2'];
 const DEFENSE_CALLS = ['slipL', 'slipR', 'roll', 'duck'];
 
 /** Picks calls for a whole session without repeating itself. */
