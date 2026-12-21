@@ -401,7 +401,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, W: number, H: number,
   if (sc.show && !sc.resting) {
     ctx.font = FONT(unit * 0.36);
     ctx.strokeStyle = '#000'; ctx.lineWidth = 7; ctx.fillStyle = ACCENT;
-    ctx.strokeText('WATCH', W / 2, H * 0.14); ctx.fillText('WATCH', W / 2, H * 0.14);
+    ctx.strokeText('WATCH', W / 2, H * 0.19); ctx.fillText('WATCH', W / 2, H * 0.19);
     const d = f.demo;
     if (d && d.age > -60) { // the call pops up where the punch lands
       const q = d.side ? mittAt(d.side) : { x: W / 2, y: H * 0.3, r: 30 }, r = Math.max(18, q.r), pop = 1 + 0.35 * Math.max(0, 1 - (d.age + 60) / 120);

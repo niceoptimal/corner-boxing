@@ -37,7 +37,7 @@ export function Pads() {
         <Row label="Show me each combo first" hint="He throws it once, then it’s your turn"><Toggle label="Show me each combo first" on={settings.showCombos} onChange={(v) => updateSettings({ showCombos: v })} /></Row>
         <Row label="Film my session" hint="See your mistakes punished on your own video. It stays on this phone"><Toggle label="Film my session" on={record} onChange={setRecord} /></Row>
       </div>
-      <div className="card list"><button className="list-row" onClick={() => go({ name: 'numbers' })}><span className="icon-tile plain"><Hash size={17} /></span><span className="grow"><b>New to punch numbers?</b><span className="small muted">See what 1 to 6 mean</span></span><ChevronRight size={18} className="chev" /></button></div>
+      <div className="card list"><button className="list-row" onClick={() => go({ name: 'numbers' })}><span className="icon-tile plain"><Hash size={17} /></span><span className="grow"><b>New to punch numbers?</b><span className="small muted">See what 1 to 4 mean</span></span><ChevronRight size={18} className="chev" /></button></div>
     </Page>
   );
 }

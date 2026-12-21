@@ -32,6 +32,8 @@ export interface ArmFeatures {
 }
 
 export interface FrameFeatures {
+  /** the arm that crossed the body so fast that the pose model lost which way they face (turnRepair.ts) */
+  crossed?: HandRole | null;
   t: number;
   sw: number; // metres
   /** +1 if the person's left is +x in world coords, else -1 */

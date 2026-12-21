@@ -52,6 +52,10 @@ export interface Fighter {
   /** half shoulder width, upper arm, forearm, torso (hip→shoulder), leg */
   hs: number; U: number; F: number; torso: number; leg: number;
   blade: number; guard: GuardStyle; speed: number; bounce: number; bounceHz: number; fidget: number;
+  /** side-to-side weight shift (m, Hz); how often the hands wander between punches; how often a punch is wound up (0..1) */
+  sway?: number; swayHz?: number; restless?: number; telegraph?: number;
+  /** how often the other hand goes wide to the ear during a punch and drifts home after it (0..1) */
+  cover?: number;
   /** personal habits far outside the normal styles (tests/personas.ts) */
   quirk?: Quirk;
 }
@@ -68,7 +72,15 @@ export interface Quirk {
 export interface Camera {
   dist: number; height: number; yaw: number; fps: number; jitter: number;
   noise: number; lagMs: number; depth: number; armDepth: number; dropRate: number; failRate: number; aspect: number;
+  /** share of punches across the body on which the tracker thinks the person has turned round */
+  turnRate?: number;
+  /** share of punches across the body that drag the other hand's landmarks along for a few frames */
+  dragRate?: number;
 }
+/** What a real round showed the first version of this simulator was missing (hands that never rest,
+ * wind-ups, almost no depth, bodies that "turn round"). Off by default (calm, tidy fighters); tests and
+ * training switch it on. */
+export const SIM = { human: false };
 
 export function randomFighter(r: Rng): Fighter {
   const size = range(r, 0.86, 1.14);
@@ -76,15 +88,17 @@ export function randomFighter(r: Rng): Fighter {
     stance: r() < 0.35 ? 'southpaw' : 'orthodox',
     hs: 0.185 * size * range(r, 0.9, 1.1), U: 0.285 * size * range(r, 0.93, 1.07), F: 0.255 * size * range(r, 0.93, 1.07),
     torso: 0.5 * size * range(r, 0.94, 1.06), leg: 0.86 * size,
-    blade: range(r, 8, 45), guard: pick(r, ['high', 'standard', 'standard', 'standard', 'long', 'lowLead', 'wide'] as const),
-    speed: range(r, 0.7, 1.35), bounce: range(r, 0, 0.03), bounceHz: range(r, 1.4, 2.6), fidget: range(r, 0.005, 0.025),
+    blade: SIM.human ? range(r, 0, 45) : range(r, 8, 45), guard: pick(r, ['high', 'standard', 'standard', 'standard', 'long', 'lowLead', 'wide'] as const),
+    speed: range(r, 0.7, 1.35), bounce: range(r, 0, SIM.human ? 0.05 : 0.03), bounceHz: range(r, 1.4, 2.6), fidget: range(r, 0.005, SIM.human ? 0.04 : 0.025),
+    ...(SIM.human ? { sway: range(r, 0.02, 0.14), swayHz: range(r, 0.3, 0.9), restless: r(), telegraph: r() * 0.8, cover: r() * 0.8 } : {}),
   };
 }
 export function randomCamera(r: Rng): Camera {
   return {
     dist: range(r, 1.7, 3.2), height: range(r, 0.5, 1.6), yaw: range(r, -30, 30), fps: pick(r, [12, 18, 24, 30, 30, 30, 45, 60]),
-    jitter: range(r, 0.02, 0.3), noise: range(r, 0.4, 1.4), lagMs: range(r, 4, 30), depth: range(r, 0.85, 1), armDepth: range(r, 0.55, 1),
+    jitter: range(r, 0.02, 0.3), noise: range(r, 0.4, 1.4), lagMs: range(r, 4, 30), depth: range(r, 0.85, 1), armDepth: SIM.human ? range(r, 0.12, 1) : range(r, 0.55, 1),
     dropRate: r() < 0.4 ? range(r, 0, 0.03) : 0, failRate: r() < 0.5 ? range(r, 0, 0.5) : 0, aspect: pick(r, [0.75, 0.5625, 1.333, 1.778]),
+    ...(SIM.human ? { turnRate: r() < 0.65 ? range(r, 0.1, 0.8) : 0, dragRate: r() < 0.75 ? range(r, 0.1, 0.8) : 0 } : {}),
   };
 }
 
@@ -203,8 +217,58 @@ export class Scene {
     this.move(h, tb, back, homePos, { via: style === 'lazy' ? add(mix(to, homePos, 0.5), V(0, range(r, 0.05, 0.22), 0)) : hook || r() < 0.3 ? add(mix(to, homePos, 0.5), V(0, range(r, -0.02, 0.05), 0)) : null });
     const dip = body && r() < 0.6 ? range(r, 0.06, 0.16) : 0;
     this.turn({ t0: t0 - 15, t1: land, t2: tb + 10, t3: tb + back + 40, sh, hip: sh * 0.6, drop: dip, lean: straight ? range(r, 0, 9) : range(r, -2, 5), side: 0 });
+    if (f.cover && r() < f.cover) { // the other hand goes up or wide to cover, then drifts home
+      const o: Hand = h === 'lead' ? 'rear' : 'lead', last = this.moves[o][this.moves[o].length - 1];
+      if (!last || last.t1 <= t0) {
+        const up = t0 + range(r, -20, out * 0.6), d = range(r, 90, 220), stay = range(r, 0, 350);
+        this.move(o, up, d, V(-s * range(r, 0.08, 0.26), chin + range(r, -0.14, 0.08), range(r, -0.24, -0.08)));
+        this.home(o, up + d + stay, range(r, 160, 420));
+      }
+    }
     this.punches.push({ t: land, start: t0, base, hand: h, body, style });
     return { land, home: tb + back };
+  }
+
+  /** The hands never quite rest: circles, a glove to the temple, both up into a shell, a feint, a new
+   * guard. None of it is a punch. Returns when it's over. */
+  restless(t0: number, end: number): number {
+    const { r } = this, g = this.guardPos, BOTH: Hand[] = ['lead', 'rear'];
+    let t = t0;
+    while (t < end) {
+      const h: Hand = r() < 0.5 ? 'lead' : 'rear', o: Hand = h === 'lead' ? 'rear' : 'lead', sg = h === 'lead' ? 1 : -1, k = r();
+      if (k < 0.4) { // bopping: one hand goes down and out, the other comes up, in rhythm
+        const n = 1 + Math.floor(r() * 5), p = range(r, 170, 330), a = range(r, 0.05, 0.2), fw = range(r, 0, 0.14), side = range(r, -0.03, 0.08);
+        for (let i = 0; i < n * 2 && t < end; i++) {
+          const x = i % 2 ? o : h, y = i % 2 ? h : o, sx = x === 'lead' ? 1 : -1;
+          this.move(x, t, p, add(g[x], V(sx * side, a * range(r, 0.7, 1.2), -fw)), { via: add(g[x], V(sx * side, a * 0.4, -fw * 1.3)) });
+          this.move(y, t, p, add(g[y], V(0, -a * range(r, 0, 0.5), 0)));
+          t += p;
+        }
+        const b = range(r, 150, 300); this.home('lead', t, b); this.home('rear', t, b); t += b;
+      } else if (k < 0.55) { // glove to the temple or the ear, and back
+        const d = range(r, 110, 260), w = range(r, 40, 400), b = d * range(r, 1, 1.6);
+        this.move(h, t, d, V(sg * range(r, 0.07, 0.14), -0.2 + range(r, -0.07, 0.04), -0.08)); this.home(h, t + d + w, b); t += d + w + b;
+      } else if (k < 0.72) { // both hands up into a tight shell, and out of it
+        const d = range(r, 120, 320), w = range(r, 100, 900);
+        for (const x of BOTH) { this.move(x, t, d, V((x === 'lead' ? 1 : -1) * range(r, 0.04, 0.09), -0.18 + range(r, -0.06, 0.06), -0.16)); this.home(x, t + d + w, d * 1.2); }
+        t += 2.2 * d + w;
+      } else if (k < 0.84) { // small feint: a twitch forward that stops short
+        const d = range(r, 80, 150); this.move(h, t, d, add(g[h], V(-sg * range(r, 0, 0.05), range(r, -0.02, 0.08), -range(r, 0.03, 0.09)))); this.home(h, t + d, d * 1.5); t += 2.5 * d;
+      } else { // settles into a slightly different guard
+        for (const x of BOTH) { g[x] = add(g[x], V(range(r, -0.03, 0.03), range(r, -0.05, 0.05), range(r, -0.04, 0.04))); this.home(x, t, range(r, 180, 400)); }
+        t += 420;
+      }
+      t += range(r, 0, 350);
+    }
+    return t;
+  }
+
+  /** Loading a punch: the hand draws back, drops or opens out first. Returns when the punch can go. */
+  windUp(base: PunchBase, t0: number): number {
+    const { r } = this, h: Hand = handOf(base), sg = h === 'lead' ? 1 : -1, d = range(r, 70, 200), at = this.wrist(h, t0).p;
+    const upper = base.endsWith('Uppercut'), hook = base.endsWith('Hook');
+    this.move(h, t0, d, add(at, upper ? V(sg * range(r, 0, 0.1), range(r, 0.08, 0.25), range(r, -0.06, 0.04)) : V(sg * range(r, 0.01, hook ? 0.14 : 0.06), range(r, -0.03, 0.07), range(r, 0, 0.09))), { pole: hook ? V(sg, range(r, 0, 0.7), 0.1) : undefined });
+    return t0 + d;
   }
 
   headMove(type: HeadMoveType, t0: number): number {
@@ -231,8 +295,8 @@ export class Scene {
     let k = 1; while (k < this.path.length - 1 && this.path[k].t < t) k++;
     const a = this.path[k - 1], b = this.path[k] ?? a;
     const u = b === a ? 0 : smooth(Math.max(0, Math.min(1, (t - a.t) / Math.max(1, b.t - a.t))));
-    const px = a.x + (b.x - a.x) * u + 0.02 * Math.sin(w * 0.7 * TAU + ph[1]), pz = a.z + (b.z - a.z) * u, face = a.yaw + (b.yaw - a.yaw) * u;
-    sh += 4 * Math.sin(w * 0.5 * TAU + ph[2]); side += 2 * Math.sin(w * 0.45 * TAU + ph[3]); lean += 2 * Math.sin(w * 0.35 * TAU + ph[4]);
+    const px = a.x + (b.x - a.x) * u + (f.sway ? f.sway * Math.sin(w * f.swayHz! * TAU + ph[1]) : 0.02 * Math.sin(w * 0.7 * TAU + ph[1])), pz = a.z + (b.z - a.z) * u, face = a.yaw + (b.yaw - a.yaw) * u;
+    sh += 4 * Math.sin(w * 0.5 * TAU + ph[2]); side += (2 + (f.sway ?? 0) * 40) * Math.sin(w * (f.swayHz ?? 0.45) * TAU + ph[3]); lean += 2 * Math.sin(w * 0.35 * TAU + ph[4]);
     const hipAt = V(px, drop - bob, pz);
     // upper body: lean about the hips, then facing
     const up = (p: Vec3) => add(yaw(roll(pitch(V(p.x, p.y - f.torso, p.z), -lean), side), face), hipAt);
@@ -302,6 +366,14 @@ export class Scene {
     const ou = new Float64Array(99), prev: (Vec3 | null)[] = new Array(33).fill(null);
     let fail: { kind: number; side: number; until: number } | null = null;
     const bias = Array.from({ length: 99 }, () => gauss(r) * 0.006 * c.noise);
+    // which punches will fool the tracker into seeing someone's back, and for how long
+    const spun = !c.turnRate ? [] : this.punches.filter((p) => r() < c.turnRate! * (p.base.endsWith('Uppercut') ? 0.15 : p.base === 'jab' ? 0.6 : 1))
+      .map((p) => { const a = p.t + range(r, -65, 20), d = range(r, 25, 150); return { hand: p.hand, a, b: a + d, c: a + d + range(r, 20, 60) }; });
+    // now and then it happens without any punch
+    if (c.turnRate) for (let x = range(r, 2000, 30000); x < endMs; x += range(r, 8000, 40000)) spun.push({ hand: r() < 0.5 ? 'lead' : 'rear', a: x, b: x + range(r, 25, 120), c: x + 160 });
+    // which ones pull the other hand's landmarks along as the fist passes in front of it
+    const drags = !c.dragRate ? [] : this.punches.filter((p) => r() < c.dragRate! * (p.base.endsWith('Uppercut') ? 0.5 : 1))
+      .map((p) => { const a = p.t + range(r, -70, 40); return { hand: p.hand, a, b: a + range(r, 25, 140), k: range(r, 0.25, 0.95), elbow: r() * 0.5 }; });
     let t = 0, lastT = -1;
     while (t < endMs) {
       const dt = lastT < 0 ? 33 : t - lastT;
@@ -341,6 +413,15 @@ export class Scene {
         else est[w] = add(est[w], V(gauss(r) * 0.12, gauss(r) * 0.12, gauss(r) * 0.12));
         visA[w] = 0.55;
       }
+      const dg = drags.find((q) => t >= q.a && t < q.b);
+      if (dg) {
+        const left = (dg.hand === 'lead') !== sp, w = left ? 15 : 16, k = dg.k * range(r, 0.7, 1.05);
+        const by = mul(sub(est[w], est[left ? 16 : 15]), k), e = left ? 14 : 13;
+        for (const i of left ? [16, 18, 20, 22] : [15, 17, 19, 21]) est[i] = add(est[i], by);
+        est[e] = add(est[e], mul(by, dg.elbow));
+      }
+      const sn = spun.find((q) => t >= q.a && t < q.c);
+      if (sn) turnRound(est, (sn.hand === 'lead') !== sp, t < sn.b ? range(r, 0.85, 1.05) : range(r, 0.2, 0.7), hipC, r);
       const rho = Math.exp(-dt / 90), q = Math.sqrt(1 - rho * rho);
       const world: Landmark[] = [], image: Landmark[] = [];
       for (let i = 0; i < 33; i++) {
@@ -349,7 +430,7 @@ export class Scene {
         for (let a = 0; a < 3; a++) ou[i * 3 + a] = ou[i * 3 + a] * rho + q * gauss(r);
         const e = est[i];
         const nx = ou[i * 3] * sg + gauss(r) * sg * 0.35 + bias[i * 3], ny = ou[i * 3 + 1] * sg + gauss(r) * sg * 0.35 + bias[i * 3 + 1], nz = ou[i * 3 + 2] * sg * 2 + gauss(r) * sg * 0.7 + bias[i * 3 + 2] * 2;
-        const zr = arm ? (shZ - hipC.z) * c.depth + (e.z - shZ) * c.depth * c.armDepth : (e.z - hipC.z) * c.depth;
+        const zr = arm ? (shZ - hipC.z) * c.depth + (e.z - shZ) * c.depth * c.armDepth - (SIM.human && !sn ? (i === 13 || i === 14 ? 0.03 : 0.2) * (1 - c.armDepth) : 0) : (e.z - hipC.z) * c.depth;
         world.push({ x: e.x - hipC.x + nx, y: e.y - hipC.y + ny, z: zr + nz, visibility: visA[i] });
         const Z = Math.max(0.35, e.z + c.dist), ix = 0.5 + (focal * (e.x + nx)) / Z / c.aspect, iy = 0.5 + (focal * (e.y + ny + 0.02)) / Z;
         const off = ix < 0 || ix > 1 || iy < 0 || iy > 1;
@@ -361,6 +442,17 @@ export class Scene {
       t += Math.max(8, step * (1 + gauss(r) * c.jitter * 0.5)) + (r() < 0.004 ? range(r, 60, 200) : 0);
     }
     return out;
+  }
+}
+/** The tracker sees a back instead of a chest: sides swap, depth flips. The elbows swap with them; the
+ * fist that has crossed over keeps its own name. `k` = how far into that belief it is (0..1). */
+function turnRound(est: Vec3[], left: boolean, k: number, hipC: Vec3, r: Rng) {
+  const src = est.map((p) => ({ ...p })), n = () => gauss(r) * 0.03;
+  const w = left ? 15 : 16, hand = left ? [15, 17, 19, 21] : [16, 18, 20, 22], hidden = left ? [16, 18, 20, 22] : [15, 17, 19, 21];
+  const slip = r() * 0.5; // the hidden hand is a guess, drawn towards the one in front
+  for (let i = 0; i < 25; i++) {
+    const q = hand.includes(i) || hidden.includes(i) ? src[i] : src[MIRROR[i]], j = hidden.includes(i) ? slip : 0;
+    est[i] = mix(src[i], V(q.x + n() + j * (src[w].x - q.x), q.y + n(), 2 * hipC.z - q.z + n()), k);
   }
 }
 const MIRROR: number[] = (() => { const m = Array.from({ length: 33 }, (_, i) => i); for (const [a, b] of [[1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16], [17, 18], [19, 20], [21, 22], [23, 24], [25, 26], [27, 28], [29, 30], [31, 32]]) { m[a] = b; m[b] = a; } return m; })();
@@ -400,18 +492,21 @@ export function boxingRound(seed: number, ms = 20000, opts: { fighter?: Fighter;
     combo.forEach((b, i) => {
       const h = handOf(b), next = combo[i + 1], same = next && handOf(next) === h;
       at = Math.max(at, free[h]);
+      if (f.telegraph && r() < f.telegraph) at = s.windUp(b, at);
       const p = s.punch(b, at, style, r() < 0.15, same ? range(r, 0.6, 1) : 1);
       free[h] = p.home;
       at = same ? p.home : p.land + (p.home - p.land) * overlap;
     });
-    t = Math.max(free.lead, free.rear) + range(r, 150, 1300);
+    const done = Math.max(free.lead, free.rear);
+    t = done + range(r, 150, 1300);
+    if (f.restless && r() < f.restless) t = s.restless(done + range(r, 30, 300), t) + range(r, 60, 300);
     if (r() < 0.3 && t < ms - 2500) t = s.headMove(pick(r, ['slipLeft', 'slipRight', 'duck', 'roll', 'pullBack'] as const), t) + range(r, 120, 600);
   }
   return { seed, fighter: f, camera: c, frames: s.film(c, ms, r), punches: s.punches, heads: s.headTruth() };
 }
 
 // ------------------------------------------------------------------------- things that aren't ---
-export const ACTIVITIES = ['walk', 'bounce', 'footwork', 'twist', 'headMoves', 'stretchUp', 'stretchAcross', 'stretchWide', 'gloves', 'wipeFace', 'drink', 'raiseHands', 'reachPhone', 'shakeOut', 'dropGuard', 'parry'] as const;
+export const ACTIVITIES = ['walk', 'bounce', 'footwork', 'twist', 'headMoves', 'stretchUp', 'stretchAcross', 'stretchWide', 'gloves', 'wipeFace', 'drink', 'raiseHands', 'reachPhone', 'shakeOut', 'dropGuard', 'parry', 'bop'] as const;
 export type Activity = (typeof ACTIVITIES)[number];
 
 /** Someone in front of the camera who throws nothing at all. */
@@ -446,6 +541,7 @@ export function idleRound(kind: Activity, seed: number, ms = 12000, opts: { figh
       case 'reachPhone': s.walkTo(t + 900, 0, -0.5, 0); s.move(h, t + 500, d + 350, V(sg * 0.05, 0.1, -0.5)); s.move(h, t + 500 + d + 350 + 600, d + 250, low[h], { pole: h === 'lead' ? out : outR }); t += 2 * d + range(r, 1900, 2600); break;
       case 'shakeOut': { const p = range(r, 90, 130); both(t, p, add(low.lead, V(0.06, -0.05, -0.05)), add(low.rear, V(-0.06, -0.05, -0.05)), out); both(t + p, p, low.lead, low.rear, out); t += 2 * p; break; }
       case 'dropGuard': both(t, d, low.lead, low.rear, out); both(t + d + 500, range(r, 180, 400), s.guardPos.lead, s.guardPos.rear); t += d + range(r, 1200, 2200); break;
+      case 'bop': t = s.restless(t, t + 1500); break;
       case 'parry': { const p = range(r, 90, 170), g = s.guardPos[h]; s.move(h, t, p, add(g, V(-sg * range(r, 0.05, 0.13), range(r, -0.02, 0.06), -range(r, 0, 0.07)))); s.home(h, t + p + 20, p * 1.4); t += 2.5 * p + range(r, 200, 900); break; }
     }
   }

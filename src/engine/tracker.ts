@@ -78,6 +78,7 @@ export class Tracker {
     // Smooth landmark jitter before anything reads it (the skeleton drawn also uses this).
     this.noise.update(rawFrame);
     this.punch.strictness = this.noise.strictness;
+    this.smoother.boxing = this.opts.boxing !== false;
     const frame = rawFrame ? this.smoother.apply(rawFrame) : null;
     if (!rawFrame) this.smoother.miss(t);
     const quality = this.qualityFilter.update(assessFrame(frame?.image ?? null, !!this.opts.needFullBody, brightness), t);
@@ -92,7 +93,8 @@ export class Tracker {
     if (frame && follow) {
       ff = computeFeatures(frame, this.opts.stance, this.opts.calib ?? this.body.update(frame));
       if (ff) {
-        const boxing = this.opts.boxing !== false;
+        const boxing = this.opts.boxing !== false, side = this.smoother.crossing;
+        ff.crossed = side === null ? null : (side === 0) === (this.opts.stance !== 'southpaw') ? 'lead' : 'rear';
         if (boxing) { punches = this.punch.update(ff); impacts = this.punch.impacts; }
         form = this.formFilter.update(checkForm(ff, this.opts.calib, this.thresholds, {
           punching: { lead: this.punch.isActive('lead'), rear: this.punch.isActive('rear') },

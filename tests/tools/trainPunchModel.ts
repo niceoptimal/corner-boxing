@@ -4,7 +4,7 @@
 // the seeds used by tests/benchmark.test.ts.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { KINDS, HAND, negative, occludeFarArm, prng, randomCond, range, single } from '../benchHelpers';
-import { ACTIVITIES, boxingRound, calibrationRound, idleRound, rng } from '../fightSim';
+import { ACTIVITIES, boxingRound, calibrationRound, idleRound, rng, SIM } from '../fightSim';
 import { CalibrationSession } from '../../src/engine/calibration';
 import { LM } from '../../src/engine/landmarks';
 import { Tracker } from '../../src/engine/tracker';
@@ -13,10 +13,12 @@ import type { CalibrationProfile, HandRole, PoseFrame, PunchBase, Stance } from 
 export const TRAIN_SEED = 500_000;
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.split('=')));
 const ROUNDS = +(args.rounds ?? 700), IDLE = +(args.idle ?? 45), SINGLES = +(args.singles ?? 3000), KEEP_NONE = +(args.none ?? 0.35), HIDDEN = +(args.hidden ?? 16), EPOCHS = +(args.epochs ?? 40), L2 = +(args.l2 ?? 2e-4);
+/** collecting can be split over processes: part=0..n-1 parts=n only=collect cache=<file>, then cache=<file>,<file>,... */
+const PART = +(args.part ?? 0), PARTS = +(args.parts ?? 1);
 const CLASS: Record<PunchBase, number> = { jab: 1, cross: 1, leadHook: 2, rearHook: 2, leadUppercut: 3, rearUppercut: 3 };
 
 const X: number[][] = [], Y: number[] = [], W: number[] = [];
-const r = rng(77_001);
+const r = rng(77_001 + (+(args.part ?? 0)) * 13);
 
 /** Body measurements only (the guard-hold part of calibration). */
 function bodyCalib(rd: { fighter: Parameters<typeof calibrationRound>[0]; camera: Parameters<typeof calibrationRound>[1] }, seed: number): CalibrationProfile | null {
@@ -46,13 +48,15 @@ function collect(frames: { t: number; frame: PoseFrame | null }[], stance: Stanc
 }
 
 const cache = args.cache as string | undefined; // reuse collected strokes while trying network settings
-if (cache && existsSync(cache)) { const c = JSON.parse(readFileSync(cache, 'utf8')); for (let i = 0; i < c.X.length; i++) { X.push(c.X[i]); Y.push(c.Y[i]); W.push(c.W[i]); } } else {
-for (let i = 0; i < ROUNDS; i++) { const rd = boxingRound(TRAIN_SEED + i); collect(rd.frames, rd.fighter.stance, i % 2 ? bodyCalib(rd, TRAIN_SEED + 90_000 + i) : null, rd.punches); }
-ACTIVITIES.forEach((k, a) => { for (let i = 0; i < IDLE; i++) { const rd = idleRound(k, TRAIN_SEED + 10_000 + a * 500 + i); collect(rd.frames, rd.fighter.stance, i % 2 ? bodyCalib(rd, rd.seed + 90_000) : null, []); } });
+if (cache && args.only !== 'collect' && cache.split(',').every((x) => existsSync(x))) for (const file of cache.split(',')) { const c = JSON.parse(readFileSync(file, 'utf8')); for (let i = 0; i < c.X.length; i++) { X.push(c.X[i]); Y.push(c.Y[i]); W.push(c.W[i]); } }
+else {
+// two in five rounds with the calm, tidy fighters: clean technique must keep working too
+for (let i = PART; i < ROUNDS; i += PARTS) { SIM.human = i % 5 < 3; const rd = boxingRound(TRAIN_SEED + i); collect(rd.frames, rd.fighter.stance, i % 2 ? bodyCalib(rd, TRAIN_SEED + 90_000 + i) : null, rd.punches); }
+ACTIVITIES.forEach((k, a) => { for (let i = PART; i < IDLE * (k === 'bop' ? 4 : 1); i += PARTS) { SIM.human = i % 5 < 3; const rd = idleRound(k, TRAIN_SEED + 10_000 + a * 500 + i); collect(rd.frames, rd.fighter.stance, i % 2 ? bodyCalib(rd, rd.seed + 90_000) : null, []); } });
 // The square-on demo body from synthPose, from every side.
 const q = prng(31_337);
 const wrap = (fr: PoseFrame[]) => fr.map((frame) => ({ t: frame.t, frame }));
-for (let i = 0; i < SINGLES; i++) {
+for (let i = PART; i < SINGLES; i += PARTS) {
   const c = { ...randomCond(q), ...(i % 3 === 0 ? { yaw: range(q, -95, 95) } : {}) }, k = KINDS[i % 6];
   let fr = single(k, c, 70_000 + i);
   const w = HAND[k] === 'lead' ? LM.leftWrist : LM.rightWrist, g = fr[2].world[w];
@@ -64,6 +68,7 @@ for (let i = 0; i < SINGLES; i++) {
 }
 if (cache) writeFileSync(cache, JSON.stringify({ X: X.map((x) => x.map((v) => +v.toFixed(4))), Y, W }));
 }
+if (args.only === 'collect') { console.log('collected', X.length); process.exit(0); }
 
 // ---------------------------------------------------------------- tiny MLP, tanh, softmax, Adam
 const N = X.length, D = X[0].length, K = 4;

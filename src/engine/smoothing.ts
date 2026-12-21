@@ -1,13 +1,17 @@
 // Landmark clean-up, in this order:
+//  0. a body that "turns round" for a few frames mid-punch is turned back (turnRepair.ts);
+//     and a resting hand pulled along by a fist passing in front of it stays put (dragRepair.ts);
 //  1. repair: arms swapped left/right for a few frames are swapped back, and a wrist or elbow
 //     that teleports (snaps to the face or the other glove) is held until it proves it's real;
 //  2. smoothing: a speed-adaptive low-pass (One Euro family). Still points are smoothed hard, fast
 //     ones pass almost untouched.
 // Everything is in seconds and metres, never in frames, so 12 fps and 60 fps behave the same.
 import { LM } from './landmarks';
+import { DragRepair } from './dragRepair';
+import { TurnRepair } from './turnRepair';
 import type { Landmark, PoseFrame } from './types';
 
-export const SMOOTH_OPTS = { depthTrust: true, repair: true };
+export const SMOOTH_OPTS = { depthTrust: true, repair: true, turn: true, drag: true };
 const depthTrust = (vis: number | undefined) => (vis === undefined ? 1 : 0.3 + 0.7 * Math.min(1, Math.max(0, (vis - 0.25) / 0.45)));
 const TAU = 2 * Math.PI;
 const alpha = (cutoff: number, dt: number) => { const k = TAU * cutoff * dt; return k / (1 + k); };
@@ -81,7 +85,8 @@ class ArmRepair {
   private heldSince: [number, number] = [0, 0];
   reset() { this.prev = null; this.swappedSince = 0; this.heldSince = [0, 0]; }
 
-  apply(f: PoseFrame): PoseFrame {
+  /** `free`: an arm (0 = left) whose jump is known to be real */
+  apply(f: PoseFrame, free: 0 | 1 | null = null): PoseFrame {
     const p = this.prev;
     if (!p || f.t - p.t > 400 || f.world.length < 33) { this.reset(); this.prev = f; return f; }
     let world = f.world, image = f.image;
@@ -90,7 +95,7 @@ class ArmRepair {
     const [le, re, lw, rw] = [LM.leftElbow, LM.rightElbow, LM.leftWrist, LM.rightWrist];
     const keep = d3(world[le], w[le]) + d3(world[re], w[re]) + d3(world[lw], w[lw]) + d3(world[rw], w[rw]);
     const swap = d3(world[le], w[re]) + d3(world[re], w[le]) + d3(world[lw], w[rw]) + d3(world[rw], w[lw]);
-    if (keep > 0.45 && swap < keep * 0.4 && (!this.swappedSince || f.t - this.swappedSince < MAX_REPAIR_MS)) {
+    if (free === null && keep > 0.45 && swap < keep * 0.4 && (!this.swappedSince || f.t - this.swappedSince < MAX_REPAIR_MS)) {
       if (!this.swappedSince) this.swappedSince = f.t;
       world = world.slice(); image = image.slice();
       for (const [a, b] of ARM_PAIRS) { const x = world[a]; world[a] = world[b]; world[b] = x; const y = image[a]; image[a] = image[b]; image[b] = y; }
@@ -102,7 +107,7 @@ class ArmRepair {
       const body = side ? LM.rightShoulder : LM.leftShoulder;
       // relative to the shoulder, so a camera bump or a re-detected body isn't a teleport
       const jump = Math.hypot(world[wi].x - w[wi].x - (world[body].x - w[body].x), world[wi].y - w[wi].y - (world[body].y - w[body].y), 0.6 * (world[wi].z - w[wi].z - (world[body].z - w[body].z)));
-      if (jump > limit && (!this.heldSince[side] || f.t - this.heldSince[side] < MAX_REPAIR_MS * 0.6)) {
+      if (side !== free && jump > limit && (!this.heldSince[side] || f.t - this.heldSince[side] < MAX_REPAIR_MS * 0.6)) {
         if (!this.heldSince[side]) this.heldSince[side] = f.t;
         if (world === f.world) { world = world.slice(); image = image.slice(); }
         for (const i of ids) { world[i] = { ...w[i], visibility: f.world[i].visibility }; image[i] = { ...p.image[i], visibility: f.image[i].visibility }; }
@@ -121,17 +126,25 @@ export class PoseSmoother {
   // World coords are metres, image coords 0..1 (same feel, scaled speeds).
   private world = new LandmarkSetFilter({ min: 3.5, beta: 9, dead: 0.2 });
   private image = new LandmarkSetFilter({ min: 3.5, beta: 25, dead: 0.05 });
+  private turn = new TurnRepair();
+  private drag = new DragRepair();
   private repair = new ArmRepair();
   private lastT: number | null = null;
+  /** boxing: repair what fists crossing the body do to the landmarks. Off for push-ups and the like. */
+  boxing = true;
+  /** the arm (0 = left) whose swing just made the pose model see the body the wrong way round */
+  get crossing(): 0 | 1 | null { return SMOOTH_OPTS.turn && this.boxing ? this.turn.active : null; }
 
-  reset() { this.world.reset(); this.image.reset(); this.repair.reset(); this.lastT = null; }
+  reset() { this.world.reset(); this.image.reset(); this.turn.reset(); this.drag.reset(); this.repair.reset(); this.lastT = null; }
 
   /** No pose this frame. Short dropouts are bridged; long ones start afresh. */
   miss(t: number) { if (this.lastT !== null && t - this.lastT > GAP_RESET_MS) this.reset(); }
 
   apply(raw: PoseFrame): PoseFrame {
     if (this.lastT !== null && (raw.t - this.lastT > GAP_RESET_MS || raw.t < this.lastT)) this.reset();
-    const frame = SMOOTH_OPTS.repair ? this.repair.apply(raw) : raw;
+    const turned = SMOOTH_OPTS.turn && this.boxing ? this.turn.apply(raw) : raw;
+    const facing = SMOOTH_OPTS.drag && this.boxing ? this.drag.apply(turned) : turned;
+    const frame = SMOOTH_OPTS.repair ? this.repair.apply(facing, this.crossing) : facing;
     const dt = this.lastT === null ? 0 : (raw.t - this.lastT) / 1000;
     this.lastT = raw.t;
     return { ...frame, world: this.world.apply(frame.world, dt), image: this.image.apply(frame.image, dt) };

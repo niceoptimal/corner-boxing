@@ -219,7 +219,7 @@ export function analyse(m: Moment): Analysis {
       look: 'The path of the fist: straight, around, or from below?',
       why: 'Pad work is about throwing the right punch without thinking. If you have to translate the number first, the opening is gone.',
       fix: 'Slow down and say the number out loud as you throw. If the punch was right but the camera read another one, make the shape clearer: straight punches all the way out, hooks with the elbow up, uppercuts from below.',
-      drill: { name: 'Say it, throw it', how: 'Call the numbers 1 to 6 out loud in any order and throw each one slowly. Two minutes without a mistake, then faster.' },
+      drill: { name: 'Say it, throw it', how: 'Call the numbers 1 to 4 out loud in any order and throw each one slowly. Two minutes without a mistake, then faster.' },
     });
     case 'wrongLevel': return out({
       demo: called ? BODY[called] : 'crossBody', practise: lesson(['f-body', 'Going to the body']), parts: [...(m.hand ? ARM[h] : []), ...LEGS],

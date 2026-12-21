@@ -38,6 +38,8 @@ export interface Sample {
   headPitch: number;
   /** fist speed at this moment, sw/s */
   speed: number;
+  /** 1 = this arm just swung across the body hard enough to confuse the pose model, −1 = the other did */
+  crossed: number;
   /** the other hand in the same frame */
   other: Sample | null;
 }
@@ -50,6 +52,8 @@ interface Live {
   peak: Sample;
   peakReach: number;
   probs: Float64Array;
+  /** the moments before it set off */
+  before: Sample[];
   /** least reach since the landing: how far the hand has come back so far */
   low: number;
   /** still close enough to the landing to move the peak */
@@ -74,11 +78,19 @@ const GAP_MS = 400; // tracking lost this long: start afresh
 export const GATES = {
   peakSpeed: 2.2, // sw/s: the fist must get this fast
   reach: 0.28, // sw (incl. change of arm shape): and get this far from where it set off
+  late: 2, // sw/s: a punch is still this fast in its last moments; a hand settling somewhere isn't
+  lateMax: 5, // ...rising to at most this for people who punch fast:
+  lateShare: 0.35, // this share of their own usual landing speed
   brake: 0.62, // evaluated once the speed is below this share of the stroke's top speed
-  accept: 0.65, // model probability that this is a punch
-  acceptUpper: 0.5, // ...for uppercuts, the rarest and shortest: same evidence, lower prior
+  accept: 0.6, // model probability that this is a punch
+  acceptUpper: 0.45, // ...for uppercuts, the rarest and shortest: same evidence, lower prior
+  acceptOther: 0.9, // ...for the other hand at that same moment
+  acceptCrossed: 0.45, // ...when the arm swung across so hard that the pose model got confused (`crossed`)
+  acceptSlow: 0.78, // ...and for strokes slower than this person's punches usually are (`late` below)
   acceptFinal: 0.35, // ...and when looked at again with the whole stroke known
 };
+const CROSS_MS = 70; // "the same moment" as a swing across the body
+const LATE_MS = 100; // what "its last moments" are
 const RELOAD = 0.25; // share of its reach a hand must give back before it can throw again
 const MIN_REPEAT_MS = 230; // one hand can't land twice faster than this: it's a wind-up and its punch
 const PEAK_WINDOW = 130; // ms after the first impact report in which the furthest point may still move
@@ -127,14 +139,26 @@ function beforeDip(h: Sample[], fi: number): Sample {
 }
 const DIP_MS = 350;
 
+/** Top speed over the moments up to the landing. */
+function lateSpeed(h: Sample[], peak: Sample): number {
+  let v = 0;
+  for (let i = h.length - 1; i >= 0 && peak.t - h[i].t <= LATE_MS; i--) if (h[i].t <= peak.t) v = Math.max(v, h[i].speed);
+  return v;
+}
+
+const otherCrossed = (path: Sample[], peak: Sample) => path.some((x) => x.crossed === -1 && Math.abs(x.t - peak.t) <= CROSS_MS);
+
 /** The full description of a stroke that the model reads: the 11 stored features plus speed,
  * timing, what the other hand and the shoulders did, and the same motion seen in the image. */
-export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now: Sample, role: HandRole, pre: Sample): number[] {
+export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now: Sample, role: HandRole, pre: Sample, before: Sample[] = []): number[] {
   const f = trajectoryFeatures(start, path, peak, role);
   const side = role === 'lead' ? 1 : -1;
-  let top = 0, length = 0, prev = start;
+  let top = 0, length = 0, prev = start, crossed = 0, otherTop = 0, topT = start.t;
+  const late = lateSpeed(path, peak);
   for (const s of path) {
-    top = Math.max(top, s.speed);
+    if (s.speed > top) { top = s.speed; topT = s.t; }
+    if (s.crossed) crossed = s.crossed;
+    if (s.other) otherTop = Math.max(otherTop, s.other.speed);
     if (s.t <= peak.t) { length += dist3(s.arm, prev.arm); prev = s; }
   }
   const o0 = start.other, o1 = peak.other;
@@ -170,6 +194,14 @@ export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now:
     pre.rel.z - peak.rel.z, // 36 further out than before the dip?
     peak.guardDist - pre.guardDist, // 37
     pre.rel.y - peak.rel.y, // 38
+    crossed, // 39
+    // hands that were already wandering are more likely bopping than punching
+    before.reduce((a, s) => a + s.speed, 0) / Math.max(1, before.length) / 3, // 40
+    otherTop / 10, // 41
+    // a punch is fastest just before it lands; a hand settling somewhere has long slowed down
+    late / 5, // 42
+    late / Math.max(0.5, top), // 43
+    (peak.t - topT) / 200, // 44
   );
   for (let i = N_STORED; i < f.length; i++) f[i] = clamp(f[i], -4, 4);
   return f;
@@ -280,6 +312,18 @@ export class PunchDetector {
     } else this.knn = null;
   }
 
+  /** Landing speeds of this person's recent clear punches: someone who hits fast doesn't also hit in slow motion. */
+  private tempo: number[] = [];
+  private lateGate = GATES.late;
+  private learnTempo(L: Live) {
+    if (1 - L.probs[0] < 0.8) return;
+    this.tempo.push(lateSpeed(L.path, L.peak));
+    if (this.tempo.length > 30) this.tempo.shift();
+    if (this.tempo.length < 5) return;
+    const s = [...this.tempo].sort((a, b) => a - b);
+    this.lateGate = clamp(s[s.length >> 1] * GATES.lateShare, GATES.late, GATES.lateMax);
+  }
+
   private fresh(): ArmState { return { history: [], notBefore: -Infinity, live: null, hot: null }; }
 
   reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; this.pending = []; this.lastT = -Infinity; }
@@ -339,7 +383,7 @@ export class PunchDetector {
       elbowAngle: a.elbowAngle, forearmUp: a.forearmUp, ext: a.ext, guardDist: a.guardDist,
       img: a.img, imgY: a.imgY, shImgY: ff.shoulderImgY, torsoImg: ff.torsoImg,
       shoulderYaw: ff.shoulderYaw * m, hipYaw: ff.hipYaw * m, headPitch: ff.headPitch,
-      speed: 0, other: null,
+      speed: 0, crossed: ff.crossed ? (ff.crossed === role ? 1 : -1) : 0, other: null,
     };
     const h = st.history;
     // Speed over at least ~25 ms, so 60 fps isn't noisier than 30.
@@ -436,21 +480,23 @@ export class PunchDetector {
     if (peakReach < GATES.reach * this.scale) return null;
     if (s.speed > top * GATES.brake && peak === s) { st.hot = { start, peak: s, reach: peakReach }; return null; } // still accelerating
     if (s.t - peak.t > PEAK_WINDOW) return turned;
-    const path = h.slice(fi), pre = beforeDip(h, fi);
-    const f = strokeFeatures(start, path, peak, s, role, pre);
+    const path = h.slice(fi), pre = beforeDip(h, fi), before = h.slice(0, fi).filter((x) => start.t - x.t < 350);
+    const f = strokeFeatures(start, path, peak, s, role, pre, before);
     const probs = runPunchModel(f, new Float64Array(4));
     if (!this.onStroke && justComingHome(f)) return turned;
+    // Only one arm swung across just now: the other one hardly landed in the same moment.
+    const need = otherCrossed(path, peak) ? GATES.acceptOther : path.some((x) => x.crossed === 1 && Math.abs(x.t - peak.t) < 2 * CROSS_MS) ? GATES.acceptCrossed : lateSpeed(h, peak) < this.lateGate ? GATES.acceptSlow : probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept;
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
-    if (forced === false || (forced === undefined && shifted(1 - probs[0], -this.strictness) < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) return turned;
+    if (forced === false || (forced === undefined && shifted(1 - probs[0], -this.strictness) < need)) return turned;
     const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
-    return { ev, start, pre, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
+    return { ev, start, pre, before, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
   }
 
   /** The stroke is complete: look once more with its true end point. Returns false to withdraw it. */
   private settle(role: HandRole, L: Live, ff: FrameFeatures): boolean {
-    const f = strokeFeatures(L.start, L.path, L.peak, L.peak, role, L.pre);
+    const f = strokeFeatures(L.start, L.path, L.peak, L.peak, role, L.pre, L.before);
     const p = runPunchModel(f, new Float64Array(4));
-    if (!this.onStroke && (justComingHome(f) || Math.max(1 - p[0], 1 - L.probs[0]) < GATES.acceptFinal)) return false;
+    if (!this.onStroke && (justComingHome(f) || Math.max(1 - p[0], 1 - L.probs[0]) < (otherCrossed(L.path, L.peak) ? GATES.acceptOther : lateSpeed(L.path, L.peak) < this.lateGate ? GATES.acceptSlow : GATES.acceptFinal))) return false;
     for (let i = 0; i < 4; i++) L.probs[i] = (L.probs[i] + p[i]) / 2;
     const id = L.ev.id;
     L.ev = { ...this.describe(role, L.start, L.path, L.peak, f, L.probs, L.peak.t, ff, id), provisional: false };
@@ -462,6 +508,7 @@ export class PunchDetector {
     st.live = null;
     const ev: PunchEvent = { ...L.ev, provisional: false, guardReturnMs: returnMs, tEnd: s.t };
     ev.verdict = this.judge(ev, L.peak, chained);
+    this.learnTempo(L);
     this.pending.push(ev);
   }
 
