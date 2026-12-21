@@ -4,17 +4,22 @@
 // World: the fighters stand on the z axis, the user at -dist/2 looking along +z.
 import * as THREE from 'three';
 import type { Pose } from '../engine/synthPose';
-import type { CounterPhase, CounterScript, CounterView } from './counterTypes';
+import type { CounterFilm, CounterPhase, CounterScript, CounterView } from './counterTypes';
 import { ease, gloveOffset, planDuel, type Duel } from './duel';
 import { Figure3D, naturalPalm } from './figure';
+import { bodyAt, cropFor, filmTrack, focalOf, spotInImage, toRay, type Crop, type FilmCam, type P2 } from './filmFit';
+import { FilmSync } from './filmSync';
 import { HumanRig, KITS, type HandPose, type Kit } from './humanRig';
 import { softDisc } from './textures';
 
 const V = () => new THREE.Vector3();
 const OPPONENT: Kit = { ...KITS.partner, look: 'rival', shorts: 0x16357f, trim: 0xe9edf4, boots: 0xe4e4e6, glove: 0x1b48b4 };
 const lerp = THREE.MathUtils.lerp;
+const WHITE = new THREE.Color(1, 1, 1), DARK = new THREE.Color(0x08080b);
 const RED = new THREE.Color(1, 0.1, 0.04);
 const TRAIL = 14, DROPS = 7;
+/** On the video he stands this far to the side of the camera's line (rad): in front of the user he would hide them. */
+export const BESIDE = [0.5, 0.62, 0.74, 0.86, 0.98, 1.1];
 
 interface Fighter { rig: HumanRig; group: THREE.Group; pts: THREE.Vector3[]; hands: [HandPose, HandPose]; blobs: THREE.Mesh[] }
 
@@ -28,9 +33,22 @@ export class DuelScene {
   gap = 0;
   onPhase?: (p: CounterPhase) => void;
   onEnd?: () => void;
+  onHit?: (h: { punch: Duel['focus']['punch']; target: 'head' | 'body'; blocked: boolean; power: number }) => void;
+  /** film view: how the picture is shaken right now (px, px, rad) and how bright the flash is (0..1) */
+  shake = { x: 0, y: 0, r: 0, flash: 0 };
+  /** film view: which part of the video fills the canvas */
+  crop: Crop = { w: 1, h: 1, left: 0, top: 0 };
+  /** film view: where he stands, seen from the camera's line (rad, + = picture right in the raw video) */
+  beside = BESIDE[1];
+  /** how much of the face and the guilty hand he hides around the hit with that (0 = nothing); for checks */
+  hides = 0;
+  sync: FilmSync | null = null;
+  private film: CounterFilm | null = null; private track: ((t: number) => FilmCam) | null = null;
+  private yaw = 0; /** direction from the user to the opponent */ private psi = 0; private toOpp = new THREE.Vector3(0, 0, 1); private hitDone = 0; private size = { w: 0, h: 0 };
   private user!: Fighter; private opp!: Fighter;
   private script: CounterScript | null = null;
   private owned: { dispose(): void }[] = [];
+  private mark: THREE.Sprite; private burst: THREE.Sprite; private shade: THREE.Sprite; private matched = false; private calm = false;
   private spot: THREE.Sprite; private puff: THREE.Sprite; private drops: THREE.Sprite[] = [];
   private trail: THREE.Mesh; private trailAt: THREE.Vector3[] = []; private trailT: number[] = [];
   private rate = 1; private ended = false; private phase = 0; private clock = 0;
@@ -51,6 +69,10 @@ export class DuelScene {
       s.visible = false; s.renderOrder = 8; f.scene.add(s); return s;
     };
     this.spot = sprite(glow, true, true); this.puff = sprite(dust, true, false);
+    this.mark = sprite(glow, true, true);
+    this.burst = sprite(own(softDisc([[0, 'rgba(255,255,255,0)'], [0.62, 'rgba(255,240,215,0)'], [0.8, 'rgba(255,246,232,.95)'], [0.88, 'rgba(255,220,170,.5)'], [1, 'rgba(255,200,140,0)']], 128)), true, true);
+    this.shade = sprite(own(softDisc([[0, 'rgba(0,0,0,.8)'], [0.5, 'rgba(0,0,0,.4)'], [1, 'rgba(0,0,0,0)']], 64)), false, false); this.shade.renderOrder = 0;
+    this.calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     for (let i = 0; i < DROPS; i++) this.drops.push(sprite(dust, true, false));
     // glove trail: a ribbon that always faces the camera
     const g = own(new THREE.BufferGeometry()), idx: number[] = [];
@@ -86,12 +108,107 @@ export class DuelScene {
     const g = script.guiltyPart, s = script.openSpot;
     // film the side the mistake is on
     this.side = g === 'rightArm' ? -1 : g === 'leftArm' ? 1 : s.endsWith('Left') ? 1 : s.endsWith('Right') ? -1 : script.userStance === 'southpaw' ? 1 : -1;
-    this.place(); this.restart();
+    this.fitFilm(); this.place(); this.restart();
   }
+
+  /** The user's own video as the stage. Call before `load`; null = back to the ring only. */
+  setFilm(film: CounterFilm | null, video?: HTMLVideoElement | null) {
+    this.sync?.dispose(); this.sync = null; this.film = film; this.matched = false;
+    if (film && video && this.script) this.sync = new FilmSync(video, film.startMs - (this.script.clip[0]?.t ?? 0));
+    this.fitFilm(); if (this.ready) this.place();
+  }
+  /** false: this clip can't be lined up with its picture */
+  get filmable() { return !!this.track; }
+  private fitFilm() {
+    this.track = null; this.size.h = 0; const d = this.duel, s = this.script, f = this.film; if (!d || !s || !f || !s.clip.length) return;
+    const body = bodyAt(s.clip), k = d.size, big = (t: number) => { const b = body(t); for (const i in b) { b[i].x *= k; b[i].y *= k; b[i].z *= k; } return b; };
+    this.track = filmTrack(big, f.image, f.aspect, s.clip[0].t, s.clip[s.clip.length - 1].t);
+    this.yaw = Math.atan2(-d.facing.x, -d.facing.z);
+  }
+  private get onFilm() { return this.view === 'film' && !!this.track; }
+  /** The two of them on the stage: face to face, or on the video a step to the side of the camera's line. */
+  private stand() {
+    const d = this.duel!; this.psi = this.onFilm ? this.yaw + this.beside * this.away() : 0;
+    this.toOpp.set(Math.sin(this.psi), 0, Math.cos(this.psi));
+    this.user.group.position.set(0, 0, -d.dist / 2); this.opp.group.position.copy(this.user.group.position).addScaledVector(this.toOpp, d.dist);
+    this.opp.group.rotation.y = Math.PI + this.psi; this.turn.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, -(Math.PI + this.psi));
+  }
+  /** He comes from the side that is open (+1 = the user's left, picture right in the raw video): his arm then takes
+   * the short way in, and neither it nor his back covers the face or the hand that dropped. */
+  private away() { const s = this.script!, g = s.guiltyPart, o = s.openSpot; return o.endsWith('Left') ? 1 : o.endsWith('Right') ? -1 : g === 'leftArm' ? 1 : g === 'rightArm' ? -1 : this.duel!.focus.left ? -1 : 1; }
+  /** Every counter has its own footwork: try a few angles and take the one from which his body hides least of the face and the hand that made the mistake. */
+  private pickSide() {
+    const d = this.duel!, s = this.script!, f = this.film!, keep = this.t, O = this.opp, { a } = this, cam = this.fig.camera, F = focalOf(f.aspect); let best = 1e9, pick = BESIDE[1];
+    const hand = s.guiltyPart === 'leftArm' ? 15 : s.guiltyPart === 'rightArm' ? 16 : -1; this.aimOff = []; this.measuring = true;
+    const at = (n: string) => { a.copy(n === 'fistL' ? O.rig.fists[0] : n === 'fistR' ? O.rig.fists[1] : O.rig.pos(n)); O.group.localToWorld(a); a.sub(cam.position).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -this.yaw); const z = Math.max(0.25, -a.z); return { x: (a.x / z) * F, y: (a.y / z) * F, k: F / z }; };
+    for (const angle of BESIDE) {
+      this.beside = angle; this.stand(); let cost = Math.abs(angle - 0.62) * 0.25, hides = 0;
+      for (const dt of [-170, -80, 0, 90, 200]) {
+        this.t = d.focus.t + dt; this.pose(0); const p = f.image(this.t), n = p[0], ear = p[7], ear2 = p[8], head = Math.max(0.03, Math.abs(ear.x - ear2.x) * f.aspect * 0.6);
+        const see = [{ x: (n.x - 0.5) * f.aspect, y: 0.5 - n.y, r: head, w: 1 }]; if (hand > 0 && p[hand].v > 0.35) see.push({ x: (p[hand].x - 0.5) * f.aspect, y: 0.5 - p[hand].y, r: head * 0.8, w: 0.8 });
+        const L = d.focus.left, parts: [string, string, number][] = [['Head', 'Head', 0.13], ['Neck', 'Hips', 0.19], ['LeftArm', 'RightArm', 0.1], ['LeftArm', 'LeftForeArm', 0.075], ['RightArm', 'RightForeArm', 0.075]];
+        if (!L || dt < -60) parts.push(['LeftForeArm', 'fistL', 0.07], ['fistL', 'fistL', 0.09]); if (L || dt < -60) parts.push(['RightForeArm', 'fistR', 0.07], ['fistR', 'fistR', 0.09]); // the hitting glove has to be there
+        for (const q of see) { let over = 0; for (const [m, e, r] of parts) { const u = at(m), v = at(e), dx = v.x - u.x, dy = v.y - u.y, k = THREE.MathUtils.clamp(((q.x - u.x) * dx + (q.y - u.y) * dy) / Math.max(1e-6, dx * dx + dy * dy), 0, 1); over = Math.max(over, THREE.MathUtils.clamp((lerp(u.k, v.k, k) * r + q.r - Math.hypot(q.x - u.x - dx * k, q.y - u.y - dy * k)) / (2 * q.r), 0, 1)); } hides += over * q.w; }
+        if (dt === 0) { const h = at('Head'); cost += 0.5 * Math.max(0, Math.abs(h.x) - f.aspect * 0.46); }
+      }
+      if (cost + hides < best) { best = cost + hides; this.hides = hides; pick = angle; }
+    }
+    this.beside = pick; this.measuring = false; this.t = keep;
+  }
+  /** Film: the camera where the phone stood, and the (unseen) figure of the user moved so that its open spot is exactly where the picture shows it. */
+  private onPicture() {
+    const d = this.duel!, U = this.user, cam = this.fig.camera, c = this.track!(this.t), { a, b } = this;
+    a.set(-c.x, -c.y, c.d).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.yaw); cam.position.set(a.x, a.y + 0.89, a.z - d.dist / 2); cam.rotation.set(0, this.yaw, 0); cam.updateMatrixWorld();
+    U.group.position.set(0, 0, -d.dist / 2); U.group.updateMatrixWorld();
+    let k = d.focus; for (const x of d.contacts) if (Math.abs(x.t - this.t) < Math.abs(k.t - this.t)) k = x;
+    const q = this.inPicture(k); if (!q) return;
+    if (k.glove) a.copy(U.rig.fists[k.glove === 'l' ? 0 : 1]); else U.rig.spot(k.spot, a);
+    U.group.localToWorld(a); this.behindPicture(q, a, b);
+    b.sub(a).clampLength(0, 0.45); U.group.position.add(b); U.group.updateMatrixWorld();
+  }
+  /** The point seen at `q` in the picture, as far away as `near` is. */
+  private behindPicture(q: { x: number; y: number }, near: THREE.Vector3, out: THREE.Vector3) {
+    const cam = this.fig.camera, r = toRay(q, this.film!.aspect), deep = -out.copy(near).sub(cam.position).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -this.yaw).z;
+    return out.set(r.x * deep, r.y * deep, -deep).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.yaw).add(cam.position);
+  }
+  /** Where a blow belongs in the video's picture right now (0..1), a little smoothed. */
+  inPicture(k: Duel['contacts'][number]): P2 | null {
+    const f = this.film!, out = { x: 0, y: 0, v: 1 }; let n = 0;
+    for (const dt of [-40, 0, 40]) {
+      const p = f.image(this.t + dt); let q: P2 | null;
+      if (k.glove) { const w = p[k.glove === 'l' ? 15 : 16], e = p[k.glove === 'l' ? 13 : 14]; q = { x: w.x + (w.x - e.x) * 0.3, y: w.y + (w.y - e.y) * 0.3, v: w.v }; } else q = spotInImage(p, k.spot, f.aspect);
+      if (q) { out.x += q.x; out.y += q.y; n++; }
+    }
+    return n ? { x: out.x / n, y: out.y / n, v: 1 } : null;
+  }
+  private frameFilm(w: number, h: number) {
+    const f = this.film!, d = this.duel!, s = this.script!, at: number[] = []; for (let t = Math.min(s.defenceAtMs, s.openFromMs) - 250; t <= d.focus.t + 350; t += 90) at.push(t);
+    const side = this.away() * 1; this.crop = cropFor(f.image, at, f.aspect, w, h, { left: side < 0 ? 0.8 : 0.1, right: side > 0 ? 0.8 : 0.1 }); this.size = { w, h };
+    const cam = this.fig.camera; cam.fov = THREE.MathUtils.radToDeg(2 * Math.atan(0.5 / focalOf(f.aspect))); cam.near = 0.1; cam.aspect = f.aspect;
+    cam.setViewOffset(this.crop.w, this.crop.h, -this.crop.left, -this.crop.top, w, h); this.lastFov = -1;
+  }
+  /** Light him like the room in the video: overall brightness, colour cast and the brighter side. */
+  matchLight(video: HTMLVideoElement) {
+    if (!this.onFilm || !video.videoWidth) return;
+    try {
+      const c = document.createElement('canvas'); c.width = 16; c.height = 16; const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(video, 0, 0, 16, 16);
+      const p = x.getImageData(0, 0, 16, 16).data; let r = 0, g = 0, b = 0, l = 0, rr = 0;
+      for (let i = 0; i < 256; i++) { const y = p[i * 4] * 0.3 + p[i * 4 + 1] * 0.59 + p[i * 4 + 2] * 0.11; r += p[i * 4]; g += p[i * 4 + 1]; b += p[i * 4 + 2]; if (i % 16 < 8) l += y; else rr += y; }
+      const all = (l + rr) / 256 / 255, m = Math.max(1, (r + g + b) / 3); this.lit = { k: THREE.MathUtils.clamp(0.45 + 1.3 * all, 0.5, 1.15), tint: new THREE.Color(lerp(1, r / m, 0.5), lerp(1, g / m, 0.5), lerp(1, b / m, 0.5)), side: THREE.MathUtils.clamp((rr - l) / Math.max(1, l + rr) * 3, -1, 1) };
+    } catch { /* a video that can't be read keeps the studio light */ }
+    this.light();
+  }
+  private lit = { k: 0.8, tint: new THREE.Color(1, 1, 1), side: 0 }; private studio: { l: THREE.DirectionalLight; c: THREE.Color; i: number }[] = [];
+  private light() {
+    const L = this.fig.lights; if (!this.studio.length) L.traverse((o) => { const l = o as THREE.DirectionalLight; if (l.isDirectionalLight) this.studio.push({ l, c: l.color.clone(), i: l.intensity }); });
+    const film = this.onFilm, { k, tint } = this.lit;
+    // a room has softer light than a ring: less key and rim, more from all around
+    this.studio.forEach((s, i) => { s.l.color.copy(s.c); if (film) { s.l.color.lerp(WHITE, 0.6).multiply(tint); s.l.intensity = s.i * k * [0.62, 1.3, 0.35, 0.35][i]; } else s.l.intensity = s.i; });
+    this.fig.scene.environmentIntensity = film ? 0.75 * k : 0.42;
+  }
+
   private place() {
     if (!this.ready || !this.duel) return;
-    this.user.group.position.z = -this.duel.dist / 2; this.opp.group.position.z = this.duel.dist / 2;
-    this.calibrate();
     this.setView(this.view);
   }
   restart() {
@@ -100,12 +217,19 @@ export class DuelScene {
     this.rate = 1; this.orbit = 0;
   }
   /** Jump to a moment (ms). */
-  seek(t: number) { this.t = t; this.phase = 0; this.ended = false; this.cut = true; this.trailT.fill(-1e9); }
+  seek(t: number) { this.t = t; this.hitDone = 0; if (this.onFilm && this.sync) { this.t = Math.max(t, this.script!.clip[0].t - 150); this.sync.seek(this.t); } this.phase = 0; this.ended = false; this.cut = true; this.trailT.fill(-1e9); }
 
   setView(v: CounterView) {
     this.view = v; this.cut = true; this.orbit = this.orbitNow = 0;
     // the painted arena is behind one side of the ring: turn that side away from the camera
     const ring = this.fig.ring!.group; ring.rotation.y = v === 'side' ? this.side * Math.PI / 2 : v === 'pov' ? Math.PI : 0; ring.updateMatrix();
+    const film = this.onFilm, S = this.fig.scene; ring.visible = !film; S.background = film ? null : DARK; this.fig.renderer.setClearAlpha(film ? 0 : 1);
+    if (!film) { this.fig.camera.clearViewOffset(); this.lastFov = -1; const r = this.fig.renderer.getSize(this.v2); this.fig.camera.aspect = r.x / Math.max(1, r.y); this.fig.camera.updateProjectionMatrix(); }
+    this.light(); if (!film) { this.sync?.pause(); this.shake.x = this.shake.y = this.shake.r = this.shake.flash = 0; } else this.sync?.seek(Math.max(this.t, this.script!.clip[0].t - 150));
+    if (this.ready && this.duel) { this.user.group.visible = !film; if (film) this.pickSide(); this.stand(); this.calibrate();
+      if (film && this.duel.contacts.length) for (let i = 0; i < 2; i++) { // arm too short from this side: he stands that much closer
+        const k = this.duel.contacts[0], keep = this.t; this.t = k.t; this.measuring = true; this.pose(0); this.target(k, this.c); this.a.copy(this.opp.rig.fists[k.left ? 0 : 1]); this.opp.group.localToWorld(this.a); this.c.sub(this.a).setY(0); this.t = keep; this.measuring = false;
+        if (this.c.length() < 0.012) break; this.opp.group.position.add(this.c.clampLength(0, 0.3)); this.calibrate(); } }
     if (this.ready) { this.user.rig.showFace(v !== 'pov'); this.opp.rig.showFace(v !== 'opponent'); this.user.rig.fadeNear(v === 'side' ? 0 : v === 'pov' ? 0.3 : 0.28, v === 'side' ? 0 : v === 'pov' ? 0.07 : 0.28); this.opp.rig.fadeNear(v === 'opponent' ? 0.24 : 0, v === 'opponent' ? 0.12 : 0); }
   }
   drag(dx: number) { if (this.view === 'side') this.orbit = THREE.MathUtils.clamp(this.orbit - dx * 0.008, -1.15, 1.15); }
@@ -130,6 +254,7 @@ export class DuelScene {
     this.before = mid; this.detail = Math.max(1, this.detail * 0.8); this.fig.setDetail(this.detail);
   }
 
+  private v2 = new THREE.Vector2();
   /** One frame: real time step in ms. */
   frame(dtReal: number, speed: number, playing: boolean, draw = true) {
     const d = this.duel; if (!this.ready || !d) return;
@@ -137,13 +262,16 @@ export class DuelScene {
     let dt = 0;
     if (playing && this.t < d.t1) {
       this.rate += (this.pace(speed) - this.rate) * (1 - Math.exp(-dtReal / 60));
-      dt = dtReal * this.rate * speed;
-      this.t = Math.min(d.t1, this.t + dt);
+      const was = this.t; dt = dtReal * this.rate * speed;
+      const next = this.onFilm && this.sync ? this.sync.tick(performance.now(), dtReal, this.rate * speed, true, was) : was + dt;
+      this.t = Math.min(d.t1, next); dt = Math.max(0, this.t - was);
+      if (this.onFilm) while (this.hitDone < d.contacts.length && d.contacts[this.hitDone].t <= this.t) { const k = d.contacts[this.hitDone++]; if (this.t - k.t < 120 && !(k.safe && !k.glove)) this.onHit?.({ punch: k.punch, target: k.body ? 'body' : 'head', blocked: !!k.glove, power: k.power }); }
       while (this.phase < d.phases.length && d.phases[this.phase].t <= this.t) { const p = d.phases[this.phase++].p; this.onPhase?.(p); }
       if (this.t >= d.t1 && !this.ended) { this.ended = true; this.onEnd?.(); }
-    }
+    } else if (this.onFilm && this.sync) this.t = Math.min(d.t1, this.sync.tick(performance.now(), dtReal, this.rate * speed, false, this.t));
+    if (this.onFilm) { if (this.sync?.shown && !this.matched) { this.matched = true; this.matchLight(this.sync.video); } const r = this.fig.renderer.getSize(this.v2); if (r.x !== this.size.w || r.y !== this.size.h) this.frameFilm(r.x, r.y); }
     this.pose(Math.max(dt, playing ? dtReal * 0.15 : 0.5) / 1000);
-    this.camera(dtReal);
+    if (!this.onFilm) this.camera(dtReal);
     if (draw) { if (this.odd = !this.odd) this.fig.renderer.shadowMap.needsUpdate = true; this.fig.render(); }
   }
 
@@ -170,7 +298,7 @@ export class DuelScene {
   private target(k: Duel['contacts'][number], out: THREE.Vector3) {
     const U = this.user, g = gloveOffset(k.punch, k.glove ? 0.118 : 0.058);
     if (k.glove) out.copy(U.rig.fists[k.glove === 'l' ? 0 : 1]); else U.rig.spot(k.spot, out);
-    out.x += g.x + k.miss.x; out.y -= g.y + k.miss.y; out.z -= g.z + k.miss.z;
+    this.own.set(g.x + k.miss.x, -g.y - k.miss.y, -g.z - k.miss.z).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.psi); out.add(this.own);
     return U.group.localToWorld(out);
   }
 
@@ -183,6 +311,7 @@ export class DuelScene {
     const hurt = d.contacts.reduce((m, k) => Math.max(m, k.safe ? 0.2 : k.power * ease(k.t - 10, k.t + 40, t) * (1 - ease(k.t + 250, k.t + 700, t))), 0);
     U.rig.effort = Math.max(hurt, 0.45 * ease(s.defenceAtMs - 260, s.defenceAtMs - 60, t) * (1 - ease(s.defenceAtMs + 60, s.defenceAtMs + 300, t)));
     if (this.view === 'pov') this.clearView(U, O, dt); else U.rig.apply(U.pts, U.hands, dt);
+    if (this.onFilm) this.onPicture();
     // --- the opponent: eyes on the chest, then on the opening, before the hand goes
     this.fill(O, d.opponent(t));
     const open = ease(Math.min(s.openFromMs, d.timing.startMs - 120), Math.min(s.openFromMs, d.timing.startMs - 120) + 90, t) * (1 - ease(d.focus.t + 500, d.focus.t + 800, t));
@@ -190,24 +319,26 @@ export class DuelScene {
     O.rig.gaze.copy(a); O.rig.effort = d.effort(t); O.rig.exertion = 0.35 + 0.3 * d.effort(t);
     for (const k of d.contacts) {
       const h = O.hands[k.left ? 0 : 1], o = this.aimOff[d.contacts.indexOf(k)]; if (o) h.shift!.addScaledVector(o, d.spread(t, k));
-      const w = this.measuring ? 0 : d.pull(t, k); if (w <= 0) continue;
+      const w = this.measuring ? 0 : this.onFilm && !k.body ? Math.max(d.pull(t, k), ease(k.t - 4, k.t + 10, t) * (1 - ease(k.t + 24, k.t + 210, t))) : d.pull(t, k); // the head in a video doesn't give way: the glove stays on it a moment longer, not through it
+      if (w <= 0) continue;
       O.group.worldToLocal(this.target(k, c));
       if (w > (h.pull ?? 0)) { h.reach!.copy(c); h.pull = w; }
     }
     const gp = d.guardPull(t);
-    if (gp > 0) { const h = O.hands[d.guardLeft ? 0 : 1]; a.copy(U.rig.fists[d.userPunchLeft ? 0 : 1]); a.z += 0.12; U.group.localToWorld(a); O.group.worldToLocal(a); h.reach!.copy(a); h.pull = gp * 0.9; }
+    if (gp > 0) { const h = O.hands[d.guardLeft ? 0 : 1]; a.copy(U.rig.fists[d.userPunchLeft ? 0 : 1]); a.addScaledVector(this.toOpp, 0.12); U.group.localToWorld(a); O.group.worldToLocal(a); h.reach!.copy(a); h.pull = gp * 0.9; }
     if (this.view === 'opponent') this.clearView(O, U, dt); else O.rig.apply(O.pts, O.hands, dt);
     if (!this.measuring) for (const k of d.contacts) {
       if (k.body || t < k.t || t > k.t + 260) continue;
       const h = O.hands[k.left ? 0 : 1], i = d.contacts.indexOf(k), r0 = this.ring[i];
       U.rig.spot('chinFront', c); b.copy(U.rig.pos('Head')); c.lerp(b, 0.62); U.group.localToWorld(c); // the middle of the head
       a.copy(O.rig.fists[k.left ? 0 : 1]); O.group.localToWorld(a); b.copy(a).sub(c); const far = b.length(), miss = r0 - far; if (miss <= 0.001) continue;
-      b.z += 0.6 * far; b.normalize().multiplyScalar(miss * (1 - ease(k.t + 190, k.t + 260, t))); b.applyQuaternion(this.turn); // out and towards him
+      b.addScaledVector(this.toOpp, 0.6 * far).normalize().multiplyScalar(miss * (1 - ease(k.t + 190, k.t + 260, t))); b.applyQuaternion(this.turn); // out and towards him
       h.shift!.add(b); O.rig.apply(O.pts, O.hands, 0);
     }
     this.shadows(U); this.shadows(O);
     const k0 = d.focus; // measured on the solved hands, not assumed
     { this.target(k0, c); a.copy(O.rig.fists[k0.left ? 0 : 1]); O.group.localToWorld(a); this.gap = a.distanceTo(c); }
+    if (this.onFilm) this.filmEffects(); else this.mark.visible = this.burst.visible = this.shade.visible = false;
     this.effects();
   }
 
@@ -230,6 +361,27 @@ export class DuelScene {
     const k = this.duel!.contacts[0]; if (!k?.glove || (k.glove === 'l' ? 0 : 1) !== i) return 1; return 1 - 0.45 * ease(k.t - 260, k.t - 90, this.t) * (1 - ease(k.t + 150, k.t + 400, this.t));
   }
 
+  /** On the video nothing of the user may change, so everything else has to tell of the hit. */
+  private filmEffects() {
+    const d = this.duel!, s = this.script!, t = this.t, { a, b, c } = this, U = this.user, k0 = d.focus, mat = (x: THREE.Sprite) => x.material as THREE.SpriteMaterial;
+    // the hand (or head) that made the opening
+    const on = ease(s.openFromMs - 60, s.openFromMs + 120, t) * (1 - ease(k0.t + 260, k0.t + 700, t)), p = this.film!.image(t), i = s.guiltyPart === 'leftArm' ? 15 : s.guiltyPart === 'rightArm' ? 16 : s.guiltyPart === 'head' ? 0 : -1;
+    this.mark.visible = i >= 0 && on > 0.01 && p[i].v > 0.35;
+    if (this.mark.visible) { a.copy(U.rig.pos(i === 15 ? 'LeftHand' : i === 16 ? 'RightHand' : 'Head')); U.group.localToWorld(a); this.behindPicture(p[i], a, b); this.mark.position.copy(b); this.mark.scale.setScalar(0.3 + 0.03 * Math.sin(this.clock / 120)); mat(this.mark).opacity = 0.6 * on; }
+    // the glove's shadow on him
+    let hit = k0; for (const k of d.contacts) if (Math.abs(k.t - t) < Math.abs(hit.t - t)) hit = k;
+    this.target(hit, c); a.copy(this.opp.rig.fists[hit.left ? 0 : 1]); this.opp.group.localToWorld(a); const near = d.contacts.length ? 1 - ease(0.04, 0.42, a.distanceTo(c)) : 0;
+    this.shade.visible = near > 0.01; if (near > 0.01) { this.shade.position.copy(c).lerp(a, 0.25).addScaledVector(this.toOpp, -0.07); this.shade.position.y -= 0.025; this.shade.scale.setScalar(0.42 - 0.16 * near); mat(this.shade).opacity = 0.5 * near; }
+    // ring, shake and one short flash
+    const q = this.shake; q.x = q.y = q.r = q.flash = 0; this.burst.visible = false;
+    for (const k of d.contacts) {
+      const e = (t - k.t) / 1000; if (e < 0 || e > 0.6 || (k.safe && !k.glove)) continue;
+      const w = k.glove ? 0.35 : k.power, dir = k.punch === 'leadHook' ? 1 : k.punch === 'rearHook' ? -1 : 0, j = this.calm ? 0 : w * Math.exp(-e * 9);
+      q.x += j * (dir ? dir * 9 : 3) * Math.cos(e * 50); q.y += j * (dir ? 2 : -7) * Math.cos(e * 57); q.r += j * 0.012 * (dir || 0.4) * Math.cos(e * 44); q.flash = Math.max(q.flash, this.calm || k.glove ? 0 : 0.3 * w * Math.exp(-e * 26));
+      if (e < 0.2) { const u = e / 0.2; this.target(k, c); this.burst.visible = true; this.burst.position.copy(c); this.burst.scale.setScalar((0.1 + 0.34 * (1 - (1 - u) ** 2)) * (k.glove ? 0.7 : 1)); mat(this.burst).opacity = 0.85 * w * (1 - u); }
+    }
+  }
+
   private effects() {
     const d = this.duel!, s = this.script!, t = this.t, { a, b } = this, U = this.user, k0 = d.focus;
     const on = ease(s.openFromMs - 60, s.openFromMs + 120, t) * (1 - ease(k0.t + 260, k0.t + 700, t)), bad = !k0.safe || !d.timing.inWindow, none = !d.contacts.length;
@@ -247,7 +399,7 @@ export class DuelScene {
     a.copy(this.opp.rig.fists[act.left ? 0 : 1]); this.opp.group.localToWorld(a);
     if (t - this.trailT[0] > 5 || t < this.trailT[0]) { for (let i = TRAIL - 1; i > 0; i--) { this.trailAt[i].copy(this.trailAt[i - 1]); this.trailT[i] = this.trailT[i - 1]; } this.trailT[0] = t; }
     this.trailAt[0].copy(a);
-    const vis = ease(act.t - 190, act.t - 90, t) * (1 - ease(act.t + 10, act.t + 130, t)); this.trail.visible = !none && vis > 0.01 && this.view === 'side';
+    const vis = ease(act.t - 190, act.t - 90, t) * (1 - ease(act.t + 10, act.t + 130, t)); this.trail.visible = !none && vis > 0.01 && (this.view === 'side' || this.onFilm);
     if (this.trail.visible) {
       const pos = this.trail.geometry.attributes.position as THREE.BufferAttribute, col = this.trail.geometry.attributes.color as THREE.BufferAttribute;
       for (let i = 0; i < TRAIL; i++) {
@@ -303,7 +455,7 @@ export class DuelScene {
   }
 
   dispose() {
-    this.dead = true;
+    this.dead = true; this.sync?.dispose();
     if (this.user) { this.user.rig.dispose(); this.opp.rig.dispose(); }
     for (const o of this.owned) o.dispose();
     this.fig.dispose();

@@ -101,7 +101,7 @@ export class Figure3D {
   private disposed = false;
 
   constructor(public canvas: HTMLCanvasElement, opts: FigureOpts = {}) {
-    const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: !opts.ring, powerPreference: 'default' });
+    const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: !opts.ring || !!opts.empty, powerPreference: 'default' });
     r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.shadowMap.enabled = true;

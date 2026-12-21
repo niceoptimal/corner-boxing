@@ -38,7 +38,19 @@ export interface CounterScript {
 }
 
 export type CounterPhase = 'punch' | 'defence' | 'opening' | 'counter' | 'freeze';
-export type CounterView = 'side' | 'pov' | 'opponent';
+/** 'film': the opponent on the user's own video (needs `film`) */
+export type CounterView = 'side' | 'pov' | 'opponent' | 'film';
+
+/** The user's recorded video of the moment. */
+export interface CounterFilm {
+  url: string;
+  /** where the script's clip starts in the video (ms) */
+  startMs: number;
+  /** picture width / height */
+  aspect: number;
+  /** where the body is in the unmirrored picture, 0..1, at a script time */
+  image: (t: number) => Record<number, { x: number; y: number; v: number }>;
+}
 
 /** What a real boxer could do with this opening (CounterReplay's optional `onTiming`). */
 export interface CounterTiming {
@@ -58,7 +70,13 @@ export interface CounterReplayProps {
   mode: 'mistake' | 'fixed';
   speed: 0.25 | 0.5 | 1;
   playing: boolean;
-  view: 'side' | 'pov' | 'opponent';
+  view: CounterView;
+  /** additive: allows the view 'film' */
+  film?: CounterFilm | null;
+  /** additive: the video can't be played, show another view */
+  onFilmError?: () => void;
+  /** additive: a blow lands (film view: there the user's head can't react, so it needs a sound) */
+  onHit?: (h: { punch: CounterPunch; target: 'head' | 'body'; /** stopped by the guard */ blocked: boolean; power: number }) => void;
   onPhase?: (p: CounterPhase) => void;
   onEnd?: () => void;
   /** additive: told once per script whether the counter is realistic in this window */

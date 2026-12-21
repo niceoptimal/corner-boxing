@@ -110,7 +110,7 @@ function fromRow(o: Float32Array): Body {
 // ---------------------------------------------------------------- the user's figure
 const FACE = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const ARM = { l: [11, 13, 15, 17, 19, 21], r: [12, 14, 16, 18, 20, 22] };
-interface UserInfo { table: Table; punchLeft: boolean; peakMs: number; reach: number }
+interface UserInfo { /** where he faced in the recording, and how much he was scaled */ facing: { x: number; z: number }; size: number; table: Table; punchLeft: boolean; peakMs: number; reach: number }
 
 function dist3(a: Vec3, b: Vec3) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
 
@@ -217,7 +217,7 @@ function userTable(s: CounterScript, t0: number, n: number, fixed: boolean, land
   }
   T.smooth(() => 9);
   const o = idx(s.defenceAtMs) * 99 + (punchLeft ? 15 : 16) * 3;
-  return { table: T, punchLeft, peakMs, reach: Math.max(0.3, -T.data[o + 2]) + 0.1 };
+  return { facing: { x: fx, z: fz }, size, table: T, punchLeft, peakMs, reach: Math.max(0.3, -T.data[o + 2]) + 0.1 };
 }
 
 /** The same exchange without the mistake. */
@@ -318,6 +318,8 @@ export interface Duel {
   pull(t: number, c: Contact): number;
   /** the opponent's hand meeting the user's punch (parry, catch, block): weight and which hand */
   guardPull(t: number): number; guardLeft: boolean; userPunchLeft: boolean;
+  /** the user's direction in the recording (landmark axes) and the scale from the recording to this scene */
+  facing: { x: number; z: number }; size: number;
   /** 0..1 strain on the opponent's face */
   effort(t: number): number;
 }
@@ -522,7 +524,7 @@ export function planDuel(s: CounterScript, mode: 'mistake' | 'fixed'): Duel {
 
   const phases: Duel['phases'] = [{ p: 'punch' as const, t: t0 }, { p: 'defence' as const, t: dA }, { p: 'opening' as const, t: Math.max(s.openFromMs, dA + 1) }, { p: 'counter' as const, t: timing.startMs }, { p: 'freeze' as const, t: land }].sort((a, b) => a.t - b.t);
   return {
-    t0, t1: t1 - 60, timing, dist, contacts: ghost ? [] : contacts, focus: contacts[0], phases, user, opponent, guardLeft, userPunchLeft: U.punchLeft,
+    t0, t1: t1 - 60, timing, dist, contacts: ghost ? [] : contacts, focus: contacts[0], phases, user, opponent, guardLeft, userPunchLeft: U.punchLeft, facing: U.facing, size: U.size,
     spread: (t, c) => bump(c.t - c.from, c.t - 20, c.t + 60, c.t + 330, t),
     pull: (t, c) => bump(c.t - 46, c.t - 3, c.t + 12, c.t + 62, t),
     guardPull: (t) => (handsOn ? bump(s.defenceAtMs - 170, s.defenceAtMs - 5, s.defenceAtMs + 25, s.defenceAtMs + 190, t) : 0),

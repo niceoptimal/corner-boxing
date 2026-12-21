@@ -123,7 +123,7 @@ function MomentView({ group: found, all, onBack, onDismiss, onGo }: { group: Gro
           {tabs.length > 1 && <Seg label="What to show" value={tab} options={tabs} onChange={setTab} />}
           {!clip ? <div className="card muted small">The movement of older mistakes is removed to save space. The analysis stays.</div>
             : !settled ? <div style={{ height }} />
-              : tab === 'punished' && story ? <CounterView key={`${m.at}p${again[m.at] ?? 0}`} story={story} mode="mistake" height={height} />
+              : tab === 'punished' && story ? <CounterView key={`${m.at}p${again[m.at] ?? 0}`} story={story} mode="mistake" height={height} film={film} clip={clip} />
                 : tab === 'fixed' && story ? <CounterView key={`${m.at}f`} story={story} mode="fixed" height={height} />
                   : tab === 'compare' && a.demo ? (
                     <div className="mr-compare">

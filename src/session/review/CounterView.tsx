@@ -5,11 +5,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { CounterStory } from '../../engine/counters';
 import { voice } from '../../lib/speech';
-import type { CounterPhase, CounterReplayProps, CounterView as View } from '../../three/counterTypes';
+import { sfx } from '../../lib/sfx';
+import type { CounterFilm, CounterPhase, CounterReplayProps, CounterView as View } from '../../three/counterTypes';
 import { Figure3D } from '../../three/figure';
 import { Seg } from '../../ui/components';
 import { lazyView } from '../../ui/lazyView';
-import { SpeedPick, grounded, type Speed } from './ClipPlayer';
+import { SpeedPick, grounded, type Film, type Speed } from './ClipPlayer';
+import type { Clip } from './clip';
 
 const scene = import.meta.glob<{ CounterReplay: React.ComponentType<CounterReplayProps> }>('../../ui/CounterReplay.tsx');
 const load = Object.values(scene)[0];
@@ -19,12 +21,21 @@ const Replay = lazyView<CounterReplayProps>(() => (load ? load().then((m) => m.C
 const ORDER: CounterPhase[] = ['punch', 'defence', 'opening', 'counter', 'freeze'];
 let muted = false;
 
-export function CounterView({ story, mode, height, onEnd }: { story: CounterStory; mode: 'mistake' | 'fixed'; height: number; onEnd?: () => void }) {
+/** Your video as the stage for the opponent. The script's clock starts somewhere inside the clip. */
+export function counterFilm(film: Film, clip: Clip, story: CounterStory): CounterFilm {
+  const zero = -(story.script.clip[0]?.t ?? 0);
+  return { url: film.url, startMs: film.startMs, aspect: clip.aspect, image: (t) => clip.image(t + zero) };
+}
+
+export function CounterView({ story, mode, height, onEnd, film = null, clip = null }: { story: CounterStory; mode: 'mistake' | 'fixed'; height: number; onEnd?: () => void; /** your video of this moment: only the mistake was filmed, never the fixed version */ film?: Film | null; clip?: Clip | null }) {
   const [phase, setPhase] = useState<CounterPhase | null>(null);
   const [playing, setPlaying] = useState(true);
   const [ended, setEnded] = useState(false);
   const [speed, setSpeed] = useState<Speed>(0.5);
-  const [view, setView] = useState<View>('side');
+  const [broken, setBroken] = useState(false);
+  const stage = useMemo(() => (film && clip && mode === 'mistake' && !broken ? counterFilm(film, clip, story) : null), [film, clip, mode, broken, story]);
+  const [picked, setView] = useState<View>('film');
+  const view: View = picked === 'film' && !stage ? 'side' : picked;
   const [quiet, setQuiet] = useState(muted);
   const [run, setRun] = useState(0);
   const lines = mode === 'fixed' ? story.fixedLines : story.lines;
@@ -53,7 +64,7 @@ export function CounterView({ story, mode, height, onEnd }: { story: CounterStor
   return (
     <div className="mr-player">
       <div className="mr-view" style={{ height }}>
-        <Replay key={run} script={mode === 'fixed' ? story.fixedScript : story.script} mode={mode} speed={speed} playing={playing} view={view} onPhase={onPhase} onEnd={end} height={height} />
+        <Replay key={run} script={mode === 'fixed' ? story.fixedScript : story.script} mode={mode} speed={speed} playing={playing} view={view} film={stage} onFilmError={() => setBroken(true)} onHit={(h) => { if (!muted) sfx.pop({ base: h.punch, target: h.target, speed: h.blocked ? 0.2 : 0.4 + 0.6 * h.power }); }} onPhase={onPhase} onEnd={end} height={height} />
         {phase && <div key={phase} className={`mr-line ${phase === 'opening' ? (mode === 'fixed' ? 'good' : 'bad') : ''}`} aria-live="polite">{lines[phase]}</div>}
       </div>
       <div className="mr-ctl">
@@ -62,7 +73,7 @@ export function CounterView({ story, mode, height, onEnd }: { story: CounterStor
         <button className="icon-btn" aria-label={quiet ? 'Voice on' : 'Voice off'} onClick={() => { muted = !quiet; setQuiet(muted); if (muted) { toSay.current = []; voice.cancel(); } }}>{quiet ? <VolumeX size={20} /> : <Volume2 size={20} />}</button>
         <SpeedPick speed={speed} onChange={setSpeed} />
       </div>
-      {hasScene && <Seg label="View" value={view} options={[{ v: 'side', l: 'Side' }, { v: 'pov', l: 'Your eyes' }, { v: 'opponent', l: 'His eyes' }]} onChange={setView} />}
+      {hasScene && <Seg label="View" value={view} options={[...(stage ? [{ v: 'film' as View, l: 'Video' }] : []), { v: 'side', l: 'Side' }, { v: 'pov', l: 'Your eyes' }, { v: 'opponent', l: 'His eyes' }]} onChange={setView} />}
       <ol className="mr-steps">{ORDER.map((p, i) => <li key={p} className={i === at ? 'on' : i < at ? 'past' : ''}>{lines[p]}</li>)}</ol>
     </div>
   );
