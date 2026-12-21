@@ -62,8 +62,13 @@ interface Live {
   /** when the hand was first home again (0 = not yet) */
   homeAt: number;
 }
+/** Where this person holds this hand when nothing is going on (side view: + = outside, y down). */
+export interface Rest { x: number; y: number; ex: number; ey: number; guard: number; n: number;
+  /** how far they stand turned away from the camera, degrees (0 = chest to the camera, 90 = side-on) */
+  yaw: number }
 interface ArmState {
   history: Sample[];
+  rest: Rest;
   /** strokes may only start after this (the last punch's landing) */
   notBefore: number;
   live: Live | null;
@@ -82,11 +87,11 @@ export const GATES = {
   lateMax: 5, // ...rising to at most this for people who punch fast:
   lateShare: 0.35, // this share of their own usual landing speed
   brake: 0.62, // evaluated once the speed is below this share of the stroke's top speed
-  accept: 0.6, // model probability that this is a punch
-  acceptUpper: 0.45, // ...for uppercuts, the rarest and shortest: same evidence, lower prior
+  accept: 0.65, // model probability that this is a punch
+  acceptUpper: 0.5, // ...for uppercuts, the rarest and shortest: same evidence, lower prior
   acceptOther: 0.9, // ...for the other hand at that same moment
   acceptCrossed: 0.45, // ...when the arm swung across so hard that the pose model got confused (`crossed`)
-  acceptSlow: 0.78, // ...and for strokes slower than this person's punches usually are (`late` below)
+  acceptSlow: 0.8, // ...and for strokes slower than this person's punches usually are (`late` below)
   acceptFinal: 0.35, // ...and when looked at again with the whole stroke known
 };
 const CROSS_MS = 70; // "the same moment" as a swing across the body
@@ -130,6 +135,11 @@ export function trajectoryFeatures(start: Sample, samples: Sample[], peak: Sampl
   ];
 }
 const N_STORED = 11;
+/** how long before the landing the fist and the elbow are looked at */
+const WAY_MS = [240, 170, 100, 45];
+const NO_REST: Rest = { x: 0.1, y: 0, ex: 0.55, ey: 0.5, guard: 0.6, n: 0, yaw: 0 };
+const REST_SPEED = 1.5; // sw/s: slower than this the hand is just being held there
+const REST_SEC = 2; // how much of such time is remembered
 
 /** Highest point of the hand in the moments before a stroke (the stroke's own start if it didn't dip). */
 function beforeDip(h: Sample[], fi: number): Sample {
@@ -150,7 +160,7 @@ const otherCrossed = (path: Sample[], peak: Sample) => path.some((x) => x.crosse
 
 /** The full description of a stroke that the model reads: the 11 stored features plus speed,
  * timing, what the other hand and the shoulders did, and the same motion seen in the image. */
-export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now: Sample, role: HandRole, pre: Sample, before: Sample[] = []): number[] {
+export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now: Sample, role: HandRole, pre: Sample, before: Sample[] = [], rest: Rest = NO_REST): number[] {
   const f = trajectoryFeatures(start, path, peak, role);
   const side = role === 'lead' ? 1 : -1;
   let top = 0, length = 0, prev = start, crossed = 0, otherTop = 0, topT = start.t;
@@ -203,6 +213,18 @@ export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now:
     late / Math.max(0.5, top), // 43
     (peak.t - topT) / 200, // 44
   );
+  // The way there. Seen from the front a cross and a hook LAND alike (elbow out, fist across, no
+  // depth), but a hook is loaded low and wide first while a straight leaves straight from the guard.
+  // Everyone's guard is somewhere else, so all of this is measured from where the hand usually rests.
+  const all = before.concat(path);
+  let wide = -9, low = -9;
+  for (const s of all) if (s.t <= peak.t && peak.t - s.t < 300) { wide = Math.max(wide, side * s.arm.x - rest.x); low = Math.max(low, s.arm.y - rest.y); }
+  for (const ms of WAY_MS) {
+    let s = peak;
+    for (const x of all) if (Math.abs(peak.t - ms - x.t) < Math.abs(peak.t - ms - s.t)) s = x;
+    f.push(side * s.arm.x - rest.x, s.arm.y - rest.y, s.arm.z, side * s.elbowRel.x - rest.ex, s.elbowRel.y - rest.ey); // 45-64: fist and elbow, four moments before
+  }
+  f.push(side * peak.arm.x - rest.x, peak.arm.y - rest.y, wide, low, start.guardDist - rest.guard, rest.y, rest.x, rest.yaw / 45); // 65-72
   for (let i = N_STORED; i < f.length; i++) f[i] = clamp(f[i], -4, 4);
   return f;
 }
@@ -324,7 +346,7 @@ export class PunchDetector {
     this.lateGate = clamp(s[s.length >> 1] * GATES.lateShare, GATES.late, GATES.lateMax);
   }
 
-  private fresh(): ArmState { return { history: [], notBefore: -Infinity, live: null, hot: null }; }
+  private fresh(): ArmState { return { history: [], rest: { ...NO_REST }, notBefore: -Infinity, live: null, hot: null }; }
 
   reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; this.pending = []; this.lastT = -Infinity; }
 
@@ -390,6 +412,14 @@ export class PunchDetector {
     let k = h.length - 1;
     while (k > 0 && s.t - h[k].t < 25) k--;
     if (k >= 0 && s.t - h[k].t < 200) s.speed = (reach(s, h[k]) / Math.max(8, s.t - h[k].t)) * 1000;
+    if (k >= 0 && s.speed < REST_SPEED && !st.live) {
+      const q = st.rest, side = role === 'lead' ? 1 : -1;
+      q.n = Math.min(REST_SEC, q.n + Math.min(0.1, (s.t - h[h.length - 1].t) / 1000));
+      const a = Math.min(1, Math.min(0.1, (s.t - h[h.length - 1].t) / 1000) / (q.n + 0.1));
+      q.x += a * (side * s.arm.x - q.x); q.y += a * (s.arm.y - q.y); q.guard += a * (s.guardDist - q.guard);
+      q.yaw += a * (Math.min(Math.abs(s.shoulderYaw), 180 - Math.abs(s.shoulderYaw)) - q.yaw);
+      q.ex += a * (side * s.elbowRel.x - q.ex); q.ey += a * (s.elbowRel.y - q.ey);
+    }
     h.push(s);
     let drop = 0;
     while (s.t - h[drop].t > HISTORY_MS) drop++;
@@ -481,7 +511,7 @@ export class PunchDetector {
     if (s.speed > top * GATES.brake && peak === s) { st.hot = { start, peak: s, reach: peakReach }; return null; } // still accelerating
     if (s.t - peak.t > PEAK_WINDOW) return turned;
     const path = h.slice(fi), pre = beforeDip(h, fi), before = h.slice(0, fi).filter((x) => start.t - x.t < 350);
-    const f = strokeFeatures(start, path, peak, s, role, pre, before);
+    const f = strokeFeatures(start, path, peak, s, role, pre, before, st.rest);
     const probs = runPunchModel(f, new Float64Array(4));
     if (!this.onStroke && justComingHome(f)) return turned;
     // Only one arm swung across just now: the other one hardly landed in the same moment.
@@ -494,7 +524,7 @@ export class PunchDetector {
 
   /** The stroke is complete: look once more with its true end point. Returns false to withdraw it. */
   private settle(role: HandRole, L: Live, ff: FrameFeatures): boolean {
-    const f = strokeFeatures(L.start, L.path, L.peak, L.peak, role, L.pre, L.before);
+    const f = strokeFeatures(L.start, L.path, L.peak, L.peak, role, L.pre, L.before, this.arms[role].rest);
     const p = runPunchModel(f, new Float64Array(4));
     if (!this.onStroke && (justComingHome(f) || Math.max(1 - p[0], 1 - L.probs[0]) < (otherCrossed(L.path, L.peak) ? GATES.acceptOther : lateSpeed(L.path, L.peak) < this.lateGate ? GATES.acceptSlow : GATES.acceptFinal))) return false;
     for (let i = 0; i < 4; i++) L.probs[i] = (L.probs[i] + p[i]) / 2;

@@ -56,6 +56,12 @@ export interface Fighter {
   sway?: number; swayHz?: number; restless?: number; telegraph?: number;
   /** how often the other hand goes wide to the ear during a punch and drifts home after it (0..1) */
   cover?: number;
+  /** 0..1: straights thrown with the elbow out / through the target and across the body; hooks swung up from below */
+  flare?: number; across?: number; load?: number;
+  /** elbows held this much wider in the guard */
+  elbows?: number;
+  /** guard held this much lower, m */
+  low?: number;
   /** personal habits far outside the normal styles (tests/personas.ts) */
   quirk?: Quirk;
 }
@@ -76,6 +82,8 @@ export interface Camera {
   turnRate?: number;
   /** share of punches across the body that drag the other hand's landmarks along for a few frames */
   dragRate?: number;
+  /** 0..1: how much depth the tracker loses on an arm that points at the lens (the fist hides the arm) */
+  collapse?: number;
 }
 /** What a real round showed the first version of this simulator was missing (hands that never rest,
  * wind-ups, almost no depth, bodies that "turn round"). Off by default (calm, tidy fighters); tests and
@@ -89,8 +97,8 @@ export function randomFighter(r: Rng): Fighter {
     hs: 0.185 * size * range(r, 0.9, 1.1), U: 0.285 * size * range(r, 0.93, 1.07), F: 0.255 * size * range(r, 0.93, 1.07),
     torso: 0.5 * size * range(r, 0.94, 1.06), leg: 0.86 * size,
     blade: SIM.human ? range(r, 0, 45) : range(r, 8, 45), guard: pick(r, ['high', 'standard', 'standard', 'standard', 'long', 'lowLead', 'wide'] as const),
-    speed: range(r, 0.7, 1.35), bounce: range(r, 0, SIM.human ? 0.05 : 0.03), bounceHz: range(r, 1.4, 2.6), fidget: range(r, 0.005, SIM.human ? 0.04 : 0.025),
-    ...(SIM.human ? { sway: range(r, 0.02, 0.14), swayHz: range(r, 0.3, 0.9), restless: r(), telegraph: r() * 0.8, cover: r() * 0.8 } : {}),
+    speed: SIM.human ? range(r, 0.75, 1.9) : range(r, 0.7, 1.35), bounce: range(r, 0, SIM.human ? 0.05 : 0.03), bounceHz: range(r, 1.4, 2.6), fidget: range(r, 0.005, SIM.human ? 0.04 : 0.025),
+    ...(SIM.human ? { sway: range(r, 0.02, 0.14), swayHz: range(r, 0.3, 0.9), restless: r(), telegraph: r() * 0.8, cover: r() * 0.8, flare: r(), across: r(), load: 0.3 + 0.7 * r(), low: range(r, 0, 0.26), elbows: range(r, 0, 0.9) } : {}),
   };
 }
 export function randomCamera(r: Rng): Camera {
@@ -98,7 +106,7 @@ export function randomCamera(r: Rng): Camera {
     dist: range(r, 1.7, 3.2), height: range(r, 0.5, 1.6), yaw: range(r, -30, 30), fps: pick(r, [12, 18, 24, 30, 30, 30, 45, 60]),
     jitter: range(r, 0.02, 0.3), noise: range(r, 0.4, 1.4), lagMs: range(r, 4, 30), depth: range(r, 0.85, 1), armDepth: SIM.human ? range(r, 0.12, 1) : range(r, 0.55, 1),
     dropRate: r() < 0.4 ? range(r, 0, 0.03) : 0, failRate: r() < 0.5 ? range(r, 0, 0.5) : 0, aspect: pick(r, [0.75, 0.5625, 1.333, 1.778]),
-    ...(SIM.human ? { turnRate: r() < 0.65 ? range(r, 0.1, 0.8) : 0, dragRate: r() < 0.75 ? range(r, 0.1, 0.8) : 0 } : {}),
+    ...(SIM.human ? { turnRate: r() < 0.65 ? range(r, 0.1, 0.8) : 0, dragRate: r() < 0.75 ? range(r, 0.1, 0.8) : 0, collapse: Math.min(1, range(r, 0, 2.2)) } : {}),
   };
 }
 
@@ -142,15 +150,19 @@ export class Scene {
     const [l, rr] = g[f.guard];
     const fwd = Math.sin(f.blade * rad) * f.hs; // the lead shoulder, and its hand, sit further forward
     this.guardPos = { lead: add(add(l, V(0, 0, -0.03 - 0.85 * fwd)), V(j(0.02), j(0.03), j(0.03))), rear: add(rr, V(j(0.02), j(0.03), j(0.02))) };
+    if (f.low) for (const h of ['lead', 'rear'] as Hand[]) this.guardPos[h] = add(this.guardPos[h], V(0, f.low, 0));
     if (f.quirk?.handsLow) for (const h of ['lead', 'rear'] as Hand[]) this.guardPos[h] = add(this.guardPos[h], V(0, f.quirk.handsLow, 0));
   }
+
+  /** where the elbows point when nothing else is asked of them */
+  private down(s: number) { return V((DOWN.x + (this.f.elbows ?? 0)) * s, DOWN.y, DOWN.z); }
 
   private wrist(h: Hand, t: number): { p: Vec3; pole: Vec3 } {
     const ms = this.moves[h];
     let i = ms.length - 1;
     while (i >= 0 && ms[i].t0 > t) i--;
     const sgn = h === 'lead' ? 1 : -1;
-    if (i < 0) return { p: this.guardPos[h], pole: V(DOWN.x * sgn, DOWN.y, DOWN.z) };
+    if (i < 0) return { p: this.guardPos[h], pole: this.down(sgn) };
     const m = ms[i];
     const u = Math.min(1, (t - m.t0) / (m.t1 - m.t0));
     const s = smooth(Math.pow(u, m.ease));
@@ -162,7 +174,7 @@ export class Scene {
   /** Move a hand (upper-frame target). Starts from wherever the hand is at t0. */
   move(h: Hand, t0: number, ms: number, to: Vec3, o: { via?: Vec3 | null; pole?: Vec3; ease?: number } = {}) {
     const at = this.wrist(h, t0), sgn = h === 'lead' ? 1 : -1;
-    this.moves[h].push({ t0, t1: t0 + ms, from: at.p, via: o.via ?? null, to, pole0: at.pole, pole: o.pole ?? V(DOWN.x * sgn, DOWN.y, DOWN.z), ease: o.ease ?? 1 });
+    this.moves[h].push({ t0, t1: t0 + ms, from: at.p, via: o.via ?? null, to, pole0: at.pole, pole: o.pole ?? this.down(sgn), ease: o.ease ?? 1 });
   }
   home(h: Hand, t0: number, ms: number) { this.move(h, t0, ms, add(this.guardPos[h], V((this.r() - 0.5) * 0.03, (this.r() - 0.5) * 0.03, (this.r() - 0.5) * 0.03))); }
   turn(q: Turn) { this.turns.push(q); }
@@ -184,14 +196,15 @@ export class Scene {
     const chin = -0.12 * (f.torso / 0.5);
     // where that shoulder is at impact, in the upper frame
     const S = yaw(V(s * f.hs, 0, 0), -f.blade + sh);
-    let to: Vec3, via: Vec3 | null = null, pole = V(DOWN.x * s, DOWN.y, DOWN.z);
+    let to: Vec3, via: Vec3 | null = null, pole = this.down(s);
     const from = this.wrist(h, t0).p;
     if (straight) {
       const ext = style === 'short' ? range(r, 0.76, 0.88) : style === 'arm' ? range(r, 0.87, 0.98) : range(r, 0.92, 0.995);
-      const aim = V(range(r, -0.05, 0.05), chin + range(r, -0.05, 0.06) + (low ? low + 0.15 : 0), -1.2);
+      // thrown through the target, it carries on across the body
+      const aim = V(range(r, -0.05, 0.05) - s * range(r, 0, 0.55) * (f.across ?? 0), chin + range(r, -0.05, 0.06) + range(r, -0.12, 0.2) * (f.across ?? 0) + (low ? low + 0.15 : 0), -1.2);
       to = add(S, mul(unit(sub(aim, S)), A * ext));
       if (style === 'looping') { via = add(mix(from, to, 0.5), V(s * range(r, 0.08, 0.2), -0.03, 0)); pole = V(s * 1, 0.4, 0); }
-      else pole = V(s * range(r, 0.1, 0.6), 1, 0);
+      else pole = V(s * (range(r, 0.1, 0.6) + (f.flare ?? 0) * range(r, 0, 3.5)), 1, 0); // few people keep the elbow down
     } else if (hook) {
       const reachZ = style === 'short' ? range(r, 0.26, 0.34) : range(r, 0.33, 0.48);
       to = V(-s * range(r, -0.03, 0.14), chin + range(r, -0.03, 0.07) + low, -reachZ);
@@ -200,10 +213,12 @@ export class Scene {
     } else {
       const reachZ = style === 'short' ? range(r, 0.24, 0.32) : range(r, 0.3, 0.44);
       to = V(-s * range(r, -0.07, 0.06), chin + range(r, -0.05, 0.08) + low * 0.8, -reachZ);
-      via = add(mix(from, to, 0.4), V(s * range(r, 0, 0.05), range(r, 0.16, 0.42) * (style === 'short' ? 0.7 : 1), 0.03));
+      via = add(mix(from, to, 0.4), V(s * range(r, 0, 0.05), (f.load ? range(r, 0.08, 0.34) : range(r, 0.16, 0.42)) * (style === 'short' ? 0.7 : 1), 0.03));
       pole = V(s * range(r, 0.1, 0.4), 1, 0.35);
     }
     const q = f.quirk;
+    if (!straight && f.load) to = add(to, V(0, range(r, 0.02, 0.22) * f.load, 0));
+    if (hook && f.load && via && r() < 0.75) via = add(via, V(s * range(r, 0, 0.08) * f.load, range(r, 0, 0.26) * f.load, 0)); // swung up from below
     if (q) {
       if (q.reach) to = mix(from, to, q.reach);
       if (q.swing && !straight && via) via = add(via, V(s * q.swing, 0, 0));
@@ -265,9 +280,9 @@ export class Scene {
 
   /** Loading a punch: the hand draws back, drops or opens out first. Returns when the punch can go. */
   windUp(base: PunchBase, t0: number): number {
-    const { r } = this, h: Hand = handOf(base), sg = h === 'lead' ? 1 : -1, d = range(r, 70, 200), at = this.wrist(h, t0).p;
+    const { r, f } = this, h: Hand = handOf(base), sg = h === 'lead' ? 1 : -1, d = range(r, 70, 200), at = this.wrist(h, t0).p;
     const upper = base.endsWith('Uppercut'), hook = base.endsWith('Hook');
-    this.move(h, t0, d, add(at, upper ? V(sg * range(r, 0, 0.1), range(r, 0.08, 0.25), range(r, -0.06, 0.04)) : V(sg * range(r, 0.01, hook ? 0.14 : 0.06), range(r, -0.03, 0.07), range(r, 0, 0.09))), { pole: hook ? V(sg, range(r, 0, 0.7), 0.1) : undefined });
+    this.move(h, t0, d, add(at, upper ? V(sg * range(r, 0, 0.1), f.load ? range(r, 0.05, 0.19) : range(r, 0.08, 0.25), range(r, -0.06, 0.04)) : V(sg * (range(r, 0.01, hook ? 0.14 : 0.06) + (hook ? range(r, 0, 0.07) * (f.load ?? 0) : 0)), range(r, -0.03, 0.07) + (hook ? range(r, 0, 0.2) * (f.load ?? 0) : 0), range(r, 0, 0.09))), { pole: hook ? V(sg, range(r, 0, 0.7), 0.1) : undefined });
     return t0 + d;
   }
 
@@ -422,6 +437,12 @@ export class Scene {
       }
       const sn = spun.find((q) => t >= q.a && t < q.c);
       if (sn) turnRound(est, (sn.hand === 'lead') !== sp, t < sn.b ? range(r, 0.85, 1.05) : range(r, 0.2, 0.7), hipC, r);
+      if (c.collapse) for (const [s, e, w, hand] of [[11, 13, 15, [15, 17, 19, 21]], [12, 14, 16, [16, 18, 20, 22]]] as const) {
+        // an arm pointing at the lens is hidden behind its own fist: the tracker pulls it back towards the shoulder
+        const d = sub(est[w], est[s]), at = Math.max(0, Math.min(1, (-d.z / (this.f.U + this.f.F) - 0.32) / 0.4)), k = smooth(at) * c.collapse;
+        for (const i of hand) est[i] = add(est[i], V(0, 0, -d.z * 0.85 * k));
+        est[e] = add(est[e], V(0, 0, -(est[e].z - est[s].z) * 0.3 * k));
+      }
       const rho = Math.exp(-dt / 90), q = Math.sqrt(1 - rho * rho);
       const world: Landmark[] = [], image: Landmark[] = [];
       for (let i = 0; i < 33; i++) {
@@ -492,7 +513,8 @@ export function boxingRound(seed: number, ms = 20000, opts: { fighter?: Fighter;
     combo.forEach((b, i) => {
       const h = handOf(b), next = combo[i + 1], same = next && handOf(next) === h;
       at = Math.max(at, free[h]);
-      if (f.telegraph && r() < f.telegraph) at = s.windUp(b, at);
+      // hooks and uppercuts get loaded; a straight mostly leaves straight from the guard
+      if (f.telegraph && r() < (b === 'jab' || b === 'cross' ? f.telegraph * 0.35 : f.load ? 0.35 + 0.6 * f.load : f.telegraph)) at = s.windUp(b, at);
       const p = s.punch(b, at, style, r() < 0.15, same ? range(r, 0.6, 1) : 1);
       free[h] = p.home;
       at = same ? p.home : p.land + (p.home - p.land) * overlap;

@@ -1,7 +1,7 @@
 // Writes src/engine/personalRef.ts: a small built-in sample of ordinary punches, which a
 // personal update must not start misreading.
 // Source: the stroke cache written by trainPunchModel.ts (cache=...), i.e. simulated training seeds.
-// Run: node_modules/.bin/vite-node tests/tools/makePersonalRef.ts <cache.json>
+// Run: node node_modules/rolldown/bin/cli.mjs tests/tools/makePersonalRef.ts --file <tmp>.mjs --platform node && node <tmp>.mjs <cache.json>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { runPunchModel } from '../../src/engine/punchModel';
 import { rng } from '../fightSim';
