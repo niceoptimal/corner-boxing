@@ -77,5 +77,11 @@ export function sessionStories(all: Moment[], again: Record<number, number> = {}
   return out;
 }
 
+/** The examples he really punishes come first, the ones he lets go last; otherwise in the order they happened. */
+export function tellingFirst(moments: Moment[], stories: Map<Moment, CounterStory>): Moment[] {
+  const rank = (m: Moment) => { const x = stories.get(m)?.result; return x === 'clean' ? 0 : x === 'partial' ? 1 : x === 'late' ? 2 : 3; };
+  return [...moments].sort((a, b) => rank(a) - rank(b) || a.at - b.at);
+}
+
 /** Can this kind of mistake have a counter at all? */
 export const punishable = (k: MistakeKind) => k in FAULT;

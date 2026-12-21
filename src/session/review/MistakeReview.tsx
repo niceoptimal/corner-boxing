@@ -15,7 +15,7 @@ import { useScreen } from '../../ui/screen';
 import { analyse, groupMoments, spreadText, type Group } from './analyse';
 import { Clip } from './clip';
 import { ClipPlayer, type Film } from './ClipPlayer';
-import { sessionStories } from './counter';
+import { sessionStories, tellingFirst } from './counter';
 import { CounterView } from './CounterView';
 import type { Moment, WrongCall } from './moments';
 import '../session.css';
@@ -88,8 +88,11 @@ function Rounds({ g }: { g: Group }) {
 type Tab = 'you' | 'punished' | 'fixed' | 'compare';
 const heightNow = () => (innerWidth > innerHeight ? Math.max(200, innerHeight - 190) : Math.min(380, Math.round(innerHeight * 0.42)));
 
-function MomentView({ group, all, onBack, onDismiss, onGo }: { group: Group; all: Moment[]; onBack: () => void; onDismiss: (m: Moment) => Promise<boolean>; onGo: (r: Route) => void }) {
+function MomentView({ group: found, all, onBack, onDismiss, onGo }: { group: Group; all: Moment[]; onBack: () => void; onDismiss: (m: Moment) => Promise<boolean>; onGo: (r: Route) => void }) {
   const [i, setI] = useState(0);
+  // decided once, so asking for another answer doesn't shuffle them
+  const [order] = useState(() => tellingFirst(found.moments, sessionStories(all)));
+  const group = useMemo(() => ({ ...found, moments: order.filter((m) => found.moments.includes(m)) }), [found, order]);
   const [tab, setTab] = useState<Tab>('you');
   const [again, setAgain] = useState<Record<number, number>>({});
   const [height, setHeight] = useState(heightNow);

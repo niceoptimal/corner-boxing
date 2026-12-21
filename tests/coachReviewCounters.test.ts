@@ -1,11 +1,11 @@
 // The opponent who punishes mistakes: boxing logic, human timing, honest results. And the corner man.
 import { describe, expect, it } from 'vitest';
-import { counterStory, MIN_REACTION, plansFor, seedOf, styleFor, TRAVEL, type CounterInput, type Fault, type Style } from '../src/engine/counters';
+import { counterStory, type CounterStory, MIN_REACTION, plansFor, seedOf, styleFor, TRAVEL, type CounterInput, type Fault, type Style } from '../src/engine/counters';
 import { emptyMetrics, type SessionMetrics } from '../src/engine/metrics';
 import type { PunchBase, Stance } from '../src/engine/types';
 import { compare, CornerMan, times } from '../src/session/cornerMan';
-import { sessionStories } from '../src/session/review/counter';
-import type { MistakeKind, RoundCount } from '../src/session/review/moments';
+import { sessionStories, tellingFirst } from '../src/session/review/counter';
+import type { MistakeKind, Moment, RoundCount } from '../src/session/review/moments';
 import { makeMoment } from './reviewHelpers';
 
 const BASES: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
@@ -186,4 +186,13 @@ describe('corner man', () => {
     expect(c.notes.map((n) => n.block)).toEqual(['Pads', 'Shadowboxing']);
   });
   it('counts like a person', () => { expect([0, 1, 2, 3, 14].map(times)).toEqual(['zero', 'once', 'twice', 'three times', '14 times']); });
+});
+
+describe('the order of the examples', () => {
+  it('shows the ones he really punishes first', () => {
+    const m = (at: number) => ({ at }) as unknown as Moment;
+    const list = [m(1), m(2), m(3), m(4), m(5)], res = ['noticed', 'late', 'clean', 'partial', 'clean'];
+    const stories = new Map(list.map((x, i) => [x, { result: res[i] } as unknown as CounterStory]));
+    expect(tellingFirst(list, stories).map((x) => x.at)).toEqual([3, 5, 4, 2, 1]);
+  });
 });

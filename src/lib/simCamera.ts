@@ -24,7 +24,7 @@ export class SimLoop {
   private refill() {
     const kinds: PunchKind[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
     const k = kinds[this.n++ % kinds.length];
-    const seq = this.n % 7 === 0 ? headMoveSequence({ x: 0.16, y: 0.03, z: 0 }) : punchSequence(k, { seed: this.n, noise: 0.004, ...(this.sloppy && (this.n % 2 ? { backMs: 700 } : { dropOtherHand: true })) });
+    const seq = this.n % 7 === 0 ? headMoveSequence({ x: 0.16, y: 0.03, z: 0 }) : punchSequence(k, { seed: this.n, noise: 0.004, ...(this.sloppy && (this.n % 2 ? { backMs: 700 } : { dropOtherHand: true, holdMs: 250, backMs: 500 })) });
     this.queue.push(...seq, ...holdSequence(guardPose(), 600));
   }
 
