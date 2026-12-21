@@ -140,6 +140,8 @@ export class HumanRig {
   private life = { t: 0, blinkAt: 1.4, blink: 0, saccadeAt: 0, sx: 0, sy: 0 };
   /** 0..1: brows down, jaw set (while swinging or taking a hit) */
   effort = 0;
+  /** how much of it shows at rest: the pad holder looks at you with intent */
+  private calm = 0.02;
   /** how far the upper lids rest over the eyes */
   lid = 0.11;
   /** 0..1 how hard he is breathing */
@@ -152,7 +154,7 @@ export class HumanRig {
   fists: [V, V] = [new THREE.Vector3(), new THREE.Vector3()];
   readonly hasGloves = true;
   private gloveFade = { value: 0 };
-  private hot = { hotA: { value: new THREE.Vector3() }, hotB: { value: new THREE.Vector3() }, hotC: { value: new THREE.Vector3() }, hotR: { value: 0.1 }, hotCol: { value: new THREE.Color(0) }, nearFade: { value: 0 } };
+  private hot = { hotA: { value: new THREE.Vector3() }, hotB: { value: new THREE.Vector3() }, hotC: { value: new THREE.Vector3() }, hotR: { value: 0.1 }, hotCol: { value: new THREE.Color(0) }, nearFade: { value: 0 }, foreArm: { value: new THREE.Vector2(0.4, 0.6) } };
 
   /** lite: about a third of the triangles, for scenes with more than one man */
   static async create(url: string, kit: Kit = KITS.boxer, lite = false): Promise<HumanRig> {
@@ -259,7 +261,11 @@ export class HumanRig {
     // tangents in a flipped v, and normalScale.y would have to be negative.
     if (skin.map) skin.map.anisotropy = 4;
     softSkin(skin, this.hot);
-    if (rival) { this.lid = 0.26; skin.defines = { ...skin.defines, RIVAL: '' }; this.restAttribute(this.meshes.body); }
+    if (partner) this.calm = 0.2;
+    if (rival) { this.lid = 0.26; skin.defines = { ...skin.defines, RIVAL: '' }; }
+    this.restAttribute(this.meshes.body);
+    { const e = this.by.get('LeftForeArm')?.restP, h = this.by.get('LeftHand')?.restP; if (e && h) this.hot.foreArm.value.set(Math.abs(e.x), Math.abs(h.x)); }
+    this.by.get('Head')!.bone.scale.set(rival ? 1.01 : 1.05, rival ? 0.975 : 0.955, 1.02); // the scan's head is long and narrow from the front
     this.meshes.body.material = skin;
     const colors: KitColors = {
       shorts: kit.shorts, trim: kit.trim, boots: kit.boots, bootTrim: kit.trim, sole: 0xd8d2c4, lace: 0xe9e5da, glove: kit.glove ?? 0xb5121f, gloveTrim: 0xeeeae0,
@@ -312,11 +318,10 @@ export class HumanRig {
   /** Arms and gloves dissolve when they hang closer to the camera than this (m); 0 = never. */
   fadeNear(skin: number, glove: number) { this.hot.nearFade.value = skin; this.gloveFade.value = glove; }
 
-  /** Every vertex' place at rest, measured from between the eyes: hair and beard are drawn from it. */
+  /** Every vertex' place at rest, measured from between the eyes: stubble, pores, hair and beard are drawn from it. Worked out once per model. */
   private restAttribute(m: THREE.SkinnedMesh) {
     if (m.geometry.attributes.atRest) return;
-    let g = m.geometry; if (!g.drawRange || g.drawRange.count === Infinity) g = m.geometry = share(g);
-    const n = g.attributes.position.count, out = new Float32Array(n * 3), p = new THREE.Vector3();
+    const g = m.geometry, n = g.attributes.position.count, out = new Float32Array(n * 3), p = new THREE.Vector3();
     m.updateMatrixWorld(true); m.skeleton.update();
     for (let i = 0; i < n; i++) { p.fromBufferAttribute(m.geometry.attributes.position as THREE.BufferAttribute, i); m.applyBoneTransform(i, p); p.applyMatrix4(m.matrixWorld).sub(this.eyeMid0); out.set([p.x, p.y, p.z], i * 3); }
     g.setAttribute('atRest', new THREE.BufferAttribute(out, 3));
@@ -611,7 +616,7 @@ export class HumanRig {
       const inf = m.mesh.morphTargetInfluences!;
       // upper lids rest slightly lowered: wide-open eyes look startled
       if (m.blink >= 0) inf[m.blink] = clamp(Math.max(this.lid + 0.12 * eff, b), 0, 1);
-      if (m.effort >= 0) inf[m.effort] = 0.02 + 0.75 * eff;
+      if (m.effort >= 0) inf[m.effort] = this.calm + 0.75 * eff;
     }
   }
 
@@ -641,12 +646,16 @@ const NEAR = `if ( nearFade > 0.0 ) { // screen-door fade, cheaper than real tra
 function softSkin(mat: THREE.MeshStandardMaterial, hot: Record<string, THREE.IUniform>) {
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, hot);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHot;\n#ifdef RIVAL\nattribute vec3 atRest; varying vec3 vRest;\n#endif').replace('#include <project_vertex>', '#ifdef RIVAL\nvRest = atRest;\n#endif\n#include <project_vertex>\nvHot = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHot;\nattribute vec3 atRest; varying vec3 vRest;').replace('#include <project_vertex>', 'vRest = atRest;\n#include <project_vertex>\nvHot = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-varying vec3 vHot; uniform vec3 hotA, hotB, hotC, hotCol; uniform float hotR, nearFade;
+varying vec3 vHot; uniform vec3 hotA, hotB, hotC, hotCol; uniform float hotR, nearFade; uniform vec2 foreArm;
+varying vec3 vRest; float vStub = 0.0, vFace = 0.0, vPore = 0.0;
+float hash3( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
+float soft3( vec3 p ) { vec3 i = floor( p ), f = p - i; f = f * f * ( 3.0 - 2.0 * f );
+	return mix( mix( mix( hash3( i ), hash3( i + vec3( 1, 0, 0 ) ), f.x ), mix( hash3( i + vec3( 0, 1, 0 ) ), hash3( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
+		mix( mix( hash3( i + vec3( 0, 0, 1 ) ), hash3( i + vec3( 1, 0, 1 ) ), f.x ), mix( hash3( i + vec3( 0, 1, 1 ) ), hash3( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z ); }
 #ifdef RIVAL
-varying vec3 vRest;
 float vRival = 0.0;
 float grain( vec3 p ) { return fract( sin( dot( floor( p ), vec3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 ); }
 #endif
@@ -664,6 +673,27 @@ float hotSeg( vec3 a, vec3 b ) { vec3 d = b - a; return distance( vHot, a + d * 
 #include <map_fragment>
 	{ float cav = texture2D( aoMap, vAoMapUv ).r;
 	diffuseColor.rgb *= mix( vec3( 1.0 ), pow( vec3( cav ), vec3( 0.75, 1.05, 1.15 ) ), 0.62 ); }
+	{ // what keeps skin from looking like wax: uneven colour, redder nose, cheeks and ears, real lips, stubble, pores
+		vec3 r = vRest; float x = abs( r.x ), m = soft3( r * 42.0 );
+		diffuseColor.rgb *= mix( vec3( 0.90, 0.87, 0.86 ), vec3( 1.10, 1.11, 1.12 ), m );
+		vFace = smoothstep( -0.150, -0.120, r.y ) * smoothstep( -0.12, -0.09, r.z );
+		if ( vFace > 0.0 ) {
+			float warm = 1.0 - smoothstep( 0.5, 1.2, length( vec3( ( x - 0.040 ) / 0.026, ( r.y + 0.040 ) / 0.022, 0.0 ) ) );
+			warm = max( warm, 1.0 - smoothstep( 0.4, 1.2, length( vec2( x / 0.017, ( r.y + 0.038 ) / 0.016 ) ) ) ) * vFace;
+			diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 1.16, 0.95, 0.92 ), warm );
+			float lips = 1.0 - smoothstep( 0.7, 1.15, length( vec2( x / 0.027, ( r.y + 0.072 ) / 0.0125 ) ) );
+			diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 1.18, 0.88, 0.88 ), lips * vFace );
+			float fine = 1.0 - smoothstep( 0.0005, 0.0022, length( fwidth( r ) ) ); // gone before it can shimmer
+			vPore = fine > 0.0 ? ( soft3( r * 950.0 ) - 0.5 ) * fine * ( 1.0 - lips ) : 0.0;
+			#ifndef RIVAL
+			float line = mix( -0.054, -0.012, smoothstep( -0.025, -0.075, r.z ) ) - 0.010 * smoothstep( 0.02, 0.045, x ) * smoothstep( -0.06, -0.01, r.z );
+			vStub = smoothstep( 0.008, -0.012, r.y - line ) * smoothstep( -0.142, -0.112, r.y ) * smoothstep( -0.098, -0.080, r.z ) * ( 1.0 - lips );
+			vStub *= 0.75 + 0.9 * vPore + 0.3 * ( m - 0.5 );
+			diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.020, 0.017, 0.016 ), vStub * 0.5 );
+			#endif
+			diffuseColor.rgb *= 1.0 + 0.22 * vPore;
+		}
+	}
 	#ifdef RIVAL
 	{ // lighter skin, short dark hair, full beard
 		vec3 r = vRest; float x = abs( r.x ), g = grain( r * 1400.0 ) * 0.5 + grain( r * 620.0 ) * 0.5;
@@ -677,7 +707,9 @@ float hotSeg( vec3 a, vec3 b ) { vec3 d = b - a; return distance( vHot, a + d * 
 		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.016, 0.012, 0.010 ) * ( 0.6 + 0.9 * g ), vRival );
 	}
 	#endif`)
+      .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', `mapN.xy *= normalScale * ( 1.0 + 1.5 * smoothstep( foreArm.x - 0.03, foreArm.x + 0.04, abs( vRest.x ) ) ); // the forearms were carved softer than the chest`))
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+	roughnessFactor = clamp( roughnessFactor * ( 1.0 + 0.14 * vFace ) + 0.5 * vPore + 0.16 * vStub, 0.05, 1.0 );
 	#ifdef RIVAL
 	roughnessFactor = mix( roughnessFactor, 0.85, vRival );
 	#endif`);
