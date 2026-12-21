@@ -170,7 +170,7 @@ describe('combos + pad matcher', () => {
     expect(avg(9)).toBeGreaterThan(avg(2) + 1.5);
   });
   const punch = (base: PunchEvent['base'], t: number, status: 'clean' | 'flawed' = 'clean', target: 'head' | 'body' = 'head'): PunchEvent => ({
-    kind: 'punch', base, target, hand: 'lead', confidence: 0.9, tStart: t - 100, tPeak: t, tEnd: t + 150, guardReturnMs: 200,
+    kind: 'punch', base, target, hand: base === 'cross' ? 'rear' : 'lead', confidence: 0.9, tStart: t - 100, tPeak: t, tEnd: t + 150, guardReturnMs: 200,
     otherHandUp: true, shoulderTurnDeg: 20, hipTurnDeg: 10, features: [], verdict: status === 'clean' ? { status } : { status, reason: 'right hand dropped', code: 'otherHandDropped' },
   });
   const opts = { startWindowMs: 1500, gapMs: 800 };

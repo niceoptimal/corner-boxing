@@ -360,7 +360,8 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
       const c = b?.onImpact(ev);
       if (c) onCueResolved(c, now, ev);
     }
-    for (const ev of out.punches) {
+    for (const seen of out.punches) {
+      const ev = b?.read(seen) ?? seen;
       ctx.metrics.addPunch(ev);
       api.mistake(fromPunch(ev, out, api.tracker, round()));
       if (b?.onFinal(ev)) redraw(); // the chip turns red; the reason comes once, when the combo ends

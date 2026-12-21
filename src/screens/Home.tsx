@@ -2,7 +2,7 @@ import { useMemo, type CSSProperties } from 'react';
 import { Activity, ArrowRight, BookOpen, Check, ChevronRight, Dumbbell, Flag, Flame, Lock, ScanLine, Settings as SettingsIcon, HandFist, Timer, Video, type LucideIcon } from 'lucide-react';
 import { useStore, type Route } from '../app/store';
 import { useCoachData } from '../data/coachData';
-import { sameDay, streak, weekSummary } from '../data/progress';
+import { sameDay, streak, weekSummary, workoutDone } from '../data/progress';
 import { campDay, PHASE } from '../engine/fightCamp';
 import type { SessionType } from '../data/db';
 import { fmtAgo, fmtDur, plural } from '../ui/components';
@@ -29,7 +29,7 @@ export function Home() {
   const next = useMemo(() => nextLesson(d.lessons, d.placement, d.openedTracks), [d.lessons, d.placement, d.openedTracks]);
   const last = d.sessions.at(-1);
   const doneToday = d.sessions.some((s) => sameDay(s.date, now));
-  const workoutToday = d.sessions.some((s) => s.type === 'workout' && sameDay(s.date, now));
+  const workoutToday = workoutDone(d.sessions, now);
   const again = last && AGAIN[last.type] ? { route: AGAIN[last.type]!, s: last } : null;
   const camp = d.camp ? campDay(d.camp, now) : null;
   const light = camp?.phase === 'taper' || camp?.phase === 'eve';

@@ -3,11 +3,11 @@ import { Check, ChevronRight, Crosshair, Dumbbell, Flag, Footprints, Hand, Shuff
 import { useStore } from '../app/store';
 import { blockMinutes, generateWorkout, type WorkoutPlan } from '../engine/adaptive';
 import { campDay, campWorkout, PHASE } from '../engine/fightCamp';
-import { EXERCISES } from '../engine/repCounters';
 import { useCoachData } from '../data/coachData';
-import { sameDay } from '../data/progress';
+import { workoutDone } from '../data/progress';
 import { Page, Row, Seg, Toggle, plural } from '../ui/components';
 import { toast } from '../ui/sheet';
+import { describe } from '../session/blockText';
 import { Live } from './Live';
 import { WorkoutRunner } from './lazy';
 import { weakName } from './progressStats';
@@ -50,7 +50,7 @@ export function Today() {
     setSeed(sd);
     toast('New conditioning exercises');
   };
-  const done = data.sessions.some((s) => s.type === 'workout' && sameDay(s.date, Date.now()));
+  const done = workoutDone(data.sessions);
   const focus = data.weak.slice(0, 3).map((w) => weakName(w.id, w.label));
   return (
     <Page title={phase === 'night' ? 'Fight night' : 'Today’s workout'} footer={<button className="btn primary big block" onClick={() => { setRun(plan); setRunning(true); }}>{done ? 'Go again' : phase === 'night' ? 'Ring the bell' : 'Start workout'}</button>}>
@@ -93,13 +93,3 @@ export function Today() {
   );
 }
 
-const mins = (s: number) => (s % 60 ? `${s} s` : `${s / 60} min`);
-function describe(b: Block): string {
-  switch (b.kind) {
-    case 'rope': return `${b.intervals} × ${b.workSec} s skipping, ${b.restSec} s rest. No rope? Bounce on your toes.`;
-    case 'drill': return `${b.drill.criteria.replace('crosss', 'crosses')}.`;
-    case 'pads': case 'shadow': return `${b.rounds} × ${mins(b.roundSec)}, ${b.restSec} s rest`;
-    case 'conditioning': return b.items.map((i) => `${EXERCISES[i.id].name} ${i.target}${i.id === 'plank' ? ' s' : ''}`).join(' · ');
-    case 'cooldown': return b.stretches.map((s) => s.name).join(' · ');
-  }
-}

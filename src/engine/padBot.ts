@@ -9,7 +9,7 @@
 // strict where it's reliable (hand, timing, guard).
 import { punchCall, type ComboToken, type PunchToken } from './combos';
 import { HEAD_THRESHOLDS, type HeadOffset } from './headMovement';
-import type { ComboResult } from './padSession';
+import { asCalled, clearlyOther, type ComboResult } from './padSession';
 import type { FlawCode, HandRole, HeadMoveEvent, HeadMoveType, PunchBase, PunchEvent, RepVerdict } from './types';
 
 export type AttackKind = 'jab' | 'cross' | 'leadHook' | 'rearHook';
@@ -233,10 +233,8 @@ export class BotCombo {
   private land(c: MittCue, idx: number, ev: PunchEvent, follow = true): MittCue {
     const t = ev.tPeak;
     const tok = c.token;
-    const p = ev.probs?.[tok.base] ?? (ev.base === tok.base ? 1 : 0);
-    const clearlyOther = ev.base !== 'unclear' && ev.base !== tok.base && p < 0.22 && ev.confidence >= 0.6;
     const wristY = ev.features[6] ?? 0; // + = below the shoulder line
-    if (clearlyOther) {
+    if (clearlyOther(ev, tok.base)) {
       this.resolve(c, 'wrong', t, `that was ${withA(ev.base as PunchBase)}, not ${withA(tok.base)}`);
     } else if (tok.target === 'body' && wristY < 0.22) {
       this.resolve(c, 'wrong', t, 'go to the body on that one');
@@ -257,6 +255,12 @@ export class BotCombo {
     this.shifted = true;
     if (shift) for (const o of this.cues.slice(idx + 1)) { o.at += shift; if (o.kind === 'attack') o.tellAt += shift; }
     return c;
+  }
+
+  /** The punch as it should be counted: what landed on a mitt was the punch he asked for. */
+  read(ev: PunchEvent): PunchEvent {
+    const c = this.cues.find((x): x is MittCue => x.kind === 'mitt' && x.hitId !== undefined && x.hitId === ev.id);
+    return c && c.grade !== 'wrong' ? asCalled(ev, c.token.base) : ev;
   }
 
   /** Final punch event (after the hand came back): slow / no return downgrades the hit. */

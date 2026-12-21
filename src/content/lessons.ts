@@ -118,7 +118,7 @@ const BASE_TRACKS: Track[] = [
         ],
         practice: D('3-4', 8, '8 clean 3-4s'), pass: '8 clean lead-rear hook pairs.',
         sources: [c('eb', 'pp. 72, 77'), c('dinu')] },
-      { id: 'f-uppers', title: 'Uppercuts (5 & 6)', demo: ['leadUppercut', 'rearUppercut'],
+      { id: 'f-uppers', title: 'Uppercuts', demo: ['leadUppercut', 'rearUppercut'],
         explain: [
           'A close-range punch, best against an opponent rushing in with too much weight on the front leg. It also comes from outside their field of view.',
           'Shift weight onto the punching side and turn the palm to face you. With the knee slightly bent, lift the heel and drive up with the legs and hips.',

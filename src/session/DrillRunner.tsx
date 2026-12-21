@@ -67,13 +67,13 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
     if (out.guardDropped) { ctx.metrics.addGuardDrop(); api.mistake(fromGuard(out, api.tracker)); }
     watch.current ??= new FormWatch(api.tracker.opts.calib);
     api.mistake(watch.current.feed(out));
-    for (const ev of out.punches) { ctx.metrics.addPunch(ev); api.mistake(fromPunch(ev, out, api.tracker)); lastPunch.current = ev; if (ev.verdict.status === 'flawed') lastFlaw.current = ev; matcher.current?.feed(ev); }
+    for (const seen of out.punches) { const ev = matcher.current?.read(seen) ?? seen; ctx.metrics.addPunch(ev); api.mistake(fromPunch(ev, out, api.tracker)); lastPunch.current = ev; if (ev.verdict.status === 'flawed') lastFlaw.current = ev; matcher.current?.feed(ev); }
     if (out.head) matcher.current?.feed(out.head);
     const m = matcher.current;
     if (!m) {
       if (now < nextAt.current) return;
       // Nothing thrown twice in a row: wait for the person instead of nagging.
-      matcher.current = new ComboMatcher(drill.combo, now, { startWindowMs: idle.current > 1 ? 30000 : 3500, gapMs: 1400 });
+      matcher.current = new ComboMatcher(drill.combo, now, { startWindowMs: idle.current > 1 ? 30000 : 3500, gapMs: 1400, noRush: true });
       lastFlaw.current = null;
       if (drill.combo.length > 1 || tries.current === 0) coach.say(callText(drill.combo, settings.callStyle, settings.stance), tries.current ? 'normal' : 'essential');
       else coach.sfx.tick();
@@ -102,9 +102,11 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
       if (left <= 0) { finish(true); return; }
       coach.say(left === 1 ? 'One more.' : left <= 3 ? `${left} more.` : String(cleanRef.current), 'essential');
     } else if (r.verdict.status === 'unclear') {
-      showFb('Didn’t see it', 'accent');
+      const as = r.verdict.reason;
+      showFb(as ? capital(as) : 'Didn’t see it', 'accent', as ? 1800 : undefined);
       unclear.current++;
-      if (unclear.current === 1 || unclear.current % 4 === 0) coach.say(unclear.current > 1 ? 'I can’t read those. Face the phone a bit more.' : 'Didn’t catch that one.', 'essential');
+      if (as) { if (unclear.current % 2 === 1) coach.say(`That ${as} to me.`, 'essential'); }
+      else if (unclear.current === 1 || unclear.current % 4 === 0) coach.say(unclear.current > 1 ? 'I can’t read those. Face the phone a bit more.' : 'Didn’t catch that one.', 'essential');
     } else {
       coach.sfx.bad();
       const f = lastFlaw.current;

@@ -76,6 +76,10 @@ export async function deleteSession(id: number) { await db.sessions.delete(id); 
 const day = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
 /** Streak in days. Gassed sessions count like any other (never break a streak). */
+/** Today's workout counts as done after ten minutes of it (together, if you came back). Shorter was only a start. */
+export const workoutDone = (s: Pick<SessionRecord, 'type' | 'date' | 'durationSec'>[], now = Date.now()) =>
+  s.reduce((n, x) => n + (x.type === 'workout' && sameDay(x.date, now) ? x.durationSec : 0), 0) >= 600;
+
 export function streak(dates: number[], now = Date.now()): { current: number; best: number } {
   const days = [...new Set(dates.map(day))].sort((a, b) => a - b);
   let best = 0, run = 0, prev = -Infinity;

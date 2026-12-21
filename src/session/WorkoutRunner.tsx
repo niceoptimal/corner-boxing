@@ -8,6 +8,7 @@ import { MetricsCollector } from '../engine/metrics';
 import { nextFocus, type WeakPoint } from '../engine/skillModel';
 import { finishSession, hasContent, loadDifficulty } from '../data/progress';
 import type { SessionType } from '../data/db';
+import { describe } from './blockText';
 import { Coach } from './coach';
 import { finalLine } from './coachLines';
 import { StartGate } from './StartGate';
@@ -98,10 +99,12 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
     const nb = blocks[idx + 1];
     body = (
       <div className="stage" style={{ background: 'var(--bg)' }}>
-        <div className="overlay-screen solid">
+        <div className="overlay-screen solid between">
+          <div className="between-road" aria-hidden="true">{blocks.map((_, i) => <i key={i} className={i <= idx ? 'done' : i === idx + 1 ? 'on' : ''} />)}</div>
           <div className="s-lbl">Up next · {idx + 2} of {blocks.length}</div>
           <div className="s-big" style={{ color: 'var(--accent)', fontSize: 'min(16vw, 18vh)' }}>{nb.title}</div>
           <Live className="s-count" get={() => Math.max(1, Math.ceil(betweenLeft.current))} />
+          <p className="s-note">{describe(nb)}</p>
           <div className="muted">About {Math.max(1, Math.round(blockMinutes(nb)))} min{intensity < 1 ? ' · eased' : ''}</div>
           <div className="row"><button className="btn primary" onClick={startNext}>Start now</button><button className="btn" onClick={() => { betweenLeft.current += 30; }}>+30 s</button></div>
         </div>
@@ -122,13 +125,17 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   return (
     <StartGate title={title} onCancel={onExit} onStart={onStart}>
       {body}
-      <EndButton sure={confirmEnd} onTap={() => { if (confirmEnd) end(true); else setConfirmEnd(true); }} onCalm={() => setConfirmEnd(false)} />
+      <EndButton sure={confirmEnd} onTap={() => { if (confirmEnd) end(true); else setConfirmEnd(true); }} onCalm={() => setConfirmEnd(false)}
+        onSkip={!between && idx + 1 < blocks.length ? () => { setConfirmEnd(false); coach.stop(); done(); } : undefined} />
     </StartGate>
   );
 }
 
-function EndButton({ sure, onTap, onCalm }: { sure: boolean; onTap: () => void; onCalm: () => void }) {
+function EndButton({ sure, onTap, onCalm, onSkip }: { sure: boolean; onTap: () => void; onCalm: () => void; onSkip?: () => void }) {
   const calm = useRef(onCalm); calm.current = onCalm;
   useEffect(() => { if (!sure) return; const t = setTimeout(() => calm.current(), 3000); return () => clearTimeout(t); }, [sure]);
-  return <button className={`s-end ${sure ? 'btn sure' : 'icon-btn'}`} aria-label="End session" onClick={onTap}>{sure ? 'Tap again to end' : <X size={22} />}</button>;
+  return (<>
+    {sure && onSkip && <button className="s-end s-skip btn" onClick={onSkip}>Skip this part</button>}
+    <button className={`s-end ${sure ? 'btn sure' : 'icon-btn'}`} aria-label="End session" onClick={onTap}>{sure ? 'Tap again to end' : <X size={22} />}</button>
+  </>);
 }

@@ -26,7 +26,7 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
   const focus = nextFocus(metrics);
   const repN = reps.reduce((a, [, r]) => a + r.clean, 0);
   const empty = tp === 0 && repN === 0 && metrics.plankSec < 1 && metrics.head.called === 0;
-  const headline = early ? (empty ? 'Stopped early' : 'Ended early, still counts') : 'Session complete';
+  const headline = early ? (empty ? 'Stopped early' : 'Ended early, still counts') : saved ? 'Session complete' : 'That was a short one';
   const good = bestThing(metrics);
   const { settings } = useStore();
   const source = useMemo(() => ({ metrics }), [metrics]);
@@ -38,7 +38,7 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
     <div className="page">
       <div className="page-inner" style={{ paddingTop: 'calc(var(--sat) + 28px)' }}>
         <div className="summary-hero">
-          <span className="trophy">{early ? <Flag size={30} /> : <Trophy size={30} />}</span>
+          <span className="trophy">{early || !saved ? <Flag size={30} /> : <Trophy size={30} />}</span>
           <div className="eyebrow accent">{headline}</div>
           <div className="lesson-title" style={{ margin: '6px 0 12px' }}>{title}</div>
           <div className="row wrap" style={{ justifyContent: 'center', gap: 6 }}>
@@ -122,6 +122,8 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
 /** One true, specific good thing, or nothing. */
 function bestThing(m: SessionMetrics): string | null {
   const clean = overallCleanPct(m), ret = avgGuardReturn(m), tp = totalPunches(m), min = m.activeMs / 60_000;
+  // clean punches at the wrong moment aren't "sharp"
+  if (clean !== null && tp >= 30 && clean >= 0.85 && m.combos.total >= 5 && m.combos.clean / m.combos.total < 0.6) return 'Your punches themselves were clean. The timing comes next.';
   if (clean !== null && tp >= 30 && clean >= 0.85) return `${pct(clean)} of your punches were clean. That’s sharp.`;
   if (m.combos.total >= 8 && m.combos.clean / m.combos.total >= 0.75) return `${m.combos.clean} of ${m.combos.total} combos clean. Good timing.`;
   if (min >= 2 && handDrops(m) === 0 && tp >= 20) return 'Your guard never dropped. That wins rounds.';
