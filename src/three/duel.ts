@@ -302,7 +302,7 @@ export function planTiming(s: CounterScript, vary = 0): CounterTiming {
 interface Blow { punch: CounterPunch; body: boolean; land: number; left: boolean; commit: number }
 interface Step { a: number; b: number; x: number; z: number; leadFirst: boolean; w?: number }
 
-export interface Contact { t: number; left: boolean; punch: CounterPunch; body: boolean; spot: CounterScript['openSpot']; from: number; glove: 'l' | 'r' | null; power: number; miss: Vec3 }
+export interface Contact { t: number; left: boolean; punch: CounterPunch; body: boolean; spot: CounterScript['openSpot']; from: number; glove: 'l' | 'r' | null; power: number; miss: Vec3; /** stopped on a glove, or (to the body) short of the target */ safe: boolean }
 export interface Duel {
   t0: number; t1: number; timing: CounterTiming; dist: number;
   /** empty when he sees the opening and lets it go */
@@ -359,7 +359,7 @@ export function planDuel(s: CounterScript, mode: 'mistake' | 'fixed'): Duel {
   const land = blows[0].land, last = blows[blows.length - 1].land;
   const t0 = Math.min(s.defenceAtMs - 1500, (s.clip[0]?.t ?? 0) - 250) - 150 * R(), t1 = last + 1750, n = Math.ceil((t1 - t0) / DT) + 4;
   const guarded = fixed || late;
-  const U = userTable(s, t0, n, fixed, land, ghost ? [] : blows.map((b, i) => ({ punch: b.punch, twist: /Upper/.test(b.punch) ? 0 : s.openSpot.endsWith('Left') ? -1 : s.openSpot.endsWith('Right') ? 1 : 0.3 * r1(), body: b.body, power: power * (i ? 0.8 : 1), at: b.land })), R);
+  const U = userTable(s, t0, n, fixed, land, ghost ? [] : blows.map((b, i) => ({ punch: b.punch, twist: /Upper/.test(b.punch) ? 0 : s.openSpot.endsWith('Left') ? -1 : s.openSpot.endsWith('Right') ? 1 : 0.3 * r1(), body: b.body, power: guarded && b.body ? 0 : power * (i ? 0.8 : 1), at: b.land })), R);
   const ub = new Float32Array(99);
   const user = (t: number): Pose => { U.table.read(t, ub); const P: Pose = {}; for (let i = 0; i < 33; i++) P[i] = v(ub[i * 3], ub[i * 3 + 1], ub[i * 3 + 2]); return keepOff(P); };
 
@@ -432,7 +432,7 @@ export function planDuel(s: CounterScript, mode: 'mistake' | 'fixed'): Duel {
           for (let a = 0; a < 3; a++) { cur[h + a] += go * (takeAt(T, x, h + a) - cur[h + a]); cur[bh + a] += go * (takeAt(T, x, bh + a) - cur[bh + a]); cur[o + a] += w * 0.22 * q.loose * (takeAt(T, x, o + a) - cur[o + a]) * (a === 1 ? 0.6 : 1); }
           if (b.left) cur[B.liftL] += 0.035 * go; else cur[B.liftR] += 0.02 * go; cur[B.tuck] += 0.015 * w;
         } else {
-          const move = (b.punch + (b.body && !/Upper/.test(b.punch) ? 'Body' : '')) as DemoMove, back = 470 * q.back, a0 = b.land - b.commit * q.slow, a1 = b.land - b.commit * 0.66, x = t < b.land ? along(move, b.left, clamp((t - a0) / (b.land - a0), 0, 1) ** 2.2) : t < b.land + 80 ? lerp(0.9, 1, (t - b.land) / 80) : 1 + clamp((t - b.land - 80) / back, 0, 1);
+          const move = (b.punch + (b.body && !/Upper/.test(b.punch) ? 'Body' : '')) as DemoMove, back = 470 * q.back, dwell = /Hook/.test(b.punch) ? 80 : 40, a0 = b.land - b.commit * q.slow, a1 = b.land - b.commit * 0.66, x = t < b.land ? along(move, b.left, clamp((t - a0) / (b.land - a0), 0, 1) ** 2.2) : t < b.land + dwell ? lerp(0.9, 1, (t - b.land) / dwell) : 1 + clamp((t - b.land - dwell) / (back * (dwell < 80 ? 0.7 : 1)), 0, 1) ** (dwell < 80 ? 0.8 : 1);
           if (x <= 0 || x >= 2) return;
           // floor, hips, chest, and the hand whips round last
           toRow(bodyAt(move, x), seg); 
@@ -506,17 +506,17 @@ export function planDuel(s: CounterScript, mode: 'mistake' | 'fixed'): Duel {
     return `${kind}${kind === 'temple' && side === 'Front' ? 'Left' : side}` as CounterScript['openSpot'];
   };
   const contacts: Contact[] = blows.map((b) => { const spot = other(s.openSpot, b), side = spot.endsWith('Left') ? 'l' : spot.endsWith('Right') ? 'r' : s.guiltyPart === 'leftArm' ? 'l' : s.guiltyPart === 'rightArm' ? 'r' : U.punchLeft ? 'l' : 'r';
-    return { t: b.land, left: b.left, punch: b.punch, body: b.body, spot, from: b.commit * 0.8, glove: guarded && !b.body ? side : null, power, miss: v(0.012 * r1(), 0.012 * r1(), s.result === 'partial' ? -0.015 : 0) }; });
+    return { t: b.land, left: b.left, punch: b.punch, body: b.body, spot, from: b.commit * 0.8, glove: guarded && !b.body ? side : null, safe: guarded, power: guarded && b.body ? 0 : power, miss: v(0.012 * r1(), 0.012 * r1(), guarded && b.body ? -0.11 : 0) }; });
   const aim = (c: Contact): Vec3 => { const P = user(c.t), g = gloveOffset(c.punch, c.glove ? 0.12 : 0.06), w = c.glove === 'l' ? [LM.leftWrist, LM.leftIndex] : [LM.rightWrist, LM.rightIndex];
-    const p = c.glove ? v(P[w[1]].x, P[w[1]].y, P[w[1]].z) : spotOf(P, c.spot); return v(p.x + g.x + c.miss.x, p.y + g.y + c.miss.y, p.z + g.z); };
+    const p = c.glove ? v(P[w[1]].x, P[w[1]].y, P[w[1]].z) : spotOf(P, c.spot); return v(p.x + g.x + c.miss.x, p.y + g.y + c.miss.y, p.z + g.z + c.miss.z); };
   const fistOf = (P: Pose, left: boolean): Vec3 => { const w = P[left ? 15 : 16], e = P[left ? 13 : 14], l = dist3(w, e) || 1; return v(w.x + ((w.x - e.x) / l) * 0.1, w.y + ((w.y - e.y) / l) * 0.1, w.z + ((w.z - e.z) / l) * 0.1); };
   // stand so that his own punch, thrown naturally, arrives there
   let ox = 0, oz = 0, low = 0, rise = 0;
-  const spare = /Hook|Upper/.test(blows[0].punch) ? 0.02 : 0.075; // the model's arms are longer than the plan's
+  const spare = blows[0].body && !/Hook|Upper/.test(blows[0].punch) ? -0.05 : /Hook|Upper/.test(blows[0].punch) ? 0.02 : 0.075; // the model's arms are longer than the plan's
   if (ghost) oz = -0.1;
   else for (let k = 0; k < 6; k++) {
     const at = Math.round((land - t0) / DT); make(ox, oz, low, rise, at - 18, at + 19); const f = fistOf(opponent(land), contacts[0].left), a = toOther(aim(contacts[0]), dist);
-    ox = clamp(ox + a.x - f.x, -0.5, 0.5); oz = clamp(oz + a.z - f.z + spare, 0.5 - dist, 0.3); const l0 = low; low = clamp(low + (a.y - f.y) * 0.8, -0.04, 0.16); rise = clamp(rise + (a.y - f.y - (low - l0)) * 0.9, -0.24, 0.12);
+    ox = clamp(ox + a.x - f.x, -0.5, 0.5); oz = clamp(oz + a.z - f.z + spare, 0.5 - dist, 0.3); const l0 = low; low = clamp(low + (a.y - f.y) * 0.8, -0.04, blows[0].body ? 0.26 : 0.16); rise = clamp(rise + (a.y - f.y - (low - l0)) * 0.9, -0.24, 0.12);
   }
   make(ox, oz, low, rise);
 

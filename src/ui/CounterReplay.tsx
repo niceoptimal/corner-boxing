@@ -21,10 +21,11 @@ export function CounterReplay({ script, mode, speed, playing, view, onPhase, onE
     const io = new IntersectionObserver((e) => { seen = e[e.length - 1].isIntersecting; }); io.observe(el);
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      const dt = Math.min(50, now - last); last = now;
+      const gap = now - last, dt = Math.min(50, gap); last = now;
       if (s.failed) { cancelAnimationFrame(raf); setFailed(true); return; }
       if (!seen || document.hidden) return;
       if (el.clientWidth !== w || el.clientHeight !== h) { w = el.clientWidth; h = el.clientHeight; if (w && h) s.fig.resize(w, h); }
+      if (gap < 150) s.adapt(gap);
       if (w && h) s.frame(dt, live.current.speed, live.current.playing);
     };
     raf = requestAnimationFrame(tick);

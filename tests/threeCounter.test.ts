@@ -65,6 +65,9 @@ describe('counter replay', () => {
       for (let t = c.t - 60; t < c.t + 260; t += 16) expect(d3(fist(d.opponent(t), c.left), fist(d.opponent(t + 16), c.left)), `${seed} ${t - c.t}`).toBeGreaterThan(0.002); // never held still
     }
   });
+  it('a shot to the body falls short once the stance is right', () => {
+    const d = planDuel(scenario('square'), 'fixed'), c = d.contacts[0]; expect(c.safe).toBe(true); expect(c.power).toBe(0); expect(c.miss.z).toBeLessThan(-0.08);
+  });
   it('is the same attempt for the same seed and a different one for another', () => {
     const at = (seed: number) => planDuel(scenario('droppedCross', 'orthodox', { seed }), 'mistake'), a = at(3), b = at(3), c = at(4);
     expect(d3(a.opponent(100)[0], b.opponent(100)[0])).toBe(0);

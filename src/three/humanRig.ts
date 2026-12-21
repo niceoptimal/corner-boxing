@@ -37,6 +37,39 @@ function loadModel(url: string) {
   return cache.get(url)!;
 }
 
+/** A lighter triangle list over the same vertices, and an even lighter one for the shadow. Scenes with two men use it. */
+interface Lite { geometry: THREE.BufferGeometry; seen: number; shadow: number }
+const lites = new Map<string, Promise<Map<string, Lite>>>();
+function loadLite(url: string) {
+  if (!lites.has(url)) lites.set(url, (async () => {
+    const out = new Map<string, Lite>();
+    try {
+      const [model, r] = await Promise.all([loadModel(url), fetch(url.replace(/\.glb$/, '_lod.bin'))]);
+      if (!r.ok) throw new Error(String(r.status));
+      await MeshoptDecoder.ready;
+      const b = await r.arrayBuffer(), n = new DataView(b).getUint32(0, true);
+      const heads: { mesh: string; verts: number; full: number; lists: { count: number; at: number; bytes: number }[] }[] = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n)));
+      model.traverse((o) => {
+        const m = o as THREE.SkinnedMesh, h = heads.find((x) => m.isMesh && (m.name === x.mesh || m.parent?.name === x.mesh)), g = m.geometry;
+        if (!h || g.attributes.position.count !== h.verts || g.index?.count !== h.full) return; // made for another model: keep the full one
+        const idx = new Uint16Array(h.lists[0].count + h.lists[1].count);
+        h.lists.forEach((l, i) => { const t = new Uint8Array(l.count * 2); (MeshoptDecoder as unknown as { decodeIndexBuffer(t: Uint8Array, n: number, size: number, s: Uint8Array): void }).decodeIndexBuffer(t, l.count, 2, new Uint8Array(b, 4 + n + l.at, l.bytes)); idx.set(new Uint16Array(t.buffer), i ? h.lists[0].count : 0); });
+        out.set(h.mesh, { geometry: share(g, idx), seen: h.lists[0].count, shadow: h.lists[1].count });
+      });
+    } catch (e) { console.warn('light model not available, using the full one', e); lites.delete(url); }
+    return out;
+  })());
+  return lites.get(url)!;
+}
+/** Another geometry on the same vertex buffers. */
+function share(g: THREE.BufferGeometry, index?: Uint16Array): THREE.BufferGeometry {
+  const s = new THREE.BufferGeometry();
+  for (const k in g.attributes) s.setAttribute(k, g.attributes[k]);
+  Object.assign(s.morphAttributes, g.morphAttributes); s.morphTargetsRelative = g.morphTargetsRelative;
+  s.setIndex(index ? new THREE.BufferAttribute(index, 1) : g.index); s.boundingBox = g.boundingBox; s.boundingSphere = g.boundingSphere;
+  return s;
+}
+
 /** How a hand is held. Directions in three coordinates. */
 export interface HandPose {
   mitt: boolean;
@@ -121,11 +154,13 @@ export class HumanRig {
   private gloveFade = { value: 0 };
   private hot = { hotA: { value: new THREE.Vector3() }, hotB: { value: new THREE.Vector3() }, hotC: { value: new THREE.Vector3() }, hotR: { value: 0.1 }, hotCol: { value: new THREE.Color(0) }, nearFade: { value: 0 } };
 
-  static async create(url: string, kit: Kit = KITS.boxer): Promise<HumanRig> {
-    return new HumanRig(cloneSkinned(await loadModel(url)) as THREE.Group, kit);
+  /** lite: about a third of the triangles, for scenes with more than one man */
+  static async create(url: string, kit: Kit = KITS.boxer, lite = false): Promise<HumanRig> {
+    const [model, light] = await Promise.all([loadModel(url), lite ? loadLite(url) : null]);
+    return new HumanRig(cloneSkinned(model) as THREE.Group, kit, light);
   }
 
-  private constructor(model: THREE.Group, kit: Kit) {
+  private constructor(model: THREE.Group, kit: Kit, light: Map<string, Lite> | null) {
     const root = this.object;
     root.add(model);
     root.updateMatrixWorld(true);
@@ -205,6 +240,10 @@ export class HumanRig {
       if (!m) throw new Error(`mesh ${n} missing`);
       m.frustumCulled = false;
       this.meshes[n] = m;
+      const l = light?.get(n); if (!l) continue;
+      m.geometry = l.geometry;
+      m.onBeforeRender = () => l.geometry.setDrawRange(0, l.seen);
+      m.onBeforeShadow = () => l.geometry.setDrawRange(l.seen, l.shadow);
     }
     const ref = named('skin_partner');
     const partnerMap = (ref?.material as THREE.MeshStandardMaterial | undefined)?.map ?? null;
@@ -275,10 +314,12 @@ export class HumanRig {
 
   /** Every vertex' place at rest, measured from between the eyes: hair and beard are drawn from it. */
   private restAttribute(m: THREE.SkinnedMesh) {
-    const g = m.geometry.clone(), n = g.attributes.position.count, out = new Float32Array(n * 3), p = new THREE.Vector3();
+    if (m.geometry.attributes.atRest) return;
+    let g = m.geometry; if (!g.drawRange || g.drawRange.count === Infinity) g = m.geometry = share(g);
+    const n = g.attributes.position.count, out = new Float32Array(n * 3), p = new THREE.Vector3();
     m.updateMatrixWorld(true); m.skeleton.update();
     for (let i = 0; i < n; i++) { p.fromBufferAttribute(m.geometry.attributes.position as THREE.BufferAttribute, i); m.applyBoneTransform(i, p); p.applyMatrix4(m.matrixWorld).sub(this.eyeMid0); out.set([p.x, p.y, p.z], i * 3); }
-    g.setAttribute('atRest', new THREE.BufferAttribute(out, 3)); m.geometry = g;
+    g.setAttribute('atRest', new THREE.BufferAttribute(out, 3));
   }
 
   /** Light up the skin along a-b-c (rig space), e.g. the arm that made a mistake. */

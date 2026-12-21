@@ -36,7 +36,7 @@ export default defineConfig(({ command, mode, isPreview }) => ({
       },
       workbox: {
         // Precache everything, including the ~15 MB WASM and the pose models.
-        globPatterns: ['**/*.{js,css,html,png,svg,ico,webmanifest,wasm,task,glb,woff2}'],
+        globPatterns: ['**/*.{js,css,html,png,svg,ico,webmanifest,wasm,task,glb,bin,woff2}'],
         maximumFileSizeToCacheInBytes: 40 * 1024 * 1024,
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,

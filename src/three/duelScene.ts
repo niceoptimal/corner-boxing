@@ -65,7 +65,7 @@ export class DuelScene {
     const blob = own(softDisc([[0, 'rgba(0,0,0,.85)'], [0.45, 'rgba(0,0,0,.5)'], [1, 'rgba(0,0,0,0)']], 64)), bg = own(new THREE.PlaneGeometry(1, 1)); bg.rotateX(-Math.PI / 2);
     const bm = own(new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }));
     const url = `${import.meta.env.BASE_URL}models/boxer.glb`;
-    Promise.all([HumanRig.create(url, KITS.boxer), HumanRig.create(url, OPPONENT)]).then((rigs) => {
+    Promise.all([HumanRig.create(url, KITS.boxer, true), HumanRig.create(url, OPPONENT, true)]).then((rigs) => {
       if (this.dead) { rigs.forEach((r) => r.dispose()); return; }
       const [u, o] = rigs.map((rig): Fighter => {
         const group = new THREE.Group(); group.add(rig.object); f.scene.add(group);
@@ -106,7 +106,7 @@ export class DuelScene {
     this.view = v; this.cut = true; this.orbit = this.orbitNow = 0;
     // the painted arena is behind one side of the ring: turn that side away from the camera
     const ring = this.fig.ring!.group; ring.rotation.y = v === 'side' ? this.side * Math.PI / 2 : v === 'pov' ? Math.PI : 0; ring.updateMatrix();
-    if (this.ready) { this.user.rig.showFace(v !== 'pov'); this.opp.rig.showFace(v !== 'opponent'); this.user.rig.fadeNear(v === 'side' ? 0 : v === 'pov' ? 0.3 : 0.36, v === 'side' ? 0 : v === 'pov' ? 0.07 : 0.36); this.opp.rig.fadeNear(v === 'opponent' ? 0.24 : 0, v === 'opponent' ? 0.12 : 0); }
+    if (this.ready) { this.user.rig.showFace(v !== 'pov'); this.opp.rig.showFace(v !== 'opponent'); this.user.rig.fadeNear(v === 'side' ? 0 : v === 'pov' ? 0.3 : 0.28, v === 'side' ? 0 : v === 'pov' ? 0.07 : 0.28); this.opp.rig.fadeNear(v === 'opponent' ? 0.24 : 0, v === 'opponent' ? 0.12 : 0); }
   }
   drag(dx: number) { if (this.view === 'side') this.orbit = THREE.MathUtils.clamp(this.orbit - dx * 0.008, -1.15, 1.15); }
 
@@ -118,6 +118,16 @@ export class DuelScene {
     // slowest as the glove goes through, but never a still picture: at least a fifth of real speed
     const r = 1 + (slow - 1) * k, hit = ease(land - 60, land + 5, t) * (1 - ease(land + 70, land + 190, t));
     return lerp(r, speed < 0.9 ? 0.5 : 0.22, hit);
+  }
+
+  private times: number[] = []; private before = 0; private detail = Math.min(2, window.devicePixelRatio || 1); private settled = false;
+  /** Sharpness gives way when frames run long. Call once per shown frame with the real time since the last one. */
+  adapt(ms: number) {
+    if (this.settled || !this.ready || this.times.push(ms) < 40) return;
+    const mid = this.times.sort((a, b) => a - b)[20]; this.times = [];
+    if (this.before && mid > this.before * 0.93) { this.settled = true; this.detail = Math.min(2, this.detail / 0.8); this.fig.setDetail(this.detail); return; } // it wasn't the pixels (e.g. low power mode): sharp again
+    this.before = 0; if (mid < 25 || this.detail <= 1) return;
+    this.before = mid; this.detail = Math.max(1, this.detail * 0.8); this.fig.setDetail(this.detail);
   }
 
   /** One frame: real time step in ms. */
@@ -160,7 +170,7 @@ export class DuelScene {
   private target(k: Duel['contacts'][number], out: THREE.Vector3) {
     const U = this.user, g = gloveOffset(k.punch, k.glove ? 0.118 : 0.058);
     if (k.glove) out.copy(U.rig.fists[k.glove === 'l' ? 0 : 1]); else U.rig.spot(k.spot, out);
-    out.x += g.x + k.miss.x; out.y -= g.y + k.miss.y; out.z -= g.z;
+    out.x += g.x + k.miss.x; out.y -= g.y + k.miss.y; out.z -= g.z + k.miss.z;
     return U.group.localToWorld(out);
   }
 
@@ -170,7 +180,7 @@ export class DuelScene {
     // --- the user
     this.fill(U, d.user(t));
     U.rig.gaze.copy(O.rig.pos('Head')); O.group.localToWorld(U.rig.gaze); U.group.worldToLocal(U.rig.gaze);
-    const hurt = d.contacts.reduce((m, k) => Math.max(m, k.glove ? 0.2 : k.power * ease(k.t - 10, k.t + 40, t) * (1 - ease(k.t + 250, k.t + 700, t))), 0);
+    const hurt = d.contacts.reduce((m, k) => Math.max(m, k.safe ? 0.2 : k.power * ease(k.t - 10, k.t + 40, t) * (1 - ease(k.t + 250, k.t + 700, t))), 0);
     U.rig.effort = Math.max(hurt, 0.45 * ease(s.defenceAtMs - 260, s.defenceAtMs - 60, t) * (1 - ease(s.defenceAtMs + 60, s.defenceAtMs + 300, t)));
     if (this.view === 'pov') this.clearView(U, O, dt); else U.rig.apply(U.pts, U.hands, dt);
     // --- the opponent: eyes on the chest, then on the opening, before the hand goes
@@ -222,10 +232,10 @@ export class DuelScene {
 
   private effects() {
     const d = this.duel!, s = this.script!, t = this.t, { a, b } = this, U = this.user, k0 = d.focus;
-    const on = ease(s.openFromMs - 60, s.openFromMs + 120, t) * (1 - ease(k0.t + 260, k0.t + 700, t)), bad = k0.glove === null || !d.timing.inWindow, none = !d.contacts.length;
+    const on = ease(s.openFromMs - 60, s.openFromMs + 120, t) * (1 - ease(k0.t + 260, k0.t + 700, t)), bad = !k0.safe || !d.timing.inWindow, none = !d.contacts.length;
     // open spot
     U.rig.spot(k0.spot, a); U.group.localToWorld(a);
-    const fixed = k0.glove !== null && d.timing.inWindow;
+    const fixed = k0.safe && d.timing.inWindow;
     const shown = on * (1 - 0.75 * ease(k0.t - 60, k0.t, t)); this.spot.visible = on > 0.01 && !fixed && this.view !== 'pov'; this.spot.position.copy(a);
     this.spot.scale.setScalar(0.17 + 0.02 * Math.sin(this.clock / 110)); (this.spot.material as THREE.SpriteMaterial).opacity = shown * 0.75;
     // the part that made the opening
@@ -249,7 +259,7 @@ export class DuelScene {
     }
     // a puff of sweat where it lands
     let hit = k0; for (const k of d.contacts) if (t >= k.t - 4) hit = k;
-    const e = (t - hit.t + 4) / 330, live = !none && e > 0 && e < 1;
+    const e = (t - hit.t + 4) / 330, live = !none && e > 0 && e < 1 && (!hit.safe || !!hit.glove);
     this.puff.visible = live; for (const q of this.drops) q.visible = live && !hit.glove;
     if (live) {
       const soft = hit.glove ? 0.55 : 1, o = 1 - Math.pow(1 - e, 3); U.rig.spot(hit.spot, a); if (hit.glove) a.copy(U.rig.fists[hit.glove === 'l' ? 0 : 1]); U.group.localToWorld(a); b.copy(this.fig.camera.position).sub(a).normalize();
