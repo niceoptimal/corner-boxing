@@ -134,6 +134,7 @@ function MomentView({ group: found, all, onBack, onDismiss, onGo }: { group: Gro
           {tab === 'you' && clip && story && <button className="btn primary block" onClick={() => show('punished')}><Swords size={18} /> How you get punished</button>}
           {tab === 'punished' && story && (<>
             <p className="small mr-note">{story.note}</p>
+            {!film && <p className="small muted">Want to see him hit you in your own video? Turn on “Film my session” before you start.</p>}
             <div className="row two">
               <button className="btn" onClick={() => setAgain({ ...again, [m.at]: (again[m.at] ?? 0) + 1 })}>Another answer</button>
               <button className="btn primary" onClick={() => show('fixed')}>What if you’d fixed it</button>

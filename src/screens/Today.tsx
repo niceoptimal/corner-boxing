@@ -74,7 +74,7 @@ export function Today() {
         })}
       </ol>
       <div className="card">
-        <Row label="Film my sessions" hint="Video stays on this phone. Mistakes are saved either way"><Toggle label="Film my sessions" on={settings.recordDrills} onChange={(v) => updateSettings({ recordDrills: v })} /></Row>
+        <Row label="Film my sessions" hint="See your mistakes punished on your own video. It stays on this phone"><Toggle label="Film my sessions" on={settings.recordDrills} onChange={(v) => updateSettings({ recordDrills: v })} /></Row>
       </div>
       <div className="card tight note-card"><Hand size={18} className="ic" /><div><b>No need to touch the phone.</b> Step out of view for 3 seconds to pause. Worn out? Hold both hands above your head for 2 seconds and the coach gives you a break.</div></div>
     </Page>

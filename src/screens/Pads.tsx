@@ -34,7 +34,7 @@ export function Pads() {
           <Seg label="Rounds" value={r} options={[2, 3, 4, 5, 6].map((n) => ({ v: n, l: String(n) }))} onChange={setRounds} /></Row>
         <Row stack label="How punches are called" hint={settings.callStyle === 'numbers' ? '“One, two, three!”' : '“Jab, cross, lead hook!”'}>
           <Seg label="How punches are called" value={settings.callStyle} options={[{ v: 'numbers', l: 'Numbers' }, { v: 'names', l: 'Names' }]} onChange={(v) => updateSettings({ callStyle: v })} /></Row>
-        <Row label="Film my session" hint="Video stays on this phone. Mistakes are saved either way"><Toggle label="Film my session" on={record} onChange={setRecord} /></Row>
+        <Row label="Film my session" hint="See your mistakes punished on your own video. It stays on this phone"><Toggle label="Film my session" on={record} onChange={setRecord} /></Row>
       </div>
       <div className="card list"><button className="list-row" onClick={() => go({ name: 'numbers' })}><span className="icon-tile plain"><Hash size={17} /></span><span className="grow"><b>New to punch numbers?</b><span className="small muted">See what 1 to 6 mean</span></span><ChevronRight size={18} className="chev" /></button></div>
     </Page>

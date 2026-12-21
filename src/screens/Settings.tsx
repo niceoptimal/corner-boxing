@@ -116,7 +116,7 @@ export function Settings() {
 
       <h2>Video</h2>
       <div className="card">
-        <Row label="Film my sessions" hint="Not needed for the mistake review: without video it shows your movement as a 3D figure"><Toggle label="Film my sessions" on={s.recordDrills} onChange={(v) => u({ recordDrills: v })} /></Row>
+        <Row label="Film my sessions" hint="Puts the opponent into your own video in the mistake review. Without it, you’re a 3D figure"><Toggle label="Film my sessions" on={s.recordDrills} onChange={(v) => u({ recordDrills: v })} /></Row>
         <Row stack label="Room for videos" hint="About 9 MB a minute. When it’s full, the oldest go first, never the ones you marked to keep"><Seg label="Room for videos" value={VIDEO_LIMITS.find((x) => x === s.videoLimitMB) ?? 1000} options={VIDEO_LIMITS.map((v) => ({ v, l: v < 1000 ? `${v} MB` : `${v / 1000} GB` }))} onChange={(v) => u({ videoLimitMB: v })} /></Row>
         <p className="small muted" style={{ marginBottom: 0 }}>Videos stay on this phone. They’re never uploaded. Filming uses more battery, and if the phone gets too slow, tracking goes first and the filming stops.</p>
         {!!recs?.n && <Link label="Recordings" to={{ name: 'recordings' }} value={`${recs.n} · ${(recs.size / 1e6).toFixed(0)} MB`} />}

@@ -14,3 +14,11 @@ __pycache__
 
 # personal tracking recordings stay on this PC
 tests/fixtures/*.json
+
+# Personal recordings of any kind: never in the repo
+tests/fixtures/*
+!tests/fixtures/.gitkeep
+!tests/fixtures/README*
+*.mp4
+*.mov
+*.m4v
