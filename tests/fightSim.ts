@@ -486,6 +486,8 @@ const COMBOS: PunchBase[][] = [
   ['leadUppercut', 'cross', 'leadHook'], ['jab', 'cross', 'leadUppercut', 'rearHook'], ['leadHook', 'rearHook'],
   ['jab', 'jab', 'cross', 'leadHook', 'cross'], ['cross', 'leadUppercut', 'cross', 'leadHook', 'rearUppercut', 'leadHook'],
 ];
+/** Real rounds are full of these: the same hand flicked out again before it's really home. */
+const JABS: PunchBase[][] = [['jab', 'jab'], ['jab', 'jab', 'cross'], ['jab', 'jab', 'jab'], ['jab', 'jab', 'jab', 'cross'], ['jab', 'cross', 'jab', 'jab'], ['jab', 'jab', 'leadHook'], ['cross', 'cross'], ['jab']];
 const handOf = (b: PunchBase): Hand => (b === 'jab' || b === 'leadHook' || b === 'leadUppercut' ? 'lead' : 'rear');
 
 /** Footwork: steps around, turning a little (or a lot) as the round goes on. */
@@ -505,7 +507,7 @@ export function boxingRound(seed: number, ms = 20000, opts: { fighter?: Fighter;
   footwork(s, ms, r() < 0.3 ? 80 : 25, r);
   let t = 900;
   while (t < ms - 2500) {
-    const combo = pick(r, COMBOS);
+    const combo = SIM.human && r() < 0.35 ? pick(r, JABS) : pick(r, COMBOS), flick = SIM.human && r() < 0.6;
     const style: PunchStyle = pick(r, opts.styles ?? ['snappy', 'snappy', 'snappy', 'arm', 'looping', 'short', 'lazy']);
     const overlap = range(r, 0.15, 0.95); // how far the last hand is on its way home when the next goes
     const free: Record<Hand, number> = { lead: 0, rear: 0 };
@@ -515,9 +517,9 @@ export function boxingRound(seed: number, ms = 20000, opts: { fighter?: Fighter;
       at = Math.max(at, free[h]);
       // hooks and uppercuts get loaded; a straight mostly leaves straight from the guard
       if (f.telegraph && r() < (b === 'jab' || b === 'cross' ? f.telegraph * 0.35 : f.load ? 0.35 + 0.6 * f.load : f.telegraph)) at = s.windUp(b, at);
-      const p = s.punch(b, at, style, r() < 0.15, same ? range(r, 0.6, 1) : 1);
+      const p = s.punch(b, at, style, r() < 0.15, same ? (flick ? range(r, 0.3, 0.85) : range(r, 0.6, 1)) : 1);
       free[h] = p.home;
-      at = same ? p.home : p.land + (p.home - p.land) * overlap;
+      at = same ? p.home - (flick ? (p.home - p.land) * range(r, 0, 0.3) : 0) : p.land + (p.home - p.land) * overlap;
     });
     const done = Math.max(free.lead, free.rear);
     t = done + range(r, 150, 1300);

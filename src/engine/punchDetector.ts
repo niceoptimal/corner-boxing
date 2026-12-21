@@ -74,6 +74,9 @@ interface ArmState {
   live: Live | null;
   /** a stroke that was still speeding up in the last frame. At 15 fps that frame can be the landing. */
   hot: { start: Sample; peak: Sample; reach: number } | null;
+  /** this arm just swung across so fast that the pose model saw a back for a moment (`crossed`), and
+   * the likeliest punch in it that wasn't sure enough to count */
+  flip: { from: number; last: number; best: Live | null } | null;
 }
 
 export const PUNCH_LABELS: PunchBase[] = ['jab', 'cross', 'leadHook', 'rearHook', 'leadUppercut', 'rearUppercut'];
@@ -87,10 +90,14 @@ export const GATES = {
   lateMax: 5, // ...rising to at most this for people who punch fast:
   lateShare: 0.35, // this share of their own usual landing speed
   brake: 0.62, // evaluated once the speed is below this share of the stroke's top speed
-  accept: 0.65, // model probability that this is a punch
+  accept: 0.62, // model probability that this is a punch
   acceptUpper: 0.5, // ...for uppercuts, the rarest and shortest: same evidence, lower prior
   acceptOther: 0.9, // ...for the other hand at that same moment
   acceptCrossed: 0.45, // ...when the arm swung across so hard that the pose model got confused (`crossed`)
+  flip: 0.2, // ...once that confusion is over and nothing was counted: it hardly ever happens without a punch
+  flipSpeed: 11, // sw/s: the fist must really have whipped across
+  flipMs: 200, // unless it lasts: then they really turned
+  flipWait: 60, // ms after it to wait for the ordinary way
   acceptSlow: 0.8, // ...and for strokes slower than this person's punches usually are (`late` below)
   acceptFinal: 0.35, // ...and when looked at again with the whole stroke known
 };
@@ -156,6 +163,7 @@ function lateSpeed(h: Sample[], peak: Sample): number {
   return v;
 }
 
+const ownCrossed = (path: Sample[], peak: Sample) => path.some((x) => x.crossed === 1 && Math.abs(x.t - peak.t) < 2 * CROSS_MS);
 const otherCrossed = (path: Sample[], peak: Sample) => path.some((x) => x.crossed === -1 && Math.abs(x.t - peak.t) <= CROSS_MS);
 
 /** The full description of a stroke that the model reads: the 11 stored features plus speed,
@@ -346,7 +354,7 @@ export class PunchDetector {
     this.lateGate = clamp(s[s.length >> 1] * GATES.lateShare, GATES.late, GATES.lateMax);
   }
 
-  private fresh(): ArmState { return { history: [], rest: { ...NO_REST }, notBefore: -Infinity, live: null, hot: null }; }
+  private fresh(): ArmState { return { history: [], rest: { ...NO_REST }, notBefore: -Infinity, live: null, hot: null, flip: null }; }
 
   reset() { this.arms = { lead: this.fresh(), rear: this.fresh() }; this.pending = []; this.lastT = -Infinity; }
 
@@ -389,7 +397,7 @@ export class PunchDetector {
   private interrupt(role: HandRole) {
     const st = this.arms[role];
     if (st.live) this.finish(st, st.live.path[st.live.path.length - 1], null, true);
-    st.history = []; st.notBefore = -Infinity; st.hot = null;
+    st.history = []; st.notBefore = -Infinity; st.hot = null; st.flip = null;
   }
 
   private push(role: HandRole, ff: FrameFeatures): Sample | null {
@@ -429,6 +437,7 @@ export class PunchDetector {
 
   private step(role: HandRole, s: Sample, ff: FrameFeatures) {
     const st = this.arms[role];
+    if (s.crossed === 1) { st.flip ??= { from: s.t, last: s.t, best: null }; st.flip.last = s.t; }
     if (st.live) {
       const L = st.live;
       L.path.push(s);
@@ -457,6 +466,7 @@ export class PunchDetector {
       this.impacts.push(next.ev);
       return;
     }
+    if (st.flip && s.t - st.flip.last >= GATES.flipWait && this.unflip(st, s)) return;
     const L = st.live;
     if (!L || L.open) return;
     const back = s.guardDist <= this.guardThreshold(role) && reach(s, L.start) < L.peakReach * 0.7;
@@ -467,6 +477,23 @@ export class PunchDetector {
     if (s.speed < 1) { if (!L.quietSince) L.quietSince = s.t; } else L.quietSince = 0;
     const parked = L.quietSince > 0 && s.t - L.quietSince > QUIET_MS && s.t - L.peak.t > this.thresholds.guardReturnMs;
     if (parked || s.t - L.peak.t > MAX_RETURN_WAIT) this.finish(st, s, null, false);
+  }
+
+  /** The pose model has the body the right way round again. That short confusion comes from a fist
+   * whipping across, so if no punch was counted, the likeliest stroke in it was one after all. */
+  private unflip(st: ArmState, s: Sample): boolean {
+    const { from, last, best } = st.flip!;
+    st.flip = null;
+    if (!best || last - from > GATES.flipMs || best.peak.t - st.notBefore < MIN_REPEAT_MS || st.live?.open) return false;
+    if (st.live) this.finish(st, s, null, true);
+    for (const x of st.history) if (x.t > best.path[best.path.length - 1].t) best.path.push(x);
+    best.open = false;
+    for (const x of best.path) if (x.t > best.peak.t) best.low = Math.min(best.low, reach(x, best.start));
+    best.ev.id = this.nextId++;
+    st.live = best;
+    st.notBefore = best.peak.t;
+    this.impacts.push(best.ev);
+    return true;
   }
 
   /** Did a punch just land? Looks at the stroke that is ending right now. */
@@ -515,9 +542,14 @@ export class PunchDetector {
     const probs = runPunchModel(f, new Float64Array(4));
     if (!this.onStroke && justComingHome(f)) return turned;
     // Only one arm swung across just now: the other one hardly landed in the same moment.
-    const need = otherCrossed(path, peak) ? GATES.acceptOther : path.some((x) => x.crossed === 1 && Math.abs(x.t - peak.t) < 2 * CROSS_MS) ? GATES.acceptCrossed : lateSpeed(h, peak) < this.lateGate ? GATES.acceptSlow : probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept;
+    const need = otherCrossed(path, peak) ? GATES.acceptOther : ownCrossed(path, peak) ? GATES.acceptCrossed : lateSpeed(h, peak) < this.lateGate ? GATES.acceptSlow : probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept;
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
-    if (forced === false || (forced === undefined && shifted(1 - probs[0], -this.strictness) < need)) return turned;
+    if (forced === false || (forced === undefined && shifted(1 - probs[0], -this.strictness) < need)) {
+      const q = st.flip;
+      if (q && forced === undefined && 1 - probs[0] >= GATES.flip && (!q.best || probs[0] < q.best.probs[0]) && ownCrossed(path, peak) && lateSpeed(h, peak) >= GATES.flipSpeed)
+        q.best = { ev: this.describe(role, start, path, peak, f, probs, s.t, ff, 0), start, pre, before, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
+      return turned;
+    }
     const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
     return { ev, start, pre, before, path, peak, peakReach, probs, low: peakReach, open: true, quietSince: 0, homeAt: 0 };
   }

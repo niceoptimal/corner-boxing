@@ -117,8 +117,8 @@ const punch = train(X.map((x) => x.slice(0, 72)), Y, W, 4, HIDDEN, EPOCHS, L2, 0
 // count more: people throw far more of them than hooks or uppercuts.
 const TYPE_IN = [2, 4, 6, 8, 9, 18, 20, 21, 23, 24, 25, 33, 34, 35, 38, 42, ...[45, 50, 55, 60].flatMap((b) => [b, b + 1, b + 3, b + 4]), 65, 66, 67, 68, 69];
 const at = Y.map((_, i) => i).filter((i) => Y[i] > 0);
-const TX = at.map((i) => TYPE_IN.map((j) => X[i][j])), TY = at.map((i) => Y[i] - 1), TW = at.map((i) => (H[i] ? 1 : +(args.tidy ?? 2)) * (Y[i] === 1 ? +(args.straight ?? 3) : 1));
-const kinds = Array.from({ length: +(args.nets ?? 5) }, () => train(TX, TY, TW, 3, +(args.typeHidden ?? 28), +(args.typeEpochs ?? 8), 5e-4, 0.09));
+const TX = at.map((i) => TYPE_IN.map((j) => X[i][j])), TY = at.map((i) => Y[i] - 1), TW = at.map((i) => (H[i] ? 1 : +(args.tidy ?? 1)) * (Y[i] === 1 ? +(args.straight ?? 2) : 1));
+const kinds = Array.from({ length: +(args.nets ?? 5) }, () => train(TX, TY, TW, 3, +(args.typeHidden ?? 40), +(args.typeEpochs ?? 12), 5e-4, 0.09));
 
 const num = (a: ArrayLike<number>) => { const a2 = Array.from(a, (v) => +v.toPrecision(4)); const out: string[] = []; for (let i = 0; i < a2.length; i += 18) out.push('  ' + a2.slice(i, i + 18).join(',') + ','); return out.join('\n'); };
 const net = (n: Net) => `{ hidden: ${n.hidden}, mean: [\n${num(n.mean)}\n], std: [\n${num(n.std)}\n], w: [\n${num(n.w)}\n] }`;
