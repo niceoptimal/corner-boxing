@@ -1,8 +1,9 @@
 // JSON export/import of all data (videos optional: they are large). Import checks the whole file
 // first and writes it in one transaction, so a damaged file can never leave half-replaced data.
 import { dataChanged, db, type KV, type RecordingRecord, type SessionRecord } from './db';
-import { momentFromBackup, momentToBackup } from '../session/review/store';
+import { momentFromBackup, momentToBackup, sampleFromBackup, sampleToBackup } from '../session/review/store';
 import type { Moment } from '../session/review/moments';
+import type { PunchSample } from '../session/review/samples';
 import { isObj, normalizeSession, normalizeSettings } from './normalize';
 
 const CHUNK = 3 * 64 * 1024; // divisible by 3, so base64 pieces can be joined
@@ -42,7 +43,8 @@ export async function exportAll(includeVideos: boolean): Promise<Blob> {
     parts.push((firstM ? '' : ',') + JSON.stringify({ ...momentToBackup(m), session }));
     firstM = false;
   }
-  parts.push('],"recordings":[');
+  const samples = (await db.samples.toArray()).flatMap((x) => { const session = of.get(x.sessionId); return session ? [{ ...sampleToBackup(x), session }] : []; });
+  parts.push(`],"samples":${JSON.stringify(samples)},"recordings":[`);
   if (includeVideos) {
     const ids = await db.recordings.toCollection().primaryKeys();
     let first = true;
@@ -60,7 +62,7 @@ export async function exportAll(includeVideos: boolean): Promise<Blob> {
 
 const sessionKey = (s: { date: number; type: string }) => `${s.date}|${s.type}`;
 
-export interface Backup { /** mistakes, each with the session it belongs to */ moments?: { session: string; moment: Moment }[]; exportedAt: number | null; kv: KV[]; sessions: SessionRecord[]; recordings: Omit<RecordingRecord, 'id'>[]; skipped: number }
+export interface Backup { /** one typical punch of each kind per session */ samples?: { session: string; sample: PunchSample }[]; /** mistakes, each with the session it belongs to */ moments?: { session: string; moment: Moment }[]; exportedAt: number | null; kv: KV[]; sessions: SessionRecord[]; recordings: Omit<RecordingRecord, 'id'>[]; skipped: number }
 
 /** Read and check a backup. Throws an Error whose message can be shown to the user. */
 export function parseBackup(text: string): Backup {
@@ -88,6 +90,11 @@ export function parseBackup(text: string): Backup {
     const moment = momentFromBackup(r);
     if (moment && isObj(r) && typeof r.session === 'string') moments.push({ session: r.session, moment }); else skipped++;
   }
+  const samples: Backup['samples'] = [];
+  for (const r of Array.isArray(data.samples) ? data.samples : []) {
+    const sample = sampleFromBackup(r);
+    if (sample && isObj(r) && typeof r.session === 'string') samples.push({ session: r.session, sample }); else skipped++;
+  }
   const recordings: Backup['recordings'] = [];
   for (const r of Array.isArray(data.recordings) ? data.recordings : []) {
     if (!isObj(r) || !r.blob) continue; // exported without videos
@@ -102,7 +109,7 @@ export function parseBackup(text: string): Backup {
   }
   if (!kv.length && !sessions.length && !recordings.length) throw new Error('This backup is empty.');
   const at = typeof data.exportedAt === 'string' ? Date.parse(data.exportedAt) : NaN;
-  return { exportedAt: Number.isFinite(at) ? at : null, kv, sessions, recordings, moments, skipped };
+  return { exportedAt: Number.isFinite(at) ? at : null, kv, sessions, recordings, moments, samples, skipped };
 }
 
 /**
@@ -111,8 +118,8 @@ export function parseBackup(text: string): Backup {
  */
 export async function restoreBackup(b: Backup, mode: 'replace' | 'merge'): Promise<{ sessions: number; recordings: number }> {
   let ns = 0, nr = 0;
-  await db.transaction('rw', db.kv, db.sessions, db.recordings, db.moments, async () => {
-    if (mode === 'replace') { await db.moments.clear(); await db.kv.clear(); await db.sessions.clear(); await db.recordings.clear(); }
+  await db.transaction('rw', [db.kv, db.sessions, db.recordings, db.moments, db.samples], async () => {
+    if (mode === 'replace') { await db.samples.clear(); await db.moments.clear(); await db.kv.clear(); await db.sessions.clear(); await db.recordings.clear(); }
     const have = new Map((await db.kv.toArray()).map((r) => [r.key, r.value]));
     for (const r of b.kv) {
       if (!have.has(r.key)) { await db.kv.put(r); continue; }
@@ -124,6 +131,7 @@ export async function restoreBackup(b: Backup, mode: 'replace' | 'merge'): Promi
     await db.recordings.each((r) => { seenR.add(`${r.date}|${r.size}`); });
     for (const s of b.sessions) { const k = sessionKey(s); if (mode === 'merge' && seenS.has(k)) continue; seenS.add(k); added.set(k, await db.sessions.add(s)); ns++; }
     for (const x of b.moments ?? []) { const sessionId = added.get(x.session); if (sessionId !== undefined) await db.moments.add({ ...x.moment, sessionId }); }
+    for (const x of b.samples ?? []) { const sessionId = added.get(x.session); if (sessionId !== undefined) await db.samples.add({ ...x.sample, sessionId }); }
     for (const r of b.recordings) { const k = `${r.date}|${r.size}`; if (mode === 'merge' && seenR.has(k)) continue; seenR.add(k); await db.recordings.add(r as RecordingRecord); nr++; }
   });
   dataChanged();
@@ -131,7 +139,7 @@ export async function restoreBackup(b: Backup, mode: 'replace' | 'merge'): Promi
 }
 
 export async function resetAll() {
-  await db.transaction('rw', db.kv, db.sessions, db.recordings, db.moments, async () => { await db.moments.clear(); await db.kv.clear(); await db.sessions.clear(); await db.recordings.clear(); });
+  await db.transaction('rw', [db.kv, db.sessions, db.recordings, db.moments, db.samples], async () => { await db.samples.clear(); await db.moments.clear(); await db.kv.clear(); await db.sessions.clear(); await db.recordings.clear(); });
   try { localStorage.removeItem('corner.plan'); } catch { /* storage blocked */ }
 }
 

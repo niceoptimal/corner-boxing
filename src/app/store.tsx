@@ -13,6 +13,7 @@ export type Route =
   | { name: 'onboarding' }
   | { name: 'calibrate' }
   | { name: 'today' }
+  | { name: 'camp' }
   | { name: 'pads' }
   | { name: 'shadow' }
   | { name: 'timer' }

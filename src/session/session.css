@@ -122,3 +122,6 @@ button.card.mr-card { display: flex; align-items: center; gap: 14px; width: 100%
 @media (orientation: landscape) { .s-under { margin-top: 2px; min-height: 12vh; } .s-ringbox .s-count { font-size: 25vh; } .s-under .s-fb { font-size: 12vh; } }
 /* on its side there's only room for one message in the break */
 @media (orientation: landscape) { .s-panel:has(.s-corner) .s-report { display: none; } .s-corner .big { font-size: min(11vw, 24vh); } }
+.tn-time { display: flex; flex-direction: column; margin-top: 8px; } .tn-time b { font-size: 22px; line-height: 1.1; }
+.tn-changes p { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 8px; line-height: 1.4; } .tn-changes p svg { flex: none; margin-top: 2px; } .tn-changes p:last-child { margin: 0; }
+.tn-row { display: grid; grid-template-columns: minmax(0, 1.3fr) 1fr 1fr; gap: 10px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--line); } .tn-row b { font-size: 19px; } .tn-row > :not(:first-child) { text-align: right; } .tn-row ~ p { margin: 12px 0 0; }

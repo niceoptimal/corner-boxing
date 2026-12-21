@@ -2,6 +2,7 @@
 // any write to coach data refreshes it. Loaded before the first paint, so Home never jumps.
 import { useSyncExternalStore } from 'react';
 import type { Difficulty } from '../engine/adaptive';
+import { normalizeCamp, type Camp } from '../engine/fightCamp';
 import { emptySkillModel, type SkillModel, type WeakPoint } from '../engine/skillModel';
 import { dataVersion, db, getKV, onDataChange, type SessionRecord } from './db';
 import { isObj, normalizeSession } from './normalize';
@@ -21,9 +22,10 @@ export interface CoachData {
   /** locked lesson tracks the user chose to open anyway */
   openedTracks: string[];
   lastCheck: { score: number; date: number } | null;
+  camp: Camp | null;
 }
 
-let data: CoachData = { loaded: false, failed: false, difficulty: { level: 5 }, skills: emptySkillModel(), weak: [], weakHistory: {}, sessions: [], lessons: {}, placement: null, openedTracks: [], lastCheck: null };
+let data: CoachData = { loaded: false, failed: false, difficulty: { level: 5 }, skills: emptySkillModel(), weak: [], weakHistory: {}, sessions: [], lessons: {}, placement: null, openedTracks: [], lastCheck: null, camp: null };
 let loadedVersion = -1;
 let running: Promise<void> | null = null;
 const subs = new Set<() => void>();
@@ -32,16 +34,16 @@ async function read() {
   while (loadedVersion !== dataVersion()) {
     const v = dataVersion();
     try {
-      const [difficulty, skills, weak, weakHistory, raw, lessons, placement, opened, lastCheck] = await Promise.all([
+      const [difficulty, skills, weak, weakHistory, raw, lessons, placement, opened, lastCheck, camp] = await Promise.all([
         loadDifficulty(), loadSkills(), loadWeakPoints(), loadWeakHistory(), db.sessions.orderBy('date').toArray(),
-        getKV<LessonProgress>('lessons', {}), getKV<PlacementInfo | null>('placement', null), getKV<string[]>('openedTracks', []), getKV<CoachData['lastCheck']>('lastCheck', null),
+        getKV<LessonProgress>('lessons', {}), getKV<PlacementInfo | null>('placement', null), getKV<string[]>('openedTracks', []), getKV<CoachData['lastCheck']>('lastCheck', null), getKV<unknown>('camp', null),
       ]);
       data = {
         loaded: true, failed: false, difficulty, skills, weak, weakHistory,
         sessions: raw.map(normalizeSession).filter((s): s is SessionRecord => s !== null),
         lessons: isObj(lessons) ? lessons : {},
         placement: isObj(placement) ? { ...placement, skipTracks: Array.isArray(placement.skipTracks) ? placement.skipTracks : [] } as PlacementInfo : null,
-        openedTracks: Array.isArray(opened) ? opened : [], lastCheck: isObj(lastCheck) ? lastCheck : null,
+        openedTracks: Array.isArray(opened) ? opened : [], lastCheck: isObj(lastCheck) ? lastCheck : null, camp: normalizeCamp(camp),
       };
     } catch (e) { console.error(e); data = { ...data, loaded: true, failed: true }; }
     loadedVersion = v;

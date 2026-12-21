@@ -87,11 +87,14 @@ interface Foot { at: Vec3; from: Vec3; to: Vec3; t0: number; lift: number }
 interface State {
   last: number; hand: [Spring3, Spring3]; normal: [Spring3, Spring3];
   root: Spring3; lean: Spring3; hips: Spring; chest: Spring; drop: Spring; tilt: Spring; lift: Spring;
-  feet: [Foot, Foot]; stepped: number; effort: number; seen: WeakSet<MittCue>; hitT: number;
+  /** 0 = left foot in front, 1 = right foot; `south` = where he's heading */
+  turn: Spring; south: boolean; feet: [Foot, Foot]; stepped: number; effort: number; seen: WeakSet<MittCue>; hitT: number;
 }
 const states = new WeakMap<BotScene, State>();
 /** Where his feet stand relative to his hips: [left (lead), right (rear)]. */
 const STAND = [v(0.16, 0.86, -0.15), v(-0.17, 0.86, 0.15)] as const;
+/** the same with his right foot in front, while he shows a southpaw how it goes */
+const STAND_SOUTH = [v(0.17, 0.86, 0.15), v(-0.16, 0.86, -0.15)] as const;
 const STEP_MS = 230;
 const foot = (i: number): Foot => ({ at: { ...STAND[i] }, from: { ...STAND[i] }, to: { ...STAND[i] }, t0: -1e9, lift: 0 });
 
@@ -123,11 +126,11 @@ function showBody(sc: BotScene, now: number): { b: Body; i: number; move: DemoMo
 }
 /** the springs trail by about this much */
 const SHOW_LAG_MS = 50;
-/** bodyAt is always orthodox: mirror it for a southpaw (his feet stay where they are, so his hips turn less). */
+/** bodyAt is always orthodox: mirror it for a southpaw. */
 function showStance(b: Body, south: boolean): Body {
   const flip = (q: Vec3 | null | undefined) => (q ? v(-q.x, q.y, q.z) : null);
   if (!south) return { ...b, hips: b.hips * 0.8 };
-  return { ...b, hips: -b.hips * 0.4, chest: -b.chest * 0.8, tilt: -b.tilt, lean: flip(b.lean)!, head: flip(b.head)!, liftL: b.liftR, liftR: b.liftL,
+  return { ...b, hips: -b.hips * 0.8, chest: -b.chest * 0.8, tilt: -b.tilt, lean: flip(b.lean)!, head: flip(b.head)!, liftL: b.liftR, liftR: b.liftL,
     lw: flip(b.rw), rw: flip(b.lw), lBend: flip(b.rBend) ?? undefined, rBend: flip(b.lBend) ?? undefined, headYaw: -(b.headYaw ?? 0) };
 }
 
@@ -137,7 +140,7 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   const fresh = !st || now < st.last || now - st.last > 250;
   if (!st) {
     const s3 = () => new Spring3();
-    st = { last: now, hand: [s3(), s3()], normal: [s3(), s3()], root: s3(), lean: s3(), hips: new Spring(), chest: new Spring(), drop: new Spring(), tilt: new Spring(), lift: new Spring(),
+    st = { last: now, hand: [s3(), s3()], normal: [s3(), s3()], root: s3(), lean: s3(), hips: new Spring(), chest: new Spring(), drop: new Spring(), tilt: new Spring(), lift: new Spring(), turn: new Spring(), south: false,
       feet: [foot(0), foot(1)], stepped: 0, effort: 0, seen: new WeakSet(), hitT: -1e9 };
     states.set(sc, st);
   }
@@ -223,8 +226,18 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
 
   // --- feet: planted, one step at a time, when the body has left them behind ---
   const rx = st.root.x.x, rz = st.root.z.x;
+  const south = !!demo && sc.stance === 'southpaw', stand = south ? STAND_SOUTH : STAND;
+  if (south !== st.south) { // both feet at once: the little hop boxers switch stance with
+    st.south = south;
+    st.feet.forEach((f, i) => {
+      if (fresh) { f.at = v(rx + stand[i].x, stand[i].y, rz + stand[i].z); return; }
+      f.from = { ...f.at }; f.to = f.at; f.t0 = now;
+    });
+    st.stepped = now;
+  }
+  if (fresh) st.turn.set(south ? 1 : 0); else st.turn.step(south ? 1 : 0, 16, 1, dt);
   st.feet.forEach((f, i) => {
-    const k = (now - f.t0) / STEP_MS, want = v(rx + STAND[i].x, STAND[i].y, rz + STAND[i].z);
+    const k = (now - f.t0) / STEP_MS, want = v(rx + stand[i].x, stand[i].y, rz + stand[i].z);
     if (k < 1) {
       if (k < 0.6) f.to = want;
       f.at = lerp3(f.from, f.to, ease(k)); f.lift = Math.sin(k * Math.PI) * 0.035;
@@ -242,7 +255,8 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   b.root = v(rx, 0, rz); b.hips = st.hips.x; b.chest = st.chest.x; b.drop = st.drop.x; b.tilt = st.tilt.x; b.lean = st.lean.get();
   b.liftL = atk > 0 ? st.lift.x : 0; b.liftR = atk < 0 ? st.lift.x : 0; b.tuck = 0.012;
   b.leadFoot = st.feet[0].at; b.rearFoot = st.feet[1].at; b.leadLift = st.feet[0].lift; b.rearLift = st.feet[1].lift;
-  b.leadPivot = 8; b.rearPivot = -28; b.rearHeel = 0.012 + 0.07 * thrown * (atk < 0 ? 1 : 0.4);
+  const sw = st.turn.x;
+  b.leadPivot = 8 + 20 * sw; b.rearPivot = -28 + 20 * sw; b.rearHeel = 0.012 * (1 - sw) + 0.07 * thrown * (atk < 0 ? 1 : 0.4);
   b.head = v(0.012 * Math.sin(t * 0.23 * TAU + 2), 0.006 * Math.sin(t * 0.41 * TAU + 0.5), 0);
   if (tell === 'eyes') b.head = add(b.head, v(-atk * 0.03 * amp, 0.03 * amp, -0.03 * amp));
 

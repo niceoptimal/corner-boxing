@@ -5,6 +5,7 @@
 import type { ExerciseId } from '../../engine/repCounters';
 import type { HandRole, HeadMoveType, PunchBase, PunchEvent, Stance } from '../../engine/types';
 import type { AttackKind, TellKind } from '../../engine/padBot';
+import { SampleLog } from './samples';
 
 export type MistakeKind =
   // punching
@@ -190,6 +191,8 @@ export class ReviewLog {
   private perRound = new Map<string, RoundCount>();
   /** anything else that belongs to the session, e.g. its corner man */
   readonly extra: Record<string, unknown> = {};
+  /** a typical punch of each kind, for "You then and now" */
+  readonly samples = new SampleLog();
   private combosMissed = new WeakSet<object>();
   /** set once the session is stored; resolves to whether the moments could be stored too */
   saved: Promise<boolean> | null = null;

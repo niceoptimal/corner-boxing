@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Check, Crosshair, Dumbbell, Footprints, Hand, Shuffle, HandFist, Target, Wind, type LucideIcon } from 'lucide-react';
+import { Check, ChevronRight, Crosshair, Dumbbell, Flag, Footprints, Hand, Shuffle, HandFist, Target, Wind, type LucideIcon } from 'lucide-react';
 import { useStore } from '../app/store';
 import { blockMinutes, generateWorkout, type WorkoutPlan } from '../engine/adaptive';
+import { campDay, campWorkout, PHASE } from '../engine/fightCamp';
 import { EXERCISES } from '../engine/repCounters';
 import { useCoachData } from '../data/coachData';
 import { sameDay } from '../data/progress';
@@ -27,15 +28,19 @@ const readSeed = () => { try { const p = JSON.parse(localStorage.getItem('corner
 const exercisesOf = (p: WorkoutPlan) => p.blocks.flatMap((b) => (b.kind === 'conditioning' ? b.items.map((i) => i.id) : [])).sort().join();
 
 export function Today() {
-  const { settings, updateSettings, back } = useStore();
+  const { settings, updateSettings, back, go } = useStore();
   const data = useCoachData();
   const [seed, setSeed] = useState(readSeed);
   const [running, setRunning] = useState(false);
-  const build = (sd: number) => generateWorkout({ minutes: settings.sessionMinutes, level: data.difficulty.level, skills: data.skills, weakPoints: data.weak, seed: sd });
-  const plan = useMemo(() => build(seed), [settings.sessionMinutes, data.difficulty, data.skills, data.weak, seed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const day = dayNo(), cd = data.camp ? campDay(data.camp, Date.now()) : null, phase = cd && cd.phase !== 'over' ? cd.phase : null;
+  const build = (sd: number) => {
+    const p = generateWorkout({ minutes: settings.sessionMinutes, level: data.difficulty.level, skills: data.skills, weakPoints: data.weak, seed: sd });
+    return data.camp ? campWorkout(p, data.camp, Date.now()) : p;
+  };
+  const plan = useMemo(() => build(seed), [settings.sessionMinutes, data.difficulty, data.skills, data.weak, data.camp, day, seed]); // eslint-disable-line react-hooks/exhaustive-deps
   // What was started is what gets finished, even when the results refresh the data mid-summary.
   const [run, setRun] = useState<WorkoutPlan | null>(null);
-  if (running && run) return <Live what="workout" onLeave={back}><WorkoutRunner blocks={run.blocks} level={run.level} title="Today’s workout" type="workout" weakPoints={data.weak} record={settings.recordDrills} onExit={back} /></Live>;
+  if (running && run) return <Live what="workout" onLeave={back}><WorkoutRunner blocks={run.blocks} level={run.level} title={phase === 'night' ? 'Fight night' : 'Today’s workout'} type="workout" weakPoints={data.weak} record={settings.recordDrills} onExit={back} /></Live>;
 
   const shuffle = () => {
     const was = exercisesOf(plan);
@@ -48,10 +53,17 @@ export function Today() {
   const done = data.sessions.some((s) => s.type === 'workout' && sameDay(s.date, Date.now()));
   const focus = data.weak.slice(0, 3).map((w) => weakName(w.id, w.label));
   return (
-    <Page title="Today’s workout" footer={<button className="btn primary big block" onClick={() => { setRun(plan); setRunning(true); }}>{done ? 'Go again' : 'Start workout'}</button>}>
+    <Page title={phase === 'night' ? 'Fight night' : 'Today’s workout'} footer={<button className="btn primary big block" onClick={() => { setRun(plan); setRunning(true); }}>{done ? 'Go again' : phase === 'night' ? 'Ring the bell' : 'Start workout'}</button>}>
       {done && <div className="card tight note-card good-note"><Check size={18} className="ic" /><div>You’ve already done today’s workout. Going again is fine, so is resting.</div></div>}
-      <Seg label="Workout length" value={settings.sessionMinutes} options={([30, 35, 40, 45] as const).map((m) => ({ v: m, l: `${m} min` }))} onChange={(v) => updateSettings({ sessionMinutes: v })} />
-      <p className="lead">{focus.length
+      {phase !== 'eve' && phase !== 'night' && <Seg label="Workout length" value={settings.sessionMinutes} options={([30, 35, 40, 45] as const).map((m) => ({ v: m, l: `${m} min` }))} onChange={(v) => updateSettings({ sessionMinutes: v })} />}
+      {phase && cd && (
+        <button className="notice camp-note" onClick={() => go({ name: 'camp' })}>
+          <span className="icon-tile"><Flag size={19} /></span>
+          <span className="grow"><b>{phase === 'night' ? 'Fight night' : `Fight camp · ${PHASE[phase].name}`}</b><span className="small muted">{PHASE[phase].text}</span></span>
+          <ChevronRight size={18} className="chev" />
+        </button>
+      )}
+      <p className="lead">{phase === 'taper' || phase === 'eve' || phase === 'night' ? <>Shorter than usual on purpose.</> : focus.length
         ? <>Built around what needs work: <b>{focus.join(', ')}</b>.</>
         : 'A balanced session while the coach gets to know you. After a few, it starts targeting your weak points.'}</p>
       <div className="section-title"><h2>The plan</h2><span className="muted small num">{plural(plan.blocks.length, 'block')} · about {plan.estMinutes} min</span></div>

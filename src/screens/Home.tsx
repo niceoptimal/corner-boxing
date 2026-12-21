@@ -1,8 +1,9 @@
 import { useMemo, type CSSProperties } from 'react';
-import { Activity, ArrowRight, BookOpen, Check, ChevronRight, Dumbbell, Flame, Lock, ScanLine, Settings as SettingsIcon, HandFist, Timer, Video, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowRight, BookOpen, Check, ChevronRight, Dumbbell, Flag, Flame, Lock, ScanLine, Settings as SettingsIcon, HandFist, Timer, Video, type LucideIcon } from 'lucide-react';
 import { useStore, type Route } from '../app/store';
 import { useCoachData } from '../data/coachData';
 import { sameDay, streak, weekSummary } from '../data/progress';
+import { campDay, PHASE } from '../engine/fightCamp';
 import type { SessionType } from '../data/db';
 import { fmtAgo, fmtDur, plural } from '../ui/components';
 import { PadHolder } from './lazy';
@@ -30,6 +31,8 @@ export function Home() {
   const doneToday = d.sessions.some((s) => sameDay(s.date, now));
   const workoutToday = d.sessions.some((s) => s.type === 'workout' && sameDay(s.date, now));
   const again = last && AGAIN[last.type] ? { route: AGAIN[last.type]!, s: last } : null;
+  const camp = d.camp ? campDay(d.camp, now) : null;
+  const light = camp?.phase === 'taper' || camp?.phase === 'eve';
   const left = settings.weeklyGoal - wk.sessions;
   const weekText = !d.sessions.length ? 'Your first session starts the count'
     : st.current > 1 && !doneToday ? `Train today to keep your ${st.current}-day streak`
@@ -56,11 +59,20 @@ export function Home() {
 
         <button className={`hero ${workoutToday ? 'done' : ''}`} onClick={() => go({ name: 'today' })}>
           <span className="rings" aria-hidden="true" />
-          <span className="kicker">{workoutToday ? <><Check size={14} strokeWidth={3} /> Today’s workout done</> : <>Today’s workout · {settings.sessionMinutes} min</>}</span>
+          <span className="kicker">{workoutToday ? <><Check size={14} strokeWidth={3} /> Today’s workout done</> : camp?.phase === 'night' ? <>Fight night · {d.camp!.rounds} × {d.camp!.roundSec / 60} min</> : light ? <>Today’s workout · short</> : <>Today’s workout · {settings.sessionMinutes} min</>}</span>
           <span className="title">{workoutToday ? <>Good<br />work</> : <>Get in<br />the ring</>}</span>
-          <span className="meta">{workoutToday ? 'Rest up, or go again if you’ve got more in you.' : d.weak.length ? `Focus: ${weakName(d.weak[0].id, d.weak[0].label)}` : 'Rope, drills, pads, shadowboxing, conditioning, stretch'}</span>
+          <span className="meta">{workoutToday ? 'Rest up, or go again if you’ve got more in you.' : camp?.phase === 'night' ? PHASE.night.text : light ? PHASE[camp!.phase].text : d.weak.length ? `Focus: ${weakName(d.weak[0].id, d.weak[0].label)}` : 'Rope, drills, pads, shadowboxing, conditioning, stretch'}</span>
           <span className="go"><ArrowRight size={24} strokeWidth={2.5} /></span>
         </button>
+
+        {camp && (
+          <button className="notice camp-strip" onClick={() => go({ name: 'camp' })}>
+            <span className="icon-tile"><Flag size={19} /></span>
+            <span className="grow"><b>{camp.phase === 'over' ? 'Your camp is over' : camp.phase === 'night' ? 'Fight night' : `${plural(camp.daysLeft, 'day')} to fight night`}</b>
+              <span className="small muted">{camp.phase === 'over' ? 'See what it did for you' : camp.phase === 'night' ? 'See how the camp went' : `Week ${camp.week} of ${camp.weeks} · ${PHASE[camp.phase].name}`}</span></span>
+            <ChevronRight size={18} className="chev" />
+          </button>
+        )}
 
         <button className="card week-strip" onClick={() => go({ name: 'progress' })} aria-label={`This week: ${wk.sessions} of ${settings.weeklyGoal} sessions. ${st.current}-day streak. Open progress.`}>
           <span className="row">
@@ -98,6 +110,12 @@ export function Home() {
               <span><span className="t">{t}</span><span className="d">{text}</span></span>
             </button>
           ))}
+          {!camp && (
+            <button className="tile wide" style={{ '--hue': '#ff9f43' } as CSSProperties} onClick={() => go({ name: 'camp' })}>
+              <span className="icon-tile"><Flag size={20} strokeWidth={2.1} /></span>
+              <span><span className="t">Fight camp</span><span className="d">Pick a date and build up to fight night</span></span>
+            </button>
+          )}
         </nav>
         <div className="foot-note"><Lock size={13} /> Everything stays on this phone</div>
       </div>

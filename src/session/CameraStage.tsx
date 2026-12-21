@@ -264,7 +264,10 @@ export function CameraStage(p: Props) {
       if (out.punches.length) lastPunch.current = out.punches[out.punches.length - 1];
       for (const e of out.punches) if (e.id !== undefined) { finals.set(e.id, e); if (finals.size > 40) finals.delete(finals.keys().next().value!); }
       recorderRef.current?.addPose(frame?.image ?? null, t);
-      if (log) { ring.push(out.frame, out.ff); log.tick(t); }
+      if (log) {
+        ring.push(out.frame, out.ff); log.tick(t);
+        for (const e of out.punches) log.samples.add(e, ring, { stance: settings.stance, aspect, now: performance.now() });
+      }
       const v = videoRef.current;
       if (v?.videoWidth) aspect = v.videoWidth / v.videoHeight;
       if (recorderRef.current) {

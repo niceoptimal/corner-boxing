@@ -2,6 +2,7 @@
 import { db, type RecordingRecord } from '../../data/db';
 import { Clip } from './clip';
 import type { MistakeKind, Moment } from './moments';
+import type { PunchSample } from './samples';
 
 export interface VideoInfo { id: number; date: number; size: number; keep: boolean }
 
@@ -60,6 +61,18 @@ export function momentToBackup(m: Moment): Record<string, unknown> {
   let s = '';
   if (clip) { const b = new Uint8Array(clip.buffer, clip.byteOffset, clip.byteLength); for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); }
   return { ...rest, clip: clip ? btoa(s) : null };
+}
+
+const packed = (clip: Int16Array) => { let s = ''; const b = new Uint8Array(clip.buffer, clip.byteOffset, clip.byteLength); for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
+export const sampleToBackup = ({ clip, id: _i, sessionId: _s, ...rest }: PunchSample): Record<string, unknown> => ({ ...rest, clip: packed(clip) });
+export function sampleFromBackup(x: unknown): PunchSample | null {
+  if (typeof x !== 'object' || !x) return null;
+  const o = x as Record<string, unknown>, n = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  if (!n(o.at) || !n(o.hit) || !PUNCHES.includes(o.base as string) || typeof o.clip !== 'string') return null;
+  let clip: Int16Array;
+  try { const b = atob(o.clip), u = new Uint8Array(b.length & ~1); for (let i = 0; i < u.length; i++) u[i] = b.charCodeAt(i); clip = new Int16Array(u.buffer); } catch { return null; }
+  if (!Clip.read(clip)) return null;
+  return { at: o.at, base: o.base as PunchSample['base'], stance: o.stance === 'southpaw' ? 'southpaw' : 'orthodox', clip, hit: o.hit, clean: o.clean === true, of: n(o.of) ? o.of : 0, ...(n(o.returnMs) ? { returnMs: o.returnMs } : {}), ...(n(o.turnDeg) ? { turnDeg: o.turnDeg } : {}) };
 }
 
 /** null for anything that isn't a mistake this version can show. */

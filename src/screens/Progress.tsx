@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Activity, BookOpen, Check, ChevronRight, Crosshair, Dumbbell, Flame, Gauge, Hand, Minus, HandFist, Target, Timer as TimerIcon, Trash2, TrendingDown, TrendingUp, Zap, type LucideIcon } from 'lucide-react';
+import { Activity, BookOpen, Check, ChevronRight, Crosshair, Dumbbell, Flame, Gauge, Hand, History, Minus, HandFist, Target, Timer as TimerIcon, Trash2, TrendingDown, TrendingUp, Zap, type LucideIcon } from 'lucide-react';
 import { useStore } from '../app/store';
 import { handDrops, avgGuardReturn, cleanPct, overallCleanPct, totalPunches } from '../engine/metrics';
 import { EXERCISES, type ExerciseId } from '../engine/repCounters';
@@ -11,7 +11,7 @@ import { useCoachData } from '../data/coachData';
 import { BarChart, LineChart, Spark } from '../ui/charts';
 import { CountUp, Empty, Page, Seg, Stat, fmtAgo, fmtDate, fmtDur, fmtTime, pct, plural } from '../ui/components';
 import { Sheet, askSheet, toast } from '../ui/sheet';
-import { MistakeReview, ReviewButton, useMistakes } from '../session/review/entry';
+import { MistakeReview, ReviewButton, ThenNow, useMistakes } from '../session/review/entry';
 import { CornerStory } from '../session/CornerStory';
 import type { Moment } from '../session/review/moments';
 import { PUNCH_LABEL, byMonth, cleanPoints, cleanReps, inRange, punches, returnPoints, trend, weakName, weakNow, weakShort, weekBars, type Range } from './progressStats';
@@ -49,6 +49,7 @@ export function Progress() {
   const [punch, setPunch] = useState<PunchBase | 'all'>('all');
   const [openId, setOpenId] = useState<SessionRecord | null>(null);
   const [review, setReview] = useState<Moment[] | null>(null);
+  const [duo, setDuo] = useState(false);
   const [limit, setLimit] = useState(12);
   const [allWeak, setAllWeak] = useState(false);
   const s = d.sessions;
@@ -64,6 +65,7 @@ export function Progress() {
 
   if (d.failed) return <Page title="Progress"><Empty icon={<Activity size={30} />} title="Couldn’t read your history">Your phone’s storage didn’t answer. Close the app fully and open it again.</Empty></Page>;
   if (review) return <MistakeReview moments={review} onClose={() => setReview(null)} />;
+  if (duo) return <ThenNow onClose={() => setDuo(false)} />;
   if (!s.length) return (
     <Page title="Progress">
       <Empty icon={<Activity size={30} />} title="Nothing here yet">
@@ -122,6 +124,12 @@ export function Progress() {
         {weak.length > weakShown.length && <button className="btn ghost block" onClick={() => setAllWeak(true)}>Show all {weak.length}</button>}
         {weak.some(([, h]) => !h.resolved) && <button className="btn block" style={{ marginTop: 10 }} onClick={() => go({ name: 'today' })}>Train these today</button>}
       </section>
+
+      <button className="notice" onClick={() => setDuo(true)}>
+        <span className="icon-tile"><History size={19} /></span>
+        <span className="grow"><b>You then and now</b><span className="small muted">Your first punches next to your latest</span></span>
+        <ChevronRight size={18} className="chev" />
+      </button>
 
       <h2>Trends</h2>
       <Seg label="Period" value={range} options={[{ v: '4w', l: '4 weeks' }, { v: '3m', l: '3 months' }, { v: 'all', l: 'All time' }]} onChange={setRange} />

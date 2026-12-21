@@ -10,6 +10,8 @@ import '../session.css';
 
 export const MistakeReview = lazyView(() => import('./MistakeReview').then((m) => m.MistakeReview));
 
+export const ThenNow = lazyView(() => import('./ThenNow').then((m) => m.ThenNow));
+
 /** Mistakes of a session that has just ended (they're still in memory), or of a stored one. */
 export async function loadMoments(from: { metrics: SessionMetrics } | { sessionId: number } | { recKey: string }): Promise<Moment[]> {
   if ('metrics' in from) { const l = existingLog(from.metrics); if (!l) return []; l.flush(); return l.list(); }
