@@ -57,7 +57,7 @@ export class ComboMatcher {
       const okTarget = tok.target === 'body' ? ev.target === 'body' : ev.target === 'head';
       if (!okBase || !okTarget) {
         // A wrong punch with the right hand might be a misread; with the wrong hand it's clearly wrong.
-        this.push('wrong', t, okBase ? (tok.target === 'body' ? 'that one was upstairs — go to the body' : 'keep it to the head') : `that wasn’t a ${tok.num}`);
+        this.push('wrong', t, okBase ? (tok.target === 'body' ? 'that one was upstairs — go to the body' : 'keep it to the head') : tok.num > 4 ? 'that wasn’t an uppercut' : `that wasn’t a ${tok.num}`);
         return true;
       }
       this.push(ev.verdict.status === 'clean' ? 'clean' : 'flawed', t, ev.verdict.reason);

@@ -147,7 +147,7 @@ const NUM: Record<string, PunchBase> = { 1: 'jab', 2: 'cross', 3: 'leadHook', 4:
 /** "3B" → lead hook */
 export const baseOf = (called?: string): PunchBase | null => (called ? NUM[called.charAt(0)] ?? null : null);
 /** "a 3 (lead hook)" */
-function calledText(m: Moment): string { const b = baseOf(m.called); return b ? `a ${m.called!.charAt(0)} (${PUNCH_NAME[b]})` : 'a punch'; }
+function calledText(m: Moment): string { const b = baseOf(m.called); return b ? (b.endsWith('Uppercut') ? `a ${PUNCH_NAME[b]}` : `a ${m.called!.charAt(0)} (${PUNCH_NAME[b]})`) : 'a punch'; }
 const attackName = (m: Moment) => (m.attack ? PUNCH_NAME[m.attack] : 'punch');
 
 type Text = Pick<Analysis, 'what' | 'why' | 'fix' | 'drill' | 'look'> & Partial<Analysis>;

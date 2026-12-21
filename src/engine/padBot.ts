@@ -7,7 +7,7 @@
 //
 // Matching is forgiving where tracking is weak (a close read of the right hand counts) and
 // strict where it's reliable (hand, timing, guard).
-import type { ComboToken, PunchToken } from './combos';
+import { punchCall, type ComboToken, type PunchToken } from './combos';
 import { HEAD_THRESHOLDS, type HeadOffset } from './headMovement';
 import type { ComboResult } from './padSession';
 import type { FlawCode, HandRole, HeadMoveEvent, HeadMoveType, PunchBase, PunchEvent, RepVerdict } from './types';
@@ -110,6 +110,38 @@ const HAND: Record<PunchBase, HandRole> = { jab: 'lead', cross: 'rear', leadHook
 const NAME: Record<PunchBase, string> = { jab: 'jab', cross: 'cross', leadHook: 'hook', rearHook: 'rear hook', leadUppercut: 'uppercut', rearUppercut: 'rear uppercut' };
 const withA = (b: PunchBase) => `${/^[aeiou]/.test(NAME[b]) ? 'an' : 'a'} ${NAME[b]}`;
 
+/** He shows you the combination first: every move once, on a beat you can follow. Nothing you do
+ * meanwhile is judged. */
+export class ComboShow {
+  /** when each move lands */
+  at: number[] = [];
+  end: number;
+  constructor(public combo: ComboToken[], public start: number, beatMs: number) {
+    const step = Math.min(760, Math.max(520, beatMs * 1.1));
+    let t = start + SHOW_LEAD_MS;
+    combo.forEach((tok, i) => {
+      if (i) t += tok.kind === 'defense' || combo[i - 1].kind === 'defense' ? step * 1.2 : step;
+      this.at.push(t);
+    });
+    this.end = t + SHOW_TAIL_MS;
+  }
+  /** the move he is on: -1 before the first */
+  index(now: number): number {
+    let i = -1;
+    while (i + 1 < this.at.length && now >= this.at[i + 1] - SHOW_OUT_MS) i++;
+    return i;
+  }
+  /** how far that move is: 0 → 1 on the way out, 1 → 2 on the way back */
+  progress(now: number, i: number): number {
+    const d = now - this.at[i];
+    return d < 0 ? 1 + d / SHOW_OUT_MS : Math.min(2, 1 + d / SHOW_BACK_MS);
+  }
+}
+const SHOW_LEAD_MS = 650, SHOW_TAIL_MS = 480, SHOW_OUT_MS = 340, SHOW_BACK_MS = 420;
+
+/** How often a new combination is worked before the next one comes. */
+export const repsFor = (combo: readonly ComboToken[], level: number) => (combo.length < 2 || level >= 7 ? 2 : 3);
+
 export class BotCombo {
   cues: Cue[] = [];
   done = false;
@@ -187,7 +219,7 @@ export class BotCombo {
       if (n?.kind === 'mitt' && n.hand === ev.hand && t > c.at + this.cfg.beatMs * 0.35 && t <= n.at + this.late(idx + 1) + (idx === 0 ? 450 : 0)) {
         const mitts = this.cues.filter((x) => x.kind === 'mitt').length;
         const doubt = mitts >= 3 && !this.cues.some((x) => x.grade === 'unclear');
-        this.resolve(c, doubt ? 'unclear' : 'miss', t, doubt ? `didn’t see the ${c.token.num}` : `missed the ${c.token.num}`);
+        this.resolve(c, doubt ? 'unclear' : 'miss', t, doubt ? `didn’t see the ${punchCall(c.token)}` : `missed the ${punchCall(c.token)}`);
         c.skipped = true;
         return this.land(n, idx + 1, ev);
       }
@@ -253,7 +285,7 @@ export class BotCombo {
       if (c.kind === 'mitt') {
         // Punch events arrive a few frames after the impact itself; judge on the event's own time.
         if (now > c.at + this.late(i) + EVENT_GRACE_MS) {
-          this.resolve(c, 'miss', now, c.wrongHandAt ? 'wrong hand' : i === 0 ? 'too slow off the call' : `late on the ${c.token.num}`);
+          this.resolve(c, 'miss', now, c.wrongHandAt ? 'wrong hand' : i === 0 ? 'too slow off the call' : `late on the ${punchCall(c.token)}`);
           changed.push(c);
         }
         break; // cues resolve in order

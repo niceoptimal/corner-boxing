@@ -113,7 +113,7 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
             <div className="s-sub" style={{ marginTop: 18 }}>{ui.prompt}</div>
           </>)}
           {ui.step === 'punches' && punch && (<>
-            <div className="s-big" style={{ color: 'var(--accent)', fontSize: 'min(16vw, 18vh)' }}>{PUNCH_NUMBER[punch]} · {PUNCH_NAME[punch]}</div>
+            <div className="s-big" style={{ color: 'var(--accent)', fontSize: 'min(16vw, 18vh)' }}>{PUNCH_NUMBER[punch] ? `${PUNCH_NUMBER[punch]} · ` : ''}{PUNCH_NAME[punch]}</div>
             <div className="s-num" style={{ margin: '14px 0' }}><span key={`${punch}${ui.punchCount}`} className="bump">{ui.punchCount ?? 0}</span><small>/{PUNCHES_PER_TYPE}</small></div>
             <div className="calib-demo"><Demo3D compact moves={moves} southpaw={settings.stance === 'southpaw'} height={190} /></div>
           </>)}

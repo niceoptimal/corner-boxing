@@ -7,7 +7,7 @@ import { assessFrame, handsAboveHead } from '../src/engine/frameQuality';
 import { CalibrationSession } from '../src/engine/calibration';
 import { Tracker } from '../src/engine/tracker';
 import { ComboMatcher } from '../src/engine/padSession';
-import { parseCombo, speakCombo, comboToString, pickCombo, rng } from '../src/engine/combos';
+import { parseCombo, callText, displayToken, comboToString, pickCombo, rng } from '../src/engine/combos';
 import { LM } from '../src/engine/landmarks';
 import type { HeadMoveEvent, PunchEvent } from '../src/engine/types';
 import { guardPose, headMoveSequence, holdSequence, punchSequence, toFrame } from '../src/engine/synthPose';
@@ -155,9 +155,14 @@ describe('combos + pad matcher', () => {
   it('parses, prints and speaks combos', () => {
     const c = parseCombo('1-2-3b-slipL');
     expect(comboToString(c)).toBe('1-2-3b-slipL');
-    expect(speakCombo(c, 'numbers')).toBe('1, 2, 3 body, slip!');
-    expect(speakCombo(parseCombo('1-2-3'), 'names')).toBe('jab, right hand, hook!');
-    expect(speakCombo(parseCombo('2'), 'names', 'southpaw')).toBe('left hand!');
+    expect(callText(c, 'numbers')).toBe('one, two, three body, slip left!');
+    expect(callText(parseCombo('1-2-3'), 'names')).toBe('jab, right hand, hook!');
+    expect(callText(parseCombo('2'), 'names', 'southpaw')).toBe('left hand!');
+    // nobody calls a 5 or a 6 on the pads
+    expect(callText(parseCombo('1-2-5-2'), 'numbers')).toBe('one, two, uppercut, two!');
+    expect(callText(parseCombo('1-6-3'), 'numbers')).toBe('one, uppercut, three!');
+    expect(callText(parseCombo('5-6-3'), 'numbers')).toBe('lead uppercut, uppercut, three!');
+    expect(parseCombo('1-6-3b').map(displayToken)).toEqual(['1', 'UPPER', '3B']);
   });
   it('picks harder combos at higher levels', () => {
     const r = rng(42);

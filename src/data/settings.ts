@@ -7,6 +7,8 @@ export interface Settings {
   voiceRate: number; // 0.8..1.5
   verbosity: 'minimal' | 'normal' | 'chatty';
   callStyle: 'numbers' | 'names';
+  /** the pad holder shows each new combination before you throw it */
+  showCombos: boolean;
   overlay: boolean;
   units: 'metric' | 'imperial';
   model: ModelVariant;
@@ -30,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceRate: 1.1,
   verbosity: 'normal',
   callStyle: 'numbers',
+  showCombos: true,
   overlay: true,
   units: 'metric',
   model: 'lite',

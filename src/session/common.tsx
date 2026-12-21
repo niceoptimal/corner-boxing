@@ -169,13 +169,13 @@ export function TopBar({ label, time, warn, stat, statLabel, statClass }: {
   );
 }
 
-const tokenWidth = (t: ComboToken) => (t.kind === 'defense' ? 2.05 : t.target === 'body' ? 1.5 : 1);
+const tokenWidth = (t: ComboToken) => (t.kind === 'defense' ? 2.05 : t.num > 4 ? (t.target === 'body' ? 3 : 2.5) : t.target === 'body' ? 1.5 : 1);
 /** The called combo, as big as it fits. `state` per token: '', 'cur', 'clean', 'miss', 'unclear'. */
 export function CallChips({ combo, states }: { combo: ComboToken[]; states: string[] }) {
   const w = combo.reduce((a, t) => a + tokenWidth(t) + 0.16, 0);
   return (
     <div className="s-call" style={{ '--w': w, '--w2': w > 5.4 ? w / 2 + 0.9 : w } as React.CSSProperties}>
-      {combo.map((t, i) => <span key={i} className={`c ${t.kind === 'defense' ? 'def' : ''} ${states[i] ?? ''}`}>{displayToken(t)}</span>)}
+      {combo.map((t, i) => <span key={i} className={`c ${t.kind === 'defense' || t.num > 4 ? 'def' : ''} ${states[i] ?? ''}`}>{displayToken(t)}</span>)}
     </div>
   );
 }

@@ -128,7 +128,7 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>)
           {cs && !cur && <div className="callout accent">Get ready</div>}
           {cur && (<>
             <div className="eyebrow accent" style={{ fontSize: 14 }}>Throw</div>
-            <div className={`callout ${ui.last === 'hit' ? 'good' : ui.last === 'wrong' || ui.last === 'miss' ? 'bad' : ''}`}>{PUNCH_NUMBER[cur.base]} · {PUNCH_NAME[cur.base]}</div>
+            <div className={`callout ${ui.last === 'hit' ? 'good' : ui.last === 'wrong' || ui.last === 'miss' ? 'bad' : ''}`}>{PUNCH_NUMBER[cur.base] ? `${PUNCH_NUMBER[cur.base]} · ` : ''}{PUNCH_NAME[cur.base]}</div>
             <div className="check-mark">{ui.last === 'hit' ? <Check size={56} /> : ui.last === 'wrong' ? <Minus size={56} /> : ui.last === 'miss' ? <X size={56} /> : null}</div>
             <div className="check-say" role="status">{ui.last === 'wrong' ? 'Seen as another punch' : ui.last === 'miss' ? 'Not seen' : ''}</div>
           </>)}
@@ -170,7 +170,7 @@ function CheckResult({ r, onAgain }: { r: Result; onAgain: () => void }) {
           const t = s.perType[p];
           return (
             <div key={p} className="check-row">
-              <span className="num">{PUNCH_NUMBER[p]}</span>
+              <span className="num">{PUNCH_NUMBER[p] ?? 'U'}</span>
               <span className="name">{PUNCH_NAME[p]}</span>
               <span className="dots" role="img" aria-label={`${t.hits} right, ${t.counted - t.hits} wrong punch, ${t.calls - t.counted} missed`}>{Array.from({ length: t.calls }, (_, i) => i < t.hits ? <i key={i} className="hit"><Check size={13} strokeWidth={3.5} /></i> : i < t.counted ? <i key={i} className="part"><Minus size={13} strokeWidth={3.5} /></i> : <i key={i} className="miss"><X size={13} strokeWidth={3.5} /></i>)}</span>
             </div>

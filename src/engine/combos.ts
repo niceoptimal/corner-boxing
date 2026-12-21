@@ -1,5 +1,7 @@
 // Combo notation, spoken calls and generators.
-// Tokens: 1..6 = jab, cross, lead hook, rear hook, lead uppercut, rear uppercut.
+// Tokens: 1..6 = jab, cross, lead hook, rear hook, lead uppercut, rear uppercut. 5 and 6 are only
+// a way to write combos down here: nobody calls them on the pads, so people always hear and read
+// "uppercut" (punchCall, displayToken).
 // Suffix "b" = to the body (e.g. "3b"). Defense tokens: "slipL", "slipR", "roll", "duck", "pull".
 import type { HeadMoveType, PunchBase, Target } from './types';
 
@@ -30,26 +32,26 @@ const SPOKEN_NAME: Record<PunchBase, string> = {
 const DEF_SPOKEN: Record<HeadMoveType, string> = { slipLeft: 'slip', slipRight: 'slip right', roll: 'roll', duck: 'duck', pullBack: 'pull back' };
 const DEF_SHORT: Record<HeadMoveType, string> = { slipLeft: 'SLIP L', slipRight: 'SLIP R', roll: 'ROLL', duck: 'DUCK', pullBack: 'PULL' };
 
-/** Spoken call. style 'numbers' = "1, 2, 3!", 'names' = "jab, right hand, hook!" */
-export function speakCombo(c: ComboToken[], style: 'numbers' | 'names', stance: 'orthodox' | 'southpaw' = 'orthodox'): string {
-  const parts = c.map((t) => {
-    if (t.kind === 'defense') return DEF_SPOKEN[t.move];
-    if (style === 'numbers') return `${t.num}${t.target === 'body' ? ' body' : ''}`;
-    let n = SPOKEN_NAME[t.base];
-    if (stance === 'southpaw') n = n.replace('right', 'left');
-    return t.target === 'body' ? `${n} to the body` : n;
-  });
-  return parts.join(', ') + '!';
+const NUM_WORD = ['', 'one', 'two', 'three', 'four'];
+const isUpper = (t: PunchToken) => t.num > 4;
+const isLead = (t: PunchToken) => t.num % 2 === 1;
+
+/** The uppercut's hand is only named when it isn't simply "the other one": after a 2 it's the lead hand. */
+function upperName(c: readonly ComboToken[], i: number): string {
+  const t = c[i] as PunchToken, prev = c[i - 1];
+  const obvious = prev?.kind === 'punch' && isLead(prev) !== isLead(t);
+  return obvious ? 'uppercut' : `${isLead(t) ? 'lead' : 'rear'} uppercut`;
 }
 
-const NUM_WORD = ['', 'one', 'two', 'three', 'four', 'five', 'six'];
+/** What a punch is called in a sentence: "the 3", "the uppercut". */
+export const punchCall = (t: PunchToken): string => (isUpper(t) ? 'uppercut' : String(t.num));
 
 /** The call as the coach actually says it: number words (never "1-2" read as "one to two"),
  * both slip directions named, and "body" attached to its punch. */
 export function callText(c: ComboToken[], style: 'numbers' | 'names', stance: 'orthodox' | 'southpaw' = 'orthodox'): string {
-  const parts = c.map((t) => {
+  const parts = c.map((t, i) => {
     if (t.kind === 'defense') return t.move === 'slipLeft' ? 'slip left' : DEF_SPOKEN[t.move];
-    if (style === 'numbers') return `${NUM_WORD[t.num]}${t.target === 'body' ? ' body' : ''}`;
+    if (style === 'numbers') return `${isUpper(t) ? upperName(c, i) : NUM_WORD[t.num]}${t.target === 'body' ? ' body' : ''}`;
     let n = SPOKEN_NAME[t.base];
     if (stance === 'southpaw') n = n.replace('right', 'left');
     return t.target === 'body' ? `${n} body` : n;
@@ -64,7 +66,7 @@ export function mirrorSlips(c: ComboToken[]): ComboToken[] {
 }
 
 export function displayToken(t: ComboToken): string {
-  return t.kind === 'punch' ? `${t.num}${t.target === 'body' ? 'B' : ''}` : DEF_SHORT[t.move];
+  return t.kind === 'punch' ? `${isUpper(t) ? 'UPPER' : t.num}${t.target === 'body' ? 'B' : ''}` : DEF_SHORT[t.move];
 }
 
 // Seeded PRNG so plans/combos are reproducible in tests.
@@ -78,7 +80,7 @@ const LIBRARY: Record<number, string[]> = {
   2: ['1-2-3', '1-2-3-2', '3-2', '1-6-3', '2-3-2', '1-2-5-2', '1b-2', '1-2b'],
   3: ['1-2-3-2', '1-1-2-3', '1-2-3b-3', '5-2-3', '3b-3-2', '6-3-2', '1-2-slipR-2', '1-2-slipL-3', '1-2-roll-2'],
   4: ['1-2-3-2-slipR-2', '1-1-2-roll-3-2', '2b-3-2-slipL-3', '1-6-3-2-roll-2', '3-4-3-2', '1-2-5-2-3', 'slipR-2-3-2'],
-  5: ['1-2-3-2-roll-2-3-2', '1-1-2-3b-3-2', 'slipL-3-2-3-roll-3', '1-2-3-4-5-6', '2-3-2-pull-2-3', '5-6-3-2-slipR-2-3', '1b-2b-3-2-roll-3-2'],
+  5: ['1-2-3-2-roll-2-3-2', '1-1-2-3b-3-2', 'slipL-3-2-3-roll-3', '1-2-3-4', '2-3-2-pull-2-3', '5-6-3-2-slipR-2-3', '1b-2b-3-2-roll-3-2'],
 };
 
 /** Pick a combo for a difficulty level (1..10). Weight list nudges toward weak punches. */
@@ -130,14 +132,3 @@ export class ComboPicker {
     return this.remember(parseCombo(pool[Math.floor(this.rand() * pool.length)]));
   }
 }
-
-export const NUMBER_SYSTEM: { num: string; name: string; desc: string }[] = [
-  { num: '1', name: 'Jab', desc: 'Lead straight' },
-  { num: '2', name: 'Cross', desc: 'Rear straight' },
-  { num: '3', name: 'Lead hook', desc: 'Lead hand, elbow at 90°' },
-  { num: '4', name: 'Rear hook', desc: 'Rear hand hook' },
-  { num: '5', name: 'Lead uppercut', desc: 'Lead hand, from below' },
-  { num: '6', name: 'Rear uppercut', desc: 'Rear hand, from below' },
-  { num: 'B', name: 'Body', desc: 'Add "body" (e.g. 3 body) to go downstairs' },
-  { num: 'Slip / Roll / Duck', name: 'Defense', desc: 'Move your head off the line' },
-];

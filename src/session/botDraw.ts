@@ -5,16 +5,20 @@
 // He has weight: hands, hips and shoulders are springs chasing their targets, so nothing pops, the
 // pads snap up and settle, and a hit knocks the pad back through the arm into his shoulders. Feet
 // stay planted until the body has moved away from them, then take a step.
-import type { AttackCue, BotCombo, Cue, MittCue, TellKind } from '../engine/padBot';
+import { displayToken } from '../engine/combos';
+import type { AttackCue, BotCombo, ComboShow, MittCue, TellKind } from '../engine/padBot';
 import type { PunchBase, Vec3 } from '../engine/types';
 import type { Pose } from '../engine/synthPose';
 import type { HandStyle } from '../three/figure';
-import { build, stance, type Body } from '../three/technique';
+import { bodyAt, build, stance, type Body } from '../three/technique';
+import type { DemoMove } from '../ui/StickFigure';
 
 export interface BotScene {
   stance: 'orthodox' | 'southpaw';
   beatMs: number;
   combo: BotCombo | null;
+  /** he's showing a combination: throws it himself instead of holding for you */
+  show?: ComboShow | null;
   /** how obvious tells are: 1 = teaching, 0.55 = subtle (high level) */
   tellAmp: number;
   /** show the tell's name on screen while it happens (learning mode) */
@@ -102,6 +106,29 @@ export interface BotFrame {
   hands: { left: HandStyle; right: HandStyle; mood?: { effort: number; exertion: number; watchViewer: number } };
   mitts: { side: number; cue: MittCue; lit: number }[];
   attack: AttackCue | null;
+  /** the move he's showing right now, and on which side of the picture it lands */
+  demo: { label: string; side: number; age: number } | null;
+}
+
+/** The body of the move he's showing, as a boxer in your stance. */
+function showBody(sc: BotScene, now: number): { b: Body; i: number; move: DemoMove; side: number } | null {
+  const s = sc.show;
+  if (!s) return null;
+  const i = s.index(now + SHOW_LAG_MS), tok = s.combo[i], south = sc.stance === 'southpaw';
+  if (!tok) return { b: showStance(bodyAt('guard', 0), south), i, move: 'guard', side: 0 };
+  const move: DemoMove = tok.kind === 'defense' ? tok.move : tok.target === 'body' && !tok.base.endsWith('Uppercut') ? (`${tok.base}Body` as DemoMove) : tok.base;
+  const lead = tok.kind === 'punch' && tok.num % 2 === 1;
+  const side = tok.kind === 'defense' ? 0 : (lead ? 1 : -1) * (south ? -1 : 1);
+  return { b: showStance(bodyAt(move, s.progress(now + SHOW_LAG_MS, i), south), south), i, move, side };
+}
+/** the springs trail by about this much */
+const SHOW_LAG_MS = 50;
+/** bodyAt is always orthodox: mirror it for a southpaw (his feet stay where they are, so his hips turn less). */
+function showStance(b: Body, south: boolean): Body {
+  const flip = (q: Vec3 | null | undefined) => (q ? v(-q.x, q.y, q.z) : null);
+  if (!south) return { ...b, hips: b.hips * 0.8 };
+  return { ...b, hips: -b.hips * 0.4, chest: -b.chest * 0.8, tilt: -b.tilt, lean: flip(b.lean)!, head: flip(b.head)!, liftL: b.liftR, liftR: b.liftL,
+    lw: flip(b.rw), rw: flip(b.lw), lBend: flip(b.rBend) ?? undefined, rBend: flip(b.lBend) ?? undefined, headYaw: -(b.headYaw ?? 0) };
 }
 
 export function botFrame(sc: BotScene, now: number): BotFrame {
@@ -120,7 +147,8 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   const leadSide = sc.stance === 'orthodox' ? -1 : 1;
   const beat = ((now % sc.beatMs) / sc.beatMs) * TAU;
   const cues = sc.combo?.cues ?? [];
-  const idleBetween = !sc.combo || sc.resting;
+  const demo = sc.resting ? null : showBody(sc, now);
+  const idleBetween = (!sc.combo && !demo) || sc.resting;
   const attack = cues.find((c): c is AttackCue => c.kind === 'attack' && now >= c.tellAt - 50 && now <= c.at + 650) ?? null;
   // His own swinging hand: a jab or lead hook comes from his lead (left) hand = +x.
   const atk = attack ? (attack.attack === 'jab' || attack.attack === 'leadHook' ? 1 : -1) : 0;
@@ -156,6 +184,12 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
     lean.z -= 0.07 * thrown;
   }
 
+  if (demo) {
+    hips = demo.b.hips; chest = demo.b.chest; drop = demo.b.drop + 0.01; tilt = demo.b.tilt; lift = 0;
+    lean.x = demo.b.lean.x; lean.y = demo.b.lean.y; lean.z = demo.b.lean.z;
+    root.x -= sway; root.z -= 0.04;
+  }
+
   // --- hits: the pad is knocked back, the shoulder gives, the body rocks ---
   const hit = (side: number, power: number, spot: { normal: Vec3 } | null) => {
     const i = side > 0 ? 0 : 1, n = spot ? spot.normal : v(0, 0, -1), l = Math.hypot(n.x, n.y, n.z) || 1, k = 1.3 + 2.6 * power;
@@ -180,12 +214,12 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
     st.root.set(root); st.lean.set(lean); st.hips.set(hips); st.chest.set(chest); st.drop.set(drop); st.tilt.set(tilt); st.lift.set(lift);
     for (let i = 0; i < 2; i++) { st.feet[i] = foot(i); st.feet[i].at.x += root.x; st.feet[i].at.z += root.z; }
   } else {
-    const quick = strike > 0 ? 26 : 11;
+    const quick = strike > 0 || demo ? 26 : 11;
     st.root.step(root, strike > 0 ? 18 : 8, 1, dt); st.lean.step(lean, quick, 0.75, dt);
     st.hips.step(hips, quick, 0.85, dt); st.chest.step(chest, quick, 0.7, dt);
-    st.drop.step(drop, 14, 0.8, dt); st.tilt.step(tilt, 12, 0.9, dt); st.lift.step(lift, 18, 0.8, dt);
+    st.drop.step(drop, demo ? 24 : 14, 0.8, dt); st.tilt.step(tilt, 12, 0.9, dt); st.lift.step(lift, 18, 0.8, dt);
   }
-  st.effort += ((attack ? 0.35 * amp + 0.65 * thrown : 0) - st.effort) * (1 - Math.exp(-dt * 7));
+  st.effort += ((attack ? 0.35 * amp + 0.65 * thrown : demo && demo.side ? 0.45 : 0) - st.effort) * (1 - Math.exp(-dt * 7));
 
   // --- feet: planted, one step at a time, when the body has left them behind ---
   const rx = st.root.x.x, rz = st.root.z.x;
@@ -211,6 +245,8 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   b.leadPivot = 8; b.rearPivot = -28; b.rearHeel = 0.012 + 0.07 * thrown * (atk < 0 ? 1 : 0.4);
   b.head = v(0.012 * Math.sin(t * 0.23 * TAU + 2), 0.006 * Math.sin(t * 0.41 * TAU + 0.5), 0);
   if (tell === 'eyes') b.head = add(b.head, v(-atk * 0.03 * amp, 0.03 * amp, -0.03 * amp));
+
+  if (demo) { b.liftL = demo.b.liftL; b.liftR = demo.b.liftR; b.tuck = demo.b.tuck; b.head = add(b.head, demo.b.head); }
 
   // --- hands: relative to the hips and the height of the chest ---
   const cy = st.drop.x - 0.45;
@@ -272,6 +308,14 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
     const g = of(-s); // the other mitt stays home and covers his chin
     if (!mitts.some((m) => m.side === -s)) g.p = lerp3(g.p, rel(v(-s * 0.13, -0.52, -0.24)), amp * (1 - after));
   }
+  if (demo) for (const s of [1, -1]) { // he throws it himself, mitts on
+    const h = of(s), q = s > 0 ? demo.b.lw : demo.b.rw, on = demo.side === s;
+    if (!q) continue;
+    h.p = v(rx + q.x, st.drop.x - demo.b.drop + q.y, rz + q.z);
+    h.n = !on ? v(-s * 0.3, 0.1, -1) : demo.move.includes('Hook') ? v(-s * 0.8, 0, -0.6) : demo.move.includes('Upper') ? v(0, -0.8, -0.6) : v(0, 0, -1);
+    h.w = 40; h.z = 0.95;
+    if (on) { h.style.color = 0xffd400; h.style.glow = 0.35; }
+  }
   // the springs run relative to the hips, so his hands travel with him when he steps
   const hip = v(rx, st.drop.x, rz), off = v(-rx, -st.drop.x, -rz);
   aim.forEach((h, i) => {
@@ -283,11 +327,13 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   b.lw = add(hip, st.hand[0].get()); b.rw = add(hip, st.hand[1].get());
   const up = (s: number) => (hook && atk === s ? Math.max(thrown, tell === 'elbow' ? amp * (1 - after) : 0) : 0);
   b.lBend = lerp3(v(0.45, 1, 0.3), v(1, -0.4, 0.3), up(1)); b.rBend = lerp3(v(-0.45, 1, 0.3), v(-1, -0.4, 0.3), up(-1));
+  if (demo) { b.lBend = demo.b.lBend ?? b.lBend; b.rBend = demo.b.rBend ?? b.rBend; }
 
   return {
     pose: build(b),
     hands: { left: aim[0].style, right: aim[1].style, mood: { effort: clamp01(st.effort), exertion: sc.resting ? 0.75 : idleBetween ? 0.35 : 0.55, watchViewer: tell === 'eyes' ? 0.1 : 0.55 } },
     mitts, attack,
+    demo: demo && demo.i >= 0 ? { label: displayToken(sc.show!.combo[demo.i]), side: demo.side, age: now - sc.show!.at[demo.i] } : null,
   };
 }
 
@@ -322,7 +368,8 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, W: number, H: number,
       ctx.globalAlpha = m.lit >= 1 ? 1 : 0.7;
       ctx.font = FONT(r * (m.lit >= 1 ? 1.45 : 1.05));
       ctx.lineWidth = Math.max(7, r * 0.22); ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
-      const txt = `${c.token.num}${c.token.target === 'body' ? 'B' : ''}`;
+      const txt = displayToken(c.token);
+      if (txt.length > 2) ctx.font = FONT(r * (m.lit >= 1 ? 0.8 : 0.6));
       ctx.strokeText(txt, q.x, q.y + r * 0.04); ctx.fillText(txt, q.x, q.y + r * 0.04);
     } else if (age < 700) {
       const k = age / 700, e = 1 - (1 - k) ** 3;
@@ -351,6 +398,19 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, W: number, H: number,
     }
     ctx.restore();
   }
+  if (sc.show && !sc.resting) {
+    ctx.font = FONT(unit * 0.36);
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 7; ctx.fillStyle = ACCENT;
+    ctx.strokeText('WATCH', W / 2, H * 0.14); ctx.fillText('WATCH', W / 2, H * 0.14);
+    const d = f.demo;
+    if (d && d.age > -60) { // the call pops up where the punch lands
+      const q = d.side ? mittAt(d.side) : { x: W / 2, y: H * 0.3, r: 30 }, r = Math.max(18, q.r), pop = 1 + 0.35 * Math.max(0, 1 - (d.age + 60) / 120);
+      ctx.font = FONT(r * (d.label.length > 2 ? 0.95 : 1.6) * pop);
+      ctx.lineWidth = Math.max(7, r * 0.22); ctx.fillStyle = '#fff';
+      const x = Math.max(ctx.measureText(d.label).width / 2 + 8, Math.min(W - ctx.measureText(d.label).width / 2 - 8, q.x));
+      ctx.strokeText(d.label, x, q.y); ctx.fillText(d.label, x, q.y);
+    }
+  }
   const a = f.attack;
   if (a && sc.labelTells && now < a.at + 400) {
     ctx.font = FONT(unit * 0.36);
@@ -371,10 +431,4 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, W: number, H: number,
     ctx.strokeText(sc.banner.text, W / 2, H * 0.27 - k * 30); ctx.fillText(sc.banner.text, W / 2, H * 0.27 - k * 30);
     ctx.restore();
   }
-}
-
-/** Cue label for the HUD chips. */
-export function cueLabel(c: Cue): string {
-  if (c.kind === 'mitt') return `${c.token.num}${c.token.target === 'body' ? 'B' : ''}`;
-  return c.feint ? 'FEINT' : c.attack.includes('Hook') ? 'ROLL' : 'SLIP';
 }

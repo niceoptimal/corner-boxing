@@ -64,7 +64,7 @@ export function normalizeSettings(x: unknown): Settings {
   oneOf('units', ['metric', 'imperial']);
   oneOf('model', ['lite', 'full']);
   oneOf('sessionMinutes', [30, 35, 40, 45]);
-  for (const k of ['voice', 'overlay', 'sfx', 'debug', 'recordDrills', 'onboarded', 'learnStyle'] as const) oneOf(k, [true, false]);
+  for (const k of ['voice', 'showCombos', 'overlay', 'sfx', 'debug', 'recordDrills', 'onboarded', 'learnStyle'] as const) oneOf(k, [true, false]);
   s.voiceRate = Math.max(0.8, Math.min(1.6, num(s.voiceRate, DEFAULT_SETTINGS.voiceRate)));
   s.weeklyGoal = Math.max(1, Math.min(7, Math.round(num(s.weeklyGoal, DEFAULT_SETTINGS.weeklyGoal))));
   return s;

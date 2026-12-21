@@ -562,9 +562,8 @@ export function judgePunch(
   return { status: 'clean' };
 }
 
-export const PUNCH_NUMBER: Record<PunchBase, number> = {
-  jab: 1, cross: 2, leadHook: 3, rearHook: 4, leadUppercut: 5, rearUppercut: 6,
-};
+/** What it's called on the pads. Uppercuts have no number there: they're called by name. */
+export const PUNCH_NUMBER: Partial<Record<PunchBase, number>> = { jab: 1, cross: 2, leadHook: 3, rearHook: 4 };
 export const PUNCH_NAME: Record<PunchBase, string> = {
   jab: 'jab', cross: 'cross', leadHook: 'lead hook', rearHook: 'rear hook', leadUppercut: 'lead uppercut', rearUppercut: 'rear uppercut',
 };
