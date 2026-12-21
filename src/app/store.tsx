@@ -24,7 +24,8 @@ export type Route =
   | { name: 'recordings' }
   | { name: 'settings' }
   | { name: 'numbers' }
-  | { name: 'trackcheck' };
+  | { name: 'trackcheck' }
+  | { name: 'testround' };
 
 /** One screen on the stack. Screens below the top stay mounted, so they keep their scroll and state. */
 export interface Entry { key: number; route: Route }

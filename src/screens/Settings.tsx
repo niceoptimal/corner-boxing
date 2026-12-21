@@ -104,6 +104,7 @@ export function Settings() {
       <div className="card">
         <Link label="Calibration" hint={!calib ? 'Teaches the app your reach and guard' : calib.stance !== s.stance ? 'Made for your other stance: do it again' : undefined} to={{ name: 'calibrate' }} value={calib ? fmtDate(calib.createdAt) : 'Not done'} />
         <Link label="Tracking check" hint="18 called punches: how well does it read you here?" to={{ name: 'trackcheck' }} value={d.lastCheck ? `${d.lastCheck.score}/100` : undefined} />
+        <Link label="Test round" hint="3 minutes, every punch and combination. Makes one file you can send to improve the tracking" to={{ name: 'testround' }} />
         <Link label="Placement test" hint="Sets your level and skips lessons you know" to={{ name: 'onboarding' }} value={`Level ${d.difficulty.level.toFixed(1)}`} />
         <Row label="Learns your style" hint={styleLine(s.learnStyle, s.stance, style)}><Toggle label="Learns your style" on={s.learnStyle} onChange={(v) => u({ learnStyle: v })} /></Row>
         <p className="small muted" style={{ margin: '0 0 10px' }}>Helps the app tell your punches apart, mostly if you throw them in an unusual way. For an average style it changes little. Your form is judged just as strictly. Stays on this phone.</p>

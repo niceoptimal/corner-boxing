@@ -42,6 +42,14 @@ describe('fight camp', () => {
       expect(base).toEqual(plan(minutes, level)); // the plan itself isn't touched
     }
   });
+  it('makes room for six long rounds instead of doubling the day', () => {
+    for (const minutes of [30, 45]) {
+      const c = camp(42, { rounds: 6 }), w = campWorkout(plan(minutes), c, at(c, 12));
+      expect(w.blocks.find((b) => b.kind === 'pads')).toMatchObject({ rounds: 6, roundSec: 180 });
+      expect(w.blocks[0].kind).toBe('rope');
+      expect(w.estMinutes).toBeLessThanOrEqual(Math.max(minutes + 3, 34));
+    }
+  });
   it('changes nothing once it’s over, and ignores broken data', () => {
     const c = camp(20), p = plan();
     expect(campWorkout(p, c, at(c, -3))).toBe(p);

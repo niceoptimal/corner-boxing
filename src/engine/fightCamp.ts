@@ -95,5 +95,10 @@ export function campWorkout(plan: WorkoutPlan, c: Camp, now: number): WorkoutPla
     if (i < 0 || (kind === 'pads' && phase !== 'build' && phase !== 'sharpen')) continue;
     while (sum() > plan.minutes + 3) { const b = blocks[i] as Extract<Block, { kind: 'pads' | 'shadow' }>; if (b.rounds <= 1) break; blocks[i] = { ...b, rounds: b.rounds - 1 }; }
   }
+  // long fight rounds fill the day by themselves: the extras go before the rounds do
+  if (phase === 'peak') for (const kind of ['conditioning', 'drill', 'shadow'] as const) {
+    const i = blocks.findIndex((b) => b.kind === kind);
+    if (i >= 0 && sum() > plan.minutes + 3) blocks.splice(i, 1);
+  }
   return { ...plan, blocks, estMinutes: Math.round(sum()) };
 }

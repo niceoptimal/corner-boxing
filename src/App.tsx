@@ -23,6 +23,7 @@ const SCREENS: Record<Exclude<Route['name'], 'home'>, LazyView<{ id: string }>> 
   lessons: lazyView(() => import('./screens/Lessons').then((m) => m.Lessons), loading('Lessons')),
   lesson: lazyView(() => import('./screens/Lesson').then((m) => m.Lesson), loading('Lesson')),
   numbers: lazyView(() => import('./screens/Numbers').then((m) => m.Numbers), loading('Punch numbers')),
+  testround: lazyView(() => import('./screens/TestRound').then((m) => m.TestRound), plain),
   trackcheck: lazyView(() => import('./screens/TrackCheck').then((m) => m.TrackCheck), plain),
   conditioning: lazyView(() => import('./screens/Conditioning').then((m) => m.Conditioning), loading('Conditioning')),
   progress: lazyView(() => import('./screens/Progress').then((m) => m.Progress), loading('Progress')),
@@ -51,7 +52,7 @@ function usePreload(on: boolean) {
     const t = setTimeout(async () => {
       const S = SCREENS;
       for (const load of [PadHolder.preload, S.today.preload, S.lessons.preload, S.lesson.preload, S.progress.preload, S.pads.preload, S.shadow.preload, S.timer.preload,
-        S.settings.preload, S.conditioning.preload, S.numbers.preload, S.recordings.preload, S.camp.preload, Demo3D.preload, loadSessions, S.calibrate.preload, S.trackcheck.preload]) {
+        S.settings.preload, S.conditioning.preload, S.numbers.preload, S.recordings.preload, S.camp.preload, Demo3D.preload, loadSessions, S.calibrate.preload, S.trackcheck.preload, S.testround.preload]) {
         if (stop) return;
         await idle();
         await load().catch(() => {});
