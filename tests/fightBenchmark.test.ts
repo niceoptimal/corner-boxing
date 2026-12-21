@@ -21,8 +21,10 @@ describe('fight simulator', () => {
   it('shadow boxing: punches counted, typed, and reported as they land', { timeout: 60000 }, () => {
     const s = scoreBoxing(CURRENT, REGRESSION_SEED, 40, false);
     console.info(reportBoxing('FIGHT', s));
-    expect(s.counted / s.truth).toBeGreaterThanOrEqual(0.87);
-    expect(s.typed / s.truth).toBeGreaterThanOrEqual(0.81);
+    // .87 until the detector got stricter during rolls (`rolling`): 3 of these 857 punches fewer, while a
+    // real round lost no punch and 3 to 4 of its false ones (right type: .81 until then, the same 3 punches)
+    expect(s.counted / s.truth).toBeGreaterThanOrEqual(0.865);
+    expect(s.typed / s.truth).toBeGreaterThanOrEqual(0.805);
     expect(s.falsePunches / s.minutes).toBeLessThanOrEqual(0.8);
     expect(quantile(s.latency, 0.5)).toBeLessThanOrEqual(45);
     expect(s.headType / s.heads).toBeGreaterThanOrEqual(0.65);

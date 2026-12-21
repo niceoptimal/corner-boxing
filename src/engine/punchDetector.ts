@@ -98,6 +98,9 @@ export const GATES = {
   flipSpeed: 11, // sw/s: the fist must really have whipped across
   flipMs: 200, // unless it lasts: then they really turned
   flipWait: 60, // ms after it to wait for the ordinary way
+  acceptRoll: 0.9, // ...while the whole body goes down or comes up: rolling under with the hands at home looks like a cross
+  roll: 0.17, // how far the shoulders move up or down for that (torso lengths)
+  rollHome: 0.3, // ...and how little the fist's distance from the chin changes (shoulder widths): a dip into a body shot sends it out
   acceptSlow: 0.8, // ...and for strokes slower than this person's punches usually are (`late` below)
   acceptFinal: 0.35, // ...and when looked at again with the whole stroke known
 };
@@ -164,6 +167,15 @@ function lateSpeed(h: Sample[], peak: Sample): number {
 }
 
 const ownCrossed = (path: Sample[], peak: Sample) => path.some((x) => x.crossed === 1 && Math.abs(x.t - peak.t) < 2 * CROSS_MS);
+/** The body went down or came up a lot around this stroke while the fist stayed by the chin: a roll or a duck. */
+export const rolling = (h: Pick<Sample, 't' | 'shImgY' | 'torsoImg' | 'guardDist'>[], peak: Pick<Sample, 't' | 'torsoImg'>) => {
+  let lo = Infinity, hi = -Infinity, near = Infinity, out = -Infinity;
+  for (const x of h) if (peak.t - x.t < 350) {
+    lo = Math.min(lo, x.shImgY); hi = Math.max(hi, x.shImgY);
+    near = Math.min(near, x.guardDist); out = Math.max(out, x.guardDist);
+  }
+  return out - near < GATES.rollHome && (hi - lo) / Math.max(0.02, peak.torsoImg) >= GATES.roll;
+};
 const otherCrossed = (path: Sample[], peak: Sample) => path.some((x) => x.crossed === -1 && Math.abs(x.t - peak.t) <= CROSS_MS);
 
 /** The full description of a stroke that the model reads: the 11 stored features plus speed,
@@ -542,7 +554,7 @@ export class PunchDetector {
     const probs = runPunchModel(f, new Float64Array(4));
     if (!this.onStroke && justComingHome(f)) return turned;
     // Only one arm swung across just now: the other one hardly landed in the same moment.
-    const need = otherCrossed(path, peak) ? GATES.acceptOther : ownCrossed(path, peak) ? GATES.acceptCrossed : lateSpeed(h, peak) < this.lateGate ? GATES.acceptSlow : probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept;
+    const need = rolling(h, peak) ? GATES.acceptRoll : otherCrossed(path, peak) ? GATES.acceptOther : ownCrossed(path, peak) ? GATES.acceptCrossed : lateSpeed(h, peak) < this.lateGate ? GATES.acceptSlow : probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept;
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
     if (forced === false || (forced === undefined && shifted(1 - probs[0], -this.strictness) < need)) {
       const q = st.flip;
