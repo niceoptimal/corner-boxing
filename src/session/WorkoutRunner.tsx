@@ -4,9 +4,9 @@ import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { blockMinutes, type Block } from '../engine/adaptive';
-import { MetricsCollector, totalPunches } from '../engine/metrics';
+import { MetricsCollector } from '../engine/metrics';
 import { nextFocus, type WeakPoint } from '../engine/skillModel';
-import { finishSession, loadDifficulty } from '../data/progress';
+import { finishSession, hasContent, loadDifficulty } from '../data/progress';
 import type { SessionType } from '../data/db';
 import { Coach } from './coach';
 import { finalLine } from './coachLines';
@@ -19,7 +19,7 @@ import { RopeRunner } from './RopeRunner';
 import { CooldownRunner } from './CooldownRunner';
 import { Summary } from './Summary';
 import { holdPersonal } from './personal';
-import { capital, Live, useTick, type SessionCtx } from './common';
+import { capital, cornerOf, Live, useTick, type SessionCtx } from './common';
 import { keepAwake } from '../lib/wakeLock';
 
 const BETWEEN_SEC = 12;
@@ -50,7 +50,8 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   const save = async () => {
     const dur = startedAt.current ? Math.round((Date.now() - startedAt.current) / 1000) : 0;
     const notes = metrics.m.gassed.map((g) => `${capital(g.block)}: stopped at ${g.at}, recovered, and the rest was eased.`);
-    const id = await finishSession({ date: startedAt.current || Date.now(), type, title, durationSec: dur, metrics: metrics.m, notes, level }, { adapt: type !== 'timer' });
+    const corner = cornerOf(metrics.m, settings.stance).notes;
+    const id = await finishSession({ date: startedAt.current || Date.now(), type, title, durationSec: dur, metrics: metrics.m, notes, level, ...(corner.length ? { corner: corner.slice() } : {}) }, { adapt: type !== 'timer' });
     return { dur, notes, saved: id !== null };
   };
   const saveRef = useRef(save); saveRef.current = save;
@@ -58,7 +59,7 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   useEffect(() => () => {
     coach.stop(); keepAwake(false);
     // Left with the back gesture: what you did still counts.
-    if (!ended.current && startedAt.current && (totalPunches(metrics.m) || Object.keys(metrics.m.reps).length || metrics.m.plankSec)) { ended.current = true; saveRef.current().catch(() => {}); }
+    if (!ended.current && startedAt.current && hasContent(metrics.m)) { ended.current = true; saveRef.current().catch(() => {}); }
   }, [coach, metrics]);
 
   const end = async (early: boolean) => {

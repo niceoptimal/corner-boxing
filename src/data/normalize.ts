@@ -4,6 +4,7 @@
 import { emptyMetrics, type PunchStat, type SessionMetrics } from '../engine/metrics';
 import { emptySkillModel, SKILL_KEYS, type SkillModel } from '../engine/skillModel';
 import type { PunchBase } from '../engine/types';
+import type { Verdict } from '../session/cornerMan';
 import type { SessionRecord, SessionType } from './db';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 
@@ -32,6 +33,7 @@ export function normalizeMetrics(x: unknown): SessionMetrics {
   return out;
 }
 
+const VERDICTS: Verdict[] = ['first', 'better', 'same', 'worse', 'unclear'];
 const TYPES: SessionType[] = ['workout', 'pads', 'shadow', 'drill', 'conditioning', 'lesson', 'timer', 'placement', 'calibration'];
 const TYPE_TITLE: Record<SessionType, string> = {
   workout: 'Workout', pads: 'Virtual pads', shadow: 'Shadowboxing', drill: 'Drill', conditioning: 'Conditioning', lesson: 'Lesson', timer: 'Round timer', placement: 'Placement test', calibration: 'Calibration',
@@ -48,6 +50,8 @@ export function normalizeSession(x: unknown): SessionRecord | null {
     durationSec: pos(x.durationSec), metrics: normalizeMetrics(x.metrics),
     notes: Array.isArray(x.notes) ? x.notes.filter((n): n is string => typeof n === 'string') : [],
   };
+  const corner = Array.isArray(x.corner) ? x.corner.filter(isObj).filter((n) => typeof n.title === 'string' && VERDICTS.includes(n.verdict as Verdict)) : [];
+  if (corner.length) s.corner = corner.map((n) => ({ block: String(n.block ?? ''), round: pos(n.round), title: n.title as string, n: pos(n.n), verdict: n.verdict as Verdict }));
   if (typeof x.id === 'number') s.id = x.id;
   if (typeof x.level === 'number' && Number.isFinite(x.level)) s.level = x.level;
   return s;

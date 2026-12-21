@@ -3,6 +3,7 @@ import { adaptLevel, type Difficulty } from '../engine/adaptive';
 import { avgGuardReturn, cleanPct, emptyMetrics, overallCleanPct, totalPunches, type SessionMetrics } from '../engine/metrics';
 import { findWeakPoints, updateSkills, type SkillModel, type WeakPoint } from '../engine/skillModel';
 import { dataChanged, db, getKV, setKV, type SessionRecord } from './db';
+import { existingLog } from '../session/review/moments';
 import { isObj, normalizeLevel, normalizeMetrics, normalizeSkills } from './normalize';
 
 export interface WeakHistory { [id: string]: { label: string; points: { date: number; rate: number }[]; resolved?: boolean } }
@@ -41,9 +42,13 @@ async function recentPunchWork(): Promise<SessionMetrics[]> {
   return out;
 }
 
+/** Anything in it worth keeping, however short it was? */
+export function hasContent(m: SessionMetrics): boolean {
+  return totalPunches(m) > 0 || Object.keys(m.reps).length > 0 || m.combos.total > 0 || m.plankSec > 0 || m.head.called > 0 || !!existingLog(m)?.size;
+}
+
 export async function finishSession(rec: Omit<SessionRecord, 'id'>, opts: { adapt?: boolean } = {}) {
-  const hasData = totalPunches(rec.metrics) > 0 || Object.keys(rec.metrics.reps).length > 0 || rec.metrics.combos.total > 0 || rec.metrics.plankSec > 0;
-  if (!hasData && rec.durationSec < 60) return null;
+  if (!hasContent(rec.metrics) && rec.durationSec < 60) return null;
   const id = await db.sessions.add(rec as SessionRecord);
   const skills = updateSkills(await loadSkills(), rec.metrics, rec.date);
   await setKV('skills', skills);

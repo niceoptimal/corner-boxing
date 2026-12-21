@@ -3,6 +3,7 @@ import Dexie, { type Table } from 'dexie';
 import type { SessionMetrics } from '../engine/metrics';
 import type { Flag, PoseSample } from '../lib/recorder';
 import { existingLog, type Moment, type ReviewLog } from '../session/review/moments';
+import type { CornerNote } from '../session/cornerMan';
 
 export type SessionType = 'workout' | 'pads' | 'shadow' | 'drill' | 'conditioning' | 'lesson' | 'timer' | 'placement' | 'calibration';
 
@@ -14,6 +15,8 @@ export interface SessionRecord {
   durationSec: number;
   metrics: SessionMetrics;
   notes: string[]; // e.g. "Gassed at 6/10 push-ups"
+  /** what the corner man had you work on, round by round */
+  corner?: CornerNote[];
   level?: number;
 }
 

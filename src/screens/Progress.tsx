@@ -12,6 +12,7 @@ import { BarChart, LineChart, Spark } from '../ui/charts';
 import { CountUp, Empty, Page, Seg, Stat, fmtAgo, fmtDate, fmtDur, fmtTime, pct, plural } from '../ui/components';
 import { Sheet, askSheet, toast } from '../ui/sheet';
 import { MistakeReview, ReviewButton, useMistakes } from '../session/review/entry';
+import { CornerStory } from '../session/CornerStory';
 import type { Moment } from '../session/review/moments';
 import { PUNCH_LABEL, byMonth, cleanPoints, cleanReps, inRange, punches, returnPoints, trend, weakName, weakNow, weakShort, weekBars, type Range } from './progressStats';
 
@@ -216,6 +217,7 @@ function SessionSheet({ x, onClose, onReview }: { x: SessionRecord; onClose: () 
       })}
       {reps.map(([id, r]) => <div key={id} className="kv"><span>{EXERCISES[id]?.name ?? id}</span><b className="num">{r.clean} clean{r.flawed ? `, ${r.flawed} redone` : ''}</b></div>)}
       {m.plankSec > 0 && <div className="kv"><span>Plank</span><b className="num">{fmtDur(m.plankSec)}</b></div>}
+      {!!x.corner?.length && <CornerStory notes={x.corner} />}
       {x.notes.map((n, i) => <p key={i} className="small muted">{n}</p>)}
       {!tp && !reps.length && !m.plankSec && !x.notes.length && <p className="muted">Time only: nothing was tracked with the camera.</p>}
     </Sheet>

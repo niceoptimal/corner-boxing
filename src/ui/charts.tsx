@@ -1,6 +1,6 @@
 // Small SVG charts (no chart library: small bundle, works offline). Drawn at the real pixel size, so
 // text stays readable. Touch and drag (or arrow keys) to read any point; vertical swipes still scroll.
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 
 export interface Point { x: number; y: number; /** what this point is, e.g. "Tue 4 Mar · Pads" */ label: string }
 
@@ -29,16 +29,17 @@ export function niceTicks(lo: number, hi: number, count = 3): number[] {
   return out;
 }
 
+/** The width of whatever the ref is on. It may not be on screen (yet): a chart without points draws only a line of text. */
 function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
+  const [el, ref] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(0);
   useEffect(() => {
-    const el = ref.current!;
+    if (!el) return;
     const ro = new ResizeObserver(() => setW(Math.round(el.clientWidth)));
     setW(Math.round(el.clientWidth));
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [el]);
   return [ref, w] as const;
 }
 

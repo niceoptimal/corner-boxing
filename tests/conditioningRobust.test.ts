@@ -99,6 +99,15 @@ describe('reps under realistic filming', () => {
     });
   }
 
+  it('counts the small hops of someone who skips well, at any pace', () => {
+    for (const c of CAMS) for (const hz of [1.6, 2.1]) {
+      const n = play('jumpRope', (s) => { const h = 0.02 * Math.max(0, Math.sin(2 * Math.PI * hz * s)), j = standing(0.6); for (const k of Object.keys(j)) j[+k] = { ...j[+k], y: j[+k].y - h }; return j; }, 12, c, undefined, 3).verdicts.length;
+      expect(Math.abs(n - hz * 12)).toBeLessThanOrEqual(2);
+    }
+  });
+  it('slow squats are not skipping', () => {
+    for (const c of CAMS) expect(play('jumpRope', (s) => squat(0.2 * wave(s, 2, 8)), 18, c).verdicts).toEqual([]);
+  });
   it('standing still does not count as skipping', () => {
     for (const c of CAMS) expect(play('jumpRope', () => standing(0.6), 10, c).verdicts.length).toBeLessThanOrEqual(1);
   });

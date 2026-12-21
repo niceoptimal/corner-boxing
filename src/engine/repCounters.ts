@@ -286,12 +286,20 @@ export class PlankTimer extends RepCounter {
   }
 }
 
+/** Skipping is a steady rhythm, which tells small hops from tracking noise and from squats or steps. */
+const HOP_GAP = [200, 950] as const; // ms between two hops
+const SMALL_HOP = 0.0032, CLEAR_HOP = 0.0085; // of body height, above the running mean
+
 export class JumpRopeCounter extends RepCounter {
   private ema: number | null = null;
   private armed = true;
-  private amp = 0.016;
-  private lastCount = 0;
+  private amp = SMALL_HOP;
+  private top = 0;
   private lastSeen = 0;
+  /** hops seen but not counted yet, because there's no rhythm so far: when, and how high */
+  private waiting: { t: number; h: number }[] = [];
+  private inRhythm = false;
+  private last = -Infinity;
   update(f: PoseFrame): RepUpdate {
     const im = f.image;
     if (!ok(im[LM.leftHip]) || !ok(im[LM.rightHip]) || !ok(im[LM.nose])) return { events: [], cue: 'Stay in frame', phase: 'lost' };
@@ -303,15 +311,34 @@ export class JumpRopeCounter extends RepCounter {
     this.ema += (y - this.ema) * (1 - Math.exp(-(f.t - this.lastSeen) / 200)); // same at 15 and 60 fps
     this.lastSeen = f.t;
     const s = (this.ema - y) / bodyH; // + when above the running mean (in the air)
-    const hi = Math.max(0.007, this.amp * 0.45), lo = hi * 0.2;
+    if (f.t - this.last > HOP_GAP[1]) { this.inRhythm = false; this.waiting = []; this.amp = SMALL_HOP; }
+    const hi = Math.max(SMALL_HOP, this.amp * 0.45), lo = hi * 0.2;
     const events: RepEvent[] = [];
-    if (this.armed && s > hi && f.t - this.lastCount > 170) {
-      this.armed = false; this.lastCount = f.t;
-      this.amp = this.amp * 0.8 + s * 0.2;
-      events.push(this.emit(f.t, { status: 'clean' }));
-    } else if (!this.armed && s < lo) this.armed = true;
-    if (!this.armed) this.amp = Math.max(this.amp, s * 0.9);
+    if (this.armed && s > hi && f.t - this.last > HOP_GAP[0] - 30) { this.armed = false; this.top = s; this.hop(f.t, events); }
+    else if (!this.armed) {
+      this.top = Math.max(this.top, s);
+      if (this.waiting.length) this.waiting[this.waiting.length - 1].h = this.top;
+      if (s < lo) { this.armed = true; this.amp = this.amp * 0.7 + this.top * 0.3; }
+    }
     return { events, cue: null, phase: this.armed ? 'ground' : 'air' };
+  }
+
+  private hop(t: number, events: RepEvent[]) {
+    this.last = t;
+    if (this.inRhythm) { events.push(this.emit(t, { status: 'clean' })); return; }
+    const w = this.waiting;
+    w.push({ t, h: this.top });
+    // Clear hops need three in a row, tiny ones five very even ones. Then they all count.
+    for (const [n, h, even] of [[3, CLEAR_HOP, 0.45], [5, 0, 0.22]] as const) {
+      if (w.length < n) continue;
+      const l = w.slice(-n), gaps = l.slice(1).map((x, i) => x.t - l[i].t), mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      if (gaps.some((g) => Math.abs(g - mean) > even * mean) || l.slice(0, -1).some((x) => x.h < h)) continue;
+      this.inRhythm = true;
+      for (const x of l) events.push(this.emit(x.t, { status: 'clean' }));
+      this.waiting = [];
+      return;
+    }
+    if (w.length > 5) w.shift();
   }
 }
 

@@ -99,3 +99,16 @@ describe('with the database', () => {
     (db.recordings as unknown as { add: unknown }).add = add;
   });
 });
+
+it('keeps a very short session when it has a mistake in it, and the corner man’s notes', async () => {
+  await resetAll();
+  const { finishSession } = await import('../src/data/progress');
+  expect(await finishSession({ ...session(), durationSec: 20 })).toBeNull();
+  const note = { block: 'Pads', round: 1, title: 'Chin down', n: 3, verdict: 'first' as const };
+  const id = await finishSession({ ...session(2), durationSec: 20, corner: [note] });
+  expect(id).not.toBeNull();
+  const { normalizeSession } = await import('../src/data/normalize');
+  const saved = (await db.sessions.get(id!))!;
+  expect(normalizeSession(JSON.parse(JSON.stringify(saved)))!.corner).toEqual([note]);
+  expect(normalizeSession({ ...saved, corner: [{ title: 4 }, 'x'] })!.corner).toBeUndefined();
+});
