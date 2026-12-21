@@ -175,6 +175,12 @@ export function strokeFeatures(start: Sample, path: Sample[], peak: Sample, now:
   return f;
 }
 
+/** A hand that dropped and came back up to where it was: fast and upward like an uppercut, but it
+ * ends at home. A real uppercut finishes well out in front of where it dipped from. */
+export function justComingHome(f: number[]): boolean {
+  return f[33] > 0.5 && f[14] < 0.6 && f[13] - f[14] > 0.35 && Math.abs(f[36]) < 0.1 && Math.abs(f[37]) < 0.15 && Math.abs(f[38]) < 0.15;
+}
+
 export interface RuleScores { straight: number; hook: number; upper: number }
 
 export function ruleScores(f: number[]): RuleScores {
@@ -433,6 +439,7 @@ export class PunchDetector {
     const path = h.slice(fi), pre = beforeDip(h, fi);
     const f = strokeFeatures(start, path, peak, s, role, pre);
     const probs = runPunchModel(f, new Float64Array(4));
+    if (!this.onStroke && justComingHome(f)) return turned;
     const forced = this.onStroke?.(role, s.t, f, probs, start.t);
     if (forced === false || (forced === undefined && shifted(1 - probs[0], -this.strictness) < (probs[3] > probs[1] + probs[2] ? GATES.acceptUpper : GATES.accept))) return turned;
     const ev = this.describe(role, start, path, peak, f, probs, s.t, ff);
@@ -443,7 +450,7 @@ export class PunchDetector {
   private settle(role: HandRole, L: Live, ff: FrameFeatures): boolean {
     const f = strokeFeatures(L.start, L.path, L.peak, L.peak, role, L.pre);
     const p = runPunchModel(f, new Float64Array(4));
-    if (!this.onStroke && Math.max(1 - p[0], 1 - L.probs[0]) < GATES.acceptFinal) return false;
+    if (!this.onStroke && (justComingHome(f) || Math.max(1 - p[0], 1 - L.probs[0]) < GATES.acceptFinal)) return false;
     for (let i = 0; i < 4; i++) L.probs[i] = (L.probs[i] + p[i]) / 2;
     const id = L.ev.id;
     L.ev = { ...this.describe(role, L.start, L.path, L.peak, f, L.probs, L.peak.t, ff, id), provisional: false };

@@ -60,6 +60,15 @@ describe('punch detection + classification', () => {
     expect(ev.verdict.reason).toContain('right hand');
   });
 
+  it('a hand that drops and comes back up is not an extra uppercut', () => {
+    const out: string[] = [];
+    for (const kind of ['cross', 'leadHook', 'rearHook', 'rearUppercut'] as const) for (const backMs of [150, 200, 300]) for (let seed = 1; seed <= 4; seed++) {
+      const got = run(kind, { dropOtherHand: true, backMs, seed }).map((e) => e.base).join(' ');
+      if (got !== kind) out.push(`${kind} ${backMs} ms: ${got}`);
+    }
+    expect(out).toEqual([]);
+  });
+
   it('flags a slow return', () => {
     const [ev] = run('jab', { backMs: 1500 });
     expect(ev.verdict.status).toBe('flawed');
