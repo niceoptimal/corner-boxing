@@ -1,8 +1,8 @@
 // The test round: three minutes in which the coach calls everything that is hard to read - single
 // punches, fast doubles, combinations, rolling and bouncing without punching, and all of it once more
 // side-on. What was called is the truth, so it scores itself. Pure.
-import { PUNCH_LABELS } from './punchDetector';
-import type { HandRole, PunchBase, PunchEvent } from './types';
+import { PUNCH_LABELS, sideName } from './punchDetector';
+import type { HandRole, PunchBase, PunchEvent, Stance } from './types';
 
 export type Section = 'bounce' | 'singles' | 'combos' | 'rolls' | 'side';
 export interface Step {
@@ -14,7 +14,6 @@ export interface Step {
   show: string; say: string;
 }
 
-const NAME: Record<PunchBase, string> = { jab: 'Jab', cross: 'Cross', leadHook: 'Lead hook', rearHook: 'Rear hook', leadUppercut: 'Lead uppercut', rearUppercut: 'Rear uppercut' };
 const HAND: Record<PunchBase, HandRole> = { jab: 'lead', cross: 'rear', leadHook: 'lead', rearHook: 'rear', leadUppercut: 'lead', rearUppercut: 'rear' };
 const SINGLE_MS = 2600, COMBO_MS = 3400;
 const COMBOS: { p: PunchBase[]; show: string; say: string; n: number }[] = [
@@ -37,11 +36,12 @@ function shuffled<T>(bag: T[], rand: () => number): T[] {
   return out;
 }
 
-export function makeRound(start: number, rand: () => number): Step[] {
+export function makeRound(start: number, rand: () => number, stance: Stance = 'orthodox'): Step[] {
+  const name = (p: PunchBase) => { const n = sideName(p, stance); return n.charAt(0).toUpperCase() + n.slice(1); };
   const out: Step[] = [];
   let t = start;
   const add = (section: Section, kind: Step['kind'], ms: number, show: string, say: string, punches: PunchBase[] = []) => { out.push({ t, until: t + ms, section, kind, punches, show, say }); t += ms; };
-  const singles = (section: Section, each: number) => { for (const p of shuffled(PUNCH_LABELS.flatMap((b) => Array<PunchBase>(each).fill(b)), rand)) add(section, 'punch', SINGLE_MS, NAME[p], NAME[p], [p]); };
+  const singles = (section: Section, each: number) => { for (const p of shuffled(PUNCH_LABELS.flatMap((b) => Array<PunchBase>(each).fill(b)), rand)) add(section, 'punch', SINGLE_MS, name(p), name(p), [p]); };
   add('bounce', 'talk', 5500, 'Bounce, no punches', 'Hands up and bounce around, like between punches. Don’t throw anything.');
   add('bounce', 'still', 12_000, 'Bounce, no punches', '');
   add('singles', 'talk', 5500, 'One punch per call', 'Now one punch per call. Throw it, then back to guard.');

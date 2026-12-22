@@ -9,7 +9,7 @@ import { StartGate } from '../session/StartGate';
 import { Coach } from '../session/coach';
 import { makeCalls, scoreCheck, WINDOW_MS, type Call, type CheckScore } from '../engine/trackCheck';
 import { rng } from '../engine/combos';
-import { PUNCH_LABELS, PUNCH_NAME, PUNCH_NUMBER } from '../engine/punchDetector';
+import { PUNCH_LABELS, PUNCH_NAME, PUNCH_NUMBER, sideName } from '../engine/punchDetector';
 import type { TrackerOutput } from '../engine/tracker';
 import type { PoseFrame, PunchEvent } from '../engine/types';
 import { CountUp, Page, Stat } from '../ui/components';
@@ -83,7 +83,7 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>)
       said.current = idx;
       api.personal?.called(cs[idx].base, cs[idx].t, 'check');
       coach.sfx.beep();
-      coach.say(`${PUNCH_NAME[cs[idx].base]}`, 'essential', 'urgent');
+      coach.say(sideName(cs[idx].base, settings.stance), 'essential', 'urgent');
     }
     // Live feedback on the current call.
     if (idx >= 0) {
@@ -128,7 +128,7 @@ function CheckRunner({ onDone, onCancel }: { onDone: (r: Omit<Result, 'before'>)
           {cs && !cur && <div className="callout accent">Get ready</div>}
           {cur && (<>
             <div className="eyebrow accent" style={{ fontSize: 14 }}>Throw</div>
-            <div className={`callout ${ui.last === 'hit' ? 'good' : ui.last === 'wrong' || ui.last === 'miss' ? 'bad' : ''}`}>{PUNCH_NUMBER[cur.base] ? `${PUNCH_NUMBER[cur.base]} · ` : ''}{PUNCH_NAME[cur.base]}</div>
+            <div className={`callout ${ui.last === 'hit' ? 'good' : ui.last === 'wrong' || ui.last === 'miss' ? 'bad' : ''}`}>{PUNCH_NUMBER[cur.base] ? `${PUNCH_NUMBER[cur.base]} · ` : ''}{sideName(cur.base, settings.stance)}</div>
             <div className="check-mark">{ui.last === 'hit' ? <Check size={56} /> : ui.last === 'wrong' ? <Minus size={56} /> : ui.last === 'miss' ? <X size={56} /> : null}</div>
             <div className="check-say" role="status">{ui.last === 'wrong' ? 'Seen as another punch' : ui.last === 'miss' ? 'Not seen' : ''}</div>
           </>)}

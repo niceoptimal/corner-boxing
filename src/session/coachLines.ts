@@ -1,5 +1,5 @@
 // What the coach says, and when it's worth saying. Pure (no audio, no DOM) so it can be tested.
-import { handName } from '../engine/punchDetector';
+import { handName, sided } from '../engine/punchDetector';
 import type { FlawCode, HandRole, HeadMoveType, PunchBase, PunchEvent, Stance } from '../engine/types';
 import type { ComboToken } from '../engine/combos';
 import type { SessionMetrics } from '../engine/metrics';
@@ -20,7 +20,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A correction you can act on mid-round: which hand, which punch. */
 export function flawLine(code: FlawCode, base: PunchBase, hand: HandRole, stance: Stance, rand?: () => number): string {
-  const mine = handName(hand, stance), other = handName(hand === 'lead' ? 'rear' : 'lead', stance), p = SHORT[base];
+  const mine = handName(hand, stance), other = handName(hand === 'lead' ? 'rear' : 'lead', stance), p = sided(SHORT[base], stance);
   const L: Partial<Record<FlawCode, string[]>> = {
     otherHandDropped: [`${cap(other)} hand on your chin.`, `${cap(other)} hand’s dropping.`, `Keep that ${other} hand home.`],
     slowReturn: [`${cap(mine)} hand home faster.`, `Snap the ${p} back.`, `Quicker back to the chin.`],

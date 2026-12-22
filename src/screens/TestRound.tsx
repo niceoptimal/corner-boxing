@@ -79,7 +79,7 @@ function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: (
         return;
       }
       setClose(false);
-      st.steps = makeRound(out.t + 600, rng(Date.now() & 0xffff));
+      st.steps = makeRound(out.t + 600, rng(Date.now() & 0xffff), settings.stance);
       st.last = out.t;
     }
     const steps = st.steps, gap = out.t - st.last;

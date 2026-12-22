@@ -4,7 +4,7 @@ import { LM, dist } from './landmarks';
 import type { FrameFeatures } from './features';
 import type { CalibrationProfile, PoseFrame, PunchBase, PunchEvent, Stance, Vec3 } from './types';
 import { STEP_BACK, tooTight, type QualityResult } from './frameQuality';
-import { PUNCH_LABELS, PUNCH_NAME } from './punchDetector';
+import { PUNCH_LABELS, sideName } from './punchDetector';
 
 const plural = (s: string) => (s === 'cross' ? 'crosses' : `${s}s`);
 
@@ -86,7 +86,7 @@ export class CalibrationSession {
             this.step = 'punches';
             this.punchSince = t;
             const first = PUNCH_LABELS[0];
-            return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[first])}`, progress: 0, punch: first, punchCount: 0, say: `Guard recorded. Now throw ${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[first])}. Return to guard after each one.` };
+            return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(sideName(first, this.stance))}`, progress: 0, punch: first, punchCount: 0, say: `Guard recorded. Now throw ${PUNCHES_PER_TYPE} ${plural(sideName(first, this.stance))}. Return to guard after each one.` };
           }
           return { step: 'guard', prompt: 'Hold your guard', progress: p };
         }
@@ -97,7 +97,7 @@ export class CalibrationSession {
         const label = PUNCH_LABELS[this.punchIdx];
         const n = this.samples[label]?.length ?? 0;
         if (n >= PUNCHES_PER_TYPE || (t - this.punchSince > PUNCH_TYPE_TIMEOUT_MS && t - this.triedAt > STILL_TRYING_MS) || t - this.punchSince > PUNCH_TYPE_MAX_MS) return this.nextPunch(t);
-        return { step: 'punches', prompt: `${PUNCH_NAME[label]} — ${n}/${PUNCHES_PER_TYPE}`, progress: n / PUNCHES_PER_TYPE, punch: label, punchCount: n };
+        return { step: 'punches', prompt: `${sideName(label, this.stance)} — ${n}/${PUNCHES_PER_TYPE}`, progress: n / PUNCHES_PER_TYPE, punch: label, punchCount: n };
       }
       default:
         return { step: 'done', prompt: 'Calibration complete', progress: 1 };
@@ -125,12 +125,12 @@ export class CalibrationSession {
       return { step: 'done', prompt: 'Calibration complete', progress: 1, say: this.doneLine() };
     }
     const label = PUNCH_LABELS[this.punchIdx];
-    return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[label])}`, progress: 0, punch: label, punchCount: 0, say: `${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[label])}.` };
+    return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(sideName(label, this.stance))}`, progress: 0, punch: label, punchCount: 0, say: `${PUNCHES_PER_TYPE} ${plural(sideName(label, this.stance))}.` };
   }
 
   /** Honest about what it didn't get to see. */
   private doneLine(): string {
-    const few = PUNCH_LABELS.filter((l) => (this.samples[l]?.length ?? 0) < 2).map((l) => plural(PUNCH_NAME[l]));
+    const few = PUNCH_LABELS.filter((l) => (this.samples[l]?.length ?? 0) < 2).map((l) => plural(sideName(l, this.stance)));
     if (!few.length) return 'Calibration complete. Nice work.';
     if (few.length > 2) return 'Calibration saved, but I couldn’t see most of your punches well. Try again with more light, a bit further back.';
     return `Calibration saved. I didn’t see enough of your ${few.join(' and ')}, so those are read the general way.`;

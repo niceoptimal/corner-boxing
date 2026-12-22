@@ -1,4 +1,5 @@
 // Correction drill: repeat until N clean reps (strict criteria) or "I'm gassed".
+import { sided } from '../engine/punchDetector';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import type { DrillSpec } from '../engine/adaptive';
@@ -107,7 +108,7 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
       if (left <= 0) { finish(true); return; }
       coach.say(left === 1 ? 'One more.' : left <= 3 ? `${left} more.` : String(cleanRef.current), 'essential');
     } else if (r.verdict.status === 'unclear') {
-      const as = r.verdict.reason;
+      const as = r.verdict.reason && sided(r.verdict.reason, settings.stance);
       showFb(as ? capital(as) : 'Didn’t see it', 'accent', as ? 1800 : undefined);
       unclear.current++;
       if (as) { if (unclear.current % 2 === 1) coach.say(`That ${as} to me.`, 'essential'); }

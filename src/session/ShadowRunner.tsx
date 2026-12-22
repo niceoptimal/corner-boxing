@@ -1,6 +1,7 @@
 // Shadowboxing rounds: round timer, occasional callouts, live punch count, guard warnings,
 // end-of-round report. The coach talks like one: repeated mistakes get a correction, fixed ones
 // get a "better", and there's room to breathe in between.
+import { sided } from '../engine/punchDetector';
 import { FormWatch, fromGuard, fromPunch } from './review/report';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
@@ -118,7 +119,7 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
     for (const ev of out.punches) {
       ctx.metrics.addPunch(ev);
       lastPunchAt.current = now;
-      lastPunch.current = ev.base === 'unclear' ? '' : `${ev.target === 'body' ? 'body ' : ''}${LABEL[ev.base]}`;
+      lastPunch.current = ev.base === 'unclear' ? '' : `${ev.target === 'body' ? 'body ' : ''}${sided(LABEL[ev.base], settings.stance)}`;
       const say = closing ? null : corrections.onPunch(ev, now);
       api.mistake(fromPunch(ev, out, api.tracker, clock.current.round));
       if (say) {

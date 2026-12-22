@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { bestVoice, sayable, voiceScore } from '../src/lib/speech';
 import { renderSound, SOUND_IDS } from '../src/lib/sfx';
+import { sided, sideName } from '../src/engine/punchDetector';
+import { makeRound } from '../src/engine/testRound';
 import { CorrectionCoach, flawLine, missingPart, roundLine, vary } from '../src/session/coachLines';
 import { emptyMetrics, MetricsCollector, metricsDelta } from '../src/engine/metrics';
 import { emptySkillModel, findWeakPoints, nextFocus } from '../src/engine/skillModel';
@@ -193,5 +195,17 @@ describe('a drill that is not working', () => {
     expect(missingPart(comboFor('1-2-3', 'southpaw'), ['clean', 'clean', 'miss'], 'southpaw')!.name).toBe('right hook');
     expect(missingPart(comboFor('1b-2b', 'orthodox'), ['clean', 'miss'], 'orthodox')!.name).toBe('cross to the body');
     expect(missingPart(c, ['clean', 'clean', 'clean'], 'orthodox')).toBeNull();
+  });
+});
+
+describe('punches are called by the hand you throw them with', () => {
+  it('left and right follow the stance, in every place that calls them', () => {
+    expect([sideName('leadHook', 'orthodox'), sideName('leadHook', 'southpaw'), sideName('rearUppercut', 'orthodox'), sideName('cross', 'southpaw')]).toEqual(['left hook', 'right hook', 'right uppercut', 'cross']);
+    expect(sided('looked like a rear hook', 'southpaw')).toBe('looked like a left hook');
+    for (const [stance, hook] of [['orthodox', 'Left hook'], ['southpaw', 'Right hook']] as const) {
+      const steps = makeRound(0, () => 0.4, stance);
+      expect(steps.some((s) => /lead|rear/i.test(s.say + s.show))).toBe(false);
+      for (const s of steps) if (s.punches.length === 1 && s.punches[0] === 'leadHook') expect(s.say).toBe(hook);
+    }
   });
 });

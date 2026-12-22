@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { CalibrationSession, PUNCHES_PER_TYPE, type CalibUi } from '../engine/calibration';
-import { PUNCH_NAME, PUNCH_NUMBER } from '../engine/punchDetector';
+import { PUNCH_NUMBER, sideName } from '../engine/punchDetector';
 import type { TrackerOutput } from '../engine/tracker';
 import type { CalibrationProfile, PunchBase } from '../engine/types';
 import { CameraStage, type StageApi } from './CameraStage';
@@ -11,7 +11,6 @@ import { allowAutoPause, useTimers } from './common';
 import { Ring } from '../ui/components';
 import { Demo3D } from '../ui/Demo3D';
 
-const many = (p: PunchBase) => (p === 'cross' ? 'crosses' : `${PUNCH_NAME[p]}s`);
 const fixPlural = (s: string) => s.replace(/crosss/g, 'crosses');
 
 export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: CalibrationProfile) => void; onCancel: () => void }) {
@@ -21,6 +20,7 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
   const calRef = useRef<CalibrationSession>(null as unknown as CalibrationSession);
   calRef.current ??= new CalibrationSession(settings.stance);
   const cal = calRef.current, say = coach.current;
+  const name = (p: PunchBase) => sideName(p, settings.stance), many = (p: PunchBase) => (p === 'cross' ? 'crosses' : `${name(p)}s`);
   const [ui, setUi] = useState<CalibUi>({ step: 'framing', prompt: 'Step back until you’re in, head to hips', progress: 0 });
   const startedAt = useRef(0);
   const finished = useRef(false);
@@ -59,13 +59,13 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
           if (n > 0 && n < PUNCHES_PER_TYPE) say.say(String(n), 'essential', 'low');
         } else if (++ph.wrong >= 2) {
           ph.wrong = 0;
-          say.say(`That didn’t look like a ${PUNCH_NAME[label]}. Full snap, then back to your guard.`, 'essential');
+          say.say(`That didn’t look like a ${name(label)}. Full snap, then back to your guard.`, 'essential');
         }
       }
       if (out.t - ph.at > 8000 && say.freeInMs() === 0) {
         ph.at = out.t;
         const n = PUNCHES_PER_TYPE - (cal.samples[label]?.length ?? 0);
-        say.say(n === 1 ? `One more ${PUNCH_NAME[label]}.` : `${n} ${many(label)} to go.`, 'essential');
+        say.say(n === 1 ? `One more ${name(label)}.` : `${n} ${many(label)} to go.`, 'essential');
       }
     }
     const r = cal.update(out.t, out.frame, out.ff, out.quality);
@@ -113,7 +113,7 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
             <div className="s-sub" style={{ marginTop: 18 }}>{ui.prompt}</div>
           </>)}
           {ui.step === 'punches' && punch && (<>
-            <div className="s-big" style={{ color: 'var(--accent)', fontSize: 'min(16vw, 18vh)' }}>{PUNCH_NUMBER[punch] ? `${PUNCH_NUMBER[punch]} · ` : ''}{PUNCH_NAME[punch]}</div>
+            <div className="s-big" style={{ color: 'var(--accent)', fontSize: 'min(16vw, 18vh)' }}>{PUNCH_NUMBER[punch] ? `${PUNCH_NUMBER[punch]} · ` : ''}{name(punch)}</div>
             <div className="s-num" style={{ margin: '14px 0' }}><span key={`${punch}${ui.punchCount}`} className="bump">{ui.punchCount ?? 0}</span><small>/{PUNCHES_PER_TYPE}</small></div>
             <div className="calib-demo"><Demo3D compact moves={moves} southpaw={settings.stance === 'southpaw'} height={190} /></div>
           </>)}

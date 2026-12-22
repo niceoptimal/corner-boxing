@@ -706,3 +706,8 @@ export const PUNCH_NUMBER: Partial<Record<PunchBase, number>> = { jab: 1, cross:
 export const PUNCH_NAME: Record<PunchBase, string> = {
   jab: 'jab', cross: 'cross', leadHook: 'lead hook', rearHook: 'rear hook', leadUppercut: 'lead uppercut', rearUppercut: 'rear uppercut',
 };
+/** How it's called out loud, like the pad holder does: "left hook" is quicker to act on than "lead hook". */
+export function sideName(base: PunchBase, stance: 'orthodox' | 'southpaw'): string {
+  return sided(PUNCH_NAME[base], stance);
+}
+export const sided = (text: string, stance: 'orthodox' | 'southpaw') => text.replace(/\b(lead|rear) (?=hook|uppercut)/g, (_, r: HandRole) => `${handName(r, stance)} `);
