@@ -391,6 +391,9 @@ button.card { display: block; width: 100%; text-align: left; }
 .stage.pip video, .stage.pip canvas.overlay { inset: auto; left: calc(var(--sal) + 12px); bottom: calc(var(--sab) + 12px); width: min(30vw, 30vh); height: min(40vw, 40vh); border-radius: 16px; z-index: 2; }
 .stage.pip video { border: 3px solid rgba(255,255,255,.3); background: #000; }
 .stage.pip.dim video { filter: none; }
+/* in the break the card needs the room: on a small phone the little picture sat on its numbers */
+.stage.pip video, .stage.pip canvas.overlay { transition: opacity .2s; }
+.stage.pip:has(.s-panel) video, .stage.pip:has(.s-panel) canvas.overlay { opacity: 0; }
 .hud { position: absolute; inset: 0; pointer-events: none; padding: calc(var(--sat) + 10px) calc(var(--sar) + 14px) calc(var(--sab) + 14px) calc(var(--sal) + 14px); display: flex; flex-direction: column; }
 .hud > * { pointer-events: auto; }
 .hud .pe-none { pointer-events: none; }

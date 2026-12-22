@@ -340,7 +340,8 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
           if (now >= tk && now < tk + 200 && lastBeat.current < tk - 60) { lastBeat.current = now; coach.sfx.beat(k === 1); }
         }
       }
-    } else if (now >= nextCallAt.current) call(now);
+    // A call cuts in on whatever is being said, so it waits for a line that came up meanwhile ("Ten seconds!").
+    } else if (now >= nextCallAt.current && (!coach.talking || now > nextCallAt.current + 2200)) call(now);
   }, 30, !finished.current);
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
