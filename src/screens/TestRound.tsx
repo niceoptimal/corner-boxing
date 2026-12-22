@@ -5,6 +5,7 @@ import { RotateCcw, Send } from 'lucide-react';
 import { useStore } from '../app/store';
 import { distance } from '../data/settings';
 import { rng } from '../engine/combos';
+import { STEP_BACK, tooTight } from '../engine/frameQuality';
 import { PosePacker } from '../engine/poseFile';
 import { PUNCH_LABELS, PUNCH_NAME } from '../engine/punchDetector';
 import { makeRound, scoreRound, sureAnswers, wait, type RoundScore, type Section, type Step, type Tally } from '../engine/testRound';
@@ -46,8 +47,9 @@ const LOST_MS = 700;
 function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: () => void }) {
   const { settings, calib } = useStore();
   const coach = useRef(new Coach(settings.verbosity)).current;
-  const st = useRef({ steps: null as Step[] | null, idx: -1, last: 0, seen: false, done: false, events: [] as PunchEvent[], poses: new PosePacker(), fps: [] as number[] }).current;
+  const st = useRef({ steps: null as Step[] | null, idx: -1, last: 0, seen: false, done: false, events: [] as PunchEvent[], poses: new PosePacker(), tight: 0, told: -1e9, fps: [] as number[] }).current;
   const [ui, setUi] = useState({ idx: -1, left: 0, lost: false });
+  const [close, setClose] = useState(false);
   const show = (idx: number, left: number, lost: boolean) => setUi((u) => (u.idx === idx && u.left === left && u.lost === lost ? u : { idx, left, lost }));
 
   const stage = useRef<StageApi | null>(null);
@@ -70,6 +72,13 @@ function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: (
     if (st.done || !st.seen || out.gesture.paused) return; // the round waits: the steps move by the gap below
     if (!st.steps) {
       if (!out.quality.upperBodyOk) return;
+      // too close and the hands leave the picture: that would be measured as missed punches
+      if (tooTight(out.frame?.image, out.frame?.aspect) && out.t - (st.tight ||= out.t) < 15000) {
+        if (out.t - st.told > 6000 && coach.freeInMs() < 250) { st.told = out.t; coach.say(STEP_BACK, 'essential'); }
+        setClose(true);
+        return;
+      }
+      setClose(false);
       st.steps = makeRound(out.t + 600, rng(Date.now() & 0xffff));
       st.last = out.t;
     }
@@ -114,7 +123,7 @@ function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: (
           <div className="pill"><div className="lbl">Call</div><div className="big">{at}/{of.length || 49}</div></div>
         </div>
         <div className="hud-mid">
-          {ui.lost ? <div className="callout accent">Step back in</div> : !steps ? <div className="callout">Step in · guard up</div> : cur && (<>
+          {ui.lost ? <div className="callout accent">Step back in</div> : !steps ? <div className="callout">{close ? 'One more step back' : 'Step in · guard up'}</div> : cur && (<>
             <div className="eyebrow accent" style={{ fontSize: 14 }}>{cur.kind === 'talk' ? 'Next' : cur.kind === 'punch' ? 'Throw' : 'Keep going'}</div>
             <div className={`callout ${cur.kind === 'punch' ? '' : 'accent'}`}>{cur.show}</div>
             {ui.left > 0 && <div className="callout" style={{ marginTop: 16 }}>{ui.left}</div>}

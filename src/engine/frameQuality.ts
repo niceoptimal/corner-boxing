@@ -71,6 +71,15 @@ export function assessFrame(image: Landmark[] | null, needFullBody: boolean, bri
   return { issue, message: MESSAGES[issue], framing, upperBodyOk, torsoOk, fullBodyOk, personOk };
 }
 
+export const STEP_BACK = 'One more step back, so your punches stay in the picture.';
+/** So close that the hands leave the picture during a punch: measured, every tenth punch gets lost that way.
+ * Seen from the length of the trunk, which stays the same however you turn. For the walk into position only. */
+export function tooTight(image: Landmark[] | null | undefined, aspect = 0.75): boolean {
+  if (!image || image.length < 33) return false;
+  const trunk = (image[LM.leftHip].y + image[LM.rightHip].y - image[LM.leftShoulder].y - image[LM.rightShoulder].y) / 2;
+  return trunk / aspect > 0.36;
+}
+
 /** Both wrists clearly above the head (works with gloves: wrists + elbows only). */
 export function handsAboveHead(image: Landmark[] | null): boolean {
   if (!image) return false;

@@ -9,6 +9,7 @@ import { ReadyGate } from '../engine/roundClock';
 import { comboLabels, type ComboToken } from '../engine/combos';
 import type { TrackerOutput } from '../engine/tracker';
 import { LM } from '../engine/landmarks';
+import { STEP_BACK, tooTight } from '../engine/frameQuality';
 import { Stat, fmtTime, pct } from '../ui/components';
 import { PUNCH_NAME } from '../engine/punchDetector';
 import type { PunchBase, Stance } from '../engine/types';
@@ -83,7 +84,7 @@ export function inPlace(out: TrackerOutput, fullBody: boolean, waitedMs = 0): bo
   if (!im || !q.upperBodyOk) return false;
   if (waitedMs > 30000) return true; // a small room: make do with what we can see
   if (!(fullBody && waitedMs < 18000 ? q.fullBodyOk : q.torsoOk)) return false;
-  return waitedMs > 14000 || Math.abs(im[LM.leftShoulder].x - im[LM.rightShoulder].x) < 0.36;
+  return waitedMs > 14000 || (Math.abs(im[LM.leftShoulder].x - im[LM.rightShoulder].x) < 0.36 && !tooTight(im, out.frame?.aspect));
 }
 
 function placePrompt(out: TrackerOutput, fullBody: boolean): string {
@@ -91,6 +92,7 @@ function placePrompt(out: TrackerOutput, fullBody: boolean): string {
   if (q.issue === 'lowLight') return 'I need more light to see you.';
   if (q.issue === 'noPerson') return vary('place', ['Step into the picture.', 'I can’t see you yet. Step in front of the phone.']);
   if (q.issue === 'partlyOut') return 'Move to the middle of the picture.';
+  if (q.torsoOk && !fullBody) return STEP_BACK;
   return fullBody ? vary('place', ['Step back until I can see your feet.', 'A bit further back, feet in the picture.'])
     : vary('place', ['Step back until I can see your hips.', 'A bit further back.']);
 }

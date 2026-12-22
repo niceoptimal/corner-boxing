@@ -3,7 +3,7 @@
 import { LM, dist } from './landmarks';
 import type { FrameFeatures } from './features';
 import type { CalibrationProfile, PoseFrame, PunchBase, PunchEvent, Stance, Vec3 } from './types';
-import type { QualityResult } from './frameQuality';
+import { STEP_BACK, tooTight, type QualityResult } from './frameQuality';
 import { PUNCH_LABELS, PUNCH_NAME } from './punchDetector';
 
 const plural = (s: string) => (s === 'cross' ? 'crosses' : `${s}s`);
@@ -24,6 +24,7 @@ export interface CalibUi {
 export const PUNCHES_PER_TYPE = 5;
 const GUARD_HOLD_MS = 3000;
 const FRAMING_HOLD_MS = 1500;
+const SMALL_ROOM_MS = 12000;
 const PUNCH_TYPE_TIMEOUT_MS = 25000;
 // ...but not while they're still at it, until this:
 const STILL_TRYING_MS = 6000, PUNCH_TYPE_MAX_MS = 60000;
@@ -43,6 +44,8 @@ export class CalibrationSession {
   step: CalibStep = 'framing';
   private since = 0;
   private guardFrames: { ff: FrameFeatures; frame: PoseFrame }[] = [];
+  /** since when they've been standing too close; a small room has to do after a while */
+  private tightSince = 0;
   private punchIdx = 0;
   private punchSince = 0;
   /** last punch with the right hand, taken or not */
@@ -59,6 +62,10 @@ export class CalibrationSession {
     switch (this.step) {
       case 'framing': {
         // Head to hips is enough; feet only help the stance checks, so they're never required.
+        if (q.torsoOk && tooTight(frame?.image, frame?.aspect) && t - (this.tightSince ||= t) < SMALL_ROOM_MS) {
+          this.since = 0;
+          return { step: 'framing', prompt: STEP_BACK, progress: 0 };
+        }
         if (q.torsoOk) {
           if (!this.since) this.since = t;
           const p = (t - this.since) / FRAMING_HOLD_MS;
