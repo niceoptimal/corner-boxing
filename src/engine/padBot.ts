@@ -256,10 +256,28 @@ export class BotCombo {
     if (!follow) return c;
     // The bot follows your start, then holds its rhythm.
     // Later on he still gives a little when you're behind, so small delays don't add up to a miss.
-    const shift = !this.shifted ? t - c.at : Math.max(0, t - c.at) * 0.5;
+    // Quicker than his beat? Then he goes along at your speed.
+    if (this.shifted && t < c.at) { this.speedUp(idx, t); return c; }
+    const shift = !this.shifted ? t - c.at : (t - c.at) * 0.5;
     this.shifted = true;
     if (shift) for (const o of this.cues.slice(idx + 1)) { o.at += shift; if (o.kind === 'attack') o.tellAt += shift; }
     return c;
+  }
+
+  /** You threw punch `idx` at `t`, ahead of the beat: the mitts still to come move up and follow at your pace. */
+  private speedUp(idx: number, t: number) {
+    const c = this.cues[idx], prev = this.cues[idx - 1];
+    const planned = c.at - (prev?.resolvedAt ?? c.at), took = t - (prev?.resolvedAt ?? t);
+    const pace = prev?.kind === 'mitt' && planned > 0 ? Math.max(0.45, Math.min(1, took / planned)) : 1;
+    let was = c.at, now = t, afterMitt = true;
+    for (const o of this.cues.slice(idx + 1)) {
+      const gap = o.at - was;
+      was = o.at;
+      now += o.kind === 'mitt' && afterMitt ? gap * pace : gap; // a punch coming at you keeps its full warning
+      if (o.kind === 'attack') o.tellAt += now - o.at;
+      o.at = now;
+      afterMitt = o.kind === 'mitt';
+    }
   }
 
   /** The punch as it should be counted: what landed on a mitt was the punch he asked for. */
