@@ -48,6 +48,8 @@ export function adaptLevel(d: Difficulty, m: SessionMetrics): Difficulty {
   let level = d.level;
   // Gassed while still landing clean is a fitness limit, not a skill one: ease off less.
   if (m.gassed.length) level -= (perf !== null && perf >= 0.8 ? 0.2 : 0.35) * Math.min(2, m.gassed.length);
+  // Free punches alone show form, not whether you can throw what's called: that only takes you to the middle.
+  else if (combo === null && perf !== null && perf >= 0.7) level = Math.max(level, Math.min(5, level + 0.1));
   else if (perf !== null && perf >= 0.8) level += 0.3;
   else if (perf !== null && perf >= 0.7) level += 0.1;
   else if (perf !== null && perf < 0.55) level -= 0.3;
@@ -148,6 +150,12 @@ export function blockMinutes(b: Block): number {
   }
 }
 
+function shuffled<T>(a: readonly T[], r: () => number): T[] {
+  const o = [...a];
+  for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; }
+  return o;
+}
+
 export function generateWorkout(opts: {
   minutes: number; level: number; skills: SkillModel; weakPoints: WeakPoint[]; seed?: number;
 }): WorkoutPlan {
@@ -168,11 +176,14 @@ export function generateWorkout(opts: {
     seen.add(key);
     return true;
   });
-  const drills = drillable.slice(0, long ? 3 : 2).map((w) => drillFor(w, level));
+  // The worst one every time, the others take turns.
+  const [worst, ...others] = drillable.slice(0, 5);
+  const drills = [...(worst ? [worst] : []), ...shuffled(others, r)].slice(0, long ? 3 : 2).map((w) => drillFor(w, level));
   if (drills.length < 2) {
-    // No data yet: rotate through skills, weakest first.
-    const weakest = [...SKILL_KEYS].filter((k) => k in DRILL_COMBO && !seen.has(k))
-      .sort((a, b) => skills[a].rating - skills[b].rating);
+    // Nothing in particular to fix: something different every day, weaker punches more often.
+    const basics = ['jab', 'cross', 'leadHook'];
+    const weakest = [...SKILL_KEYS].filter((k) => k in DRILL_COMBO && !seen.has(k) && (level >= 4 || basics.includes(k)))
+      .map((k) => ({ k, o: skills[k].rating + r() * 30 })).sort((a, b) => a.o - b.o).map((x) => x.k);
     for (const k of weakest.slice(0, 2 - drills.length))
       drills.push(drillFor({ id: `${k}:general`, label: `${PUNCH_NAME[k as PunchBase]} sharpening`, rate: 0, attempts: 0, skill: k, base: k as PunchBase }, level));
   }
@@ -187,13 +198,15 @@ export function generateWorkout(opts: {
   blocks.push({ kind: 'shadow', title: 'Shadowboxing', rounds: long ? 3 : 2, roundSec: p.roundSec, restSec: p.restSec });
 
   const cond: ExerciseId[] = ['pushup', 'squat', 'burpee', 'jumpingJack', 'plank'];
-  for (let i = cond.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [cond[i], cond[j]] = [cond[j], cond[i]]; }
-  const pick = cond.slice(0, long ? 4 : 3);
+  const pick = shuffled(cond, r).slice(0, long ? 4 : 3);
   const scale = 0.7 + 0.06 * level;
   const base: Record<ExerciseId, number> = { pushup: 15, squat: 20, burpee: 10, jumpingJack: 30, plank: 45, jumpRope: 100 };
   blocks.push({ kind: 'conditioning', title: 'Conditioning', items: pick.map((id) => ({ id, target: Math.round(base[id] * scale) })) });
 
-  const stretches = STRETCHES.slice(0, long ? 7 : 5);
+  // On a short day two stretches sit out, different ones each time. Breathing always comes last.
+  const breathing = STRETCHES[STRETCHES.length - 1], rest = STRETCHES.slice(0, -1);
+  const keep = new Set(long ? rest : shuffled(rest, r).slice(0, 4));
+  const stretches = [...rest.filter((x) => keep.has(x)), breathing];
   blocks.push({ kind: 'cooldown', title: 'Cool-down & stretch', stretches });
 
   // Fit it to the time there is, walks between the parts included. Shadowboxing gives way first, then

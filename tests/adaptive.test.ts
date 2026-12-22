@@ -47,6 +47,25 @@ describe('adaptive coaching', () => {
     expect(adaptLevel({ level: 10 }, good.m).level).toBe(10);
   });
 
+  it('shadowboxing alone never makes you advanced, and never costs a level when it is clean', () => {
+    const m = new MetricsCollector();
+    for (let i = 0; i < 60; i++) m.addPunch(jab('clean'));
+    let d = { level: 3 };
+    for (let i = 0; i < 60; i++) d = adaptLevel(d, m.m);
+    expect(d.level).toBe(5);
+    expect(adaptLevel({ level: 8 }, m.m).level).toBe(8);
+  });
+
+  it('a month of workouts is not the same workout thirty times', () => {
+    const titles = new Set<string>(), stretches = new Set<string>();
+    for (let d = 0; d < 30; d++) for (const b of generateWorkout({ minutes: 35, level: 5, skills: emptySkillModel(), weakPoints: [], seed: d * 977 }).blocks) {
+      if (b.kind === 'drill') titles.add(b.title);
+      if (b.kind === 'cooldown') { b.stretches.forEach((x) => stretches.add(x.name)); expect(b.stretches[b.stretches.length - 1].name).toBe('Box breathing'); }
+    }
+    expect(titles.size).toBeGreaterThanOrEqual(5);
+    expect(stretches.size).toBe(7);
+  });
+
   it('harder levels mean faster calls, tighter windows, shorter rest', () => {
     const a = params(2), b = params(8);
     expect(b.callIntervalMs).toBeLessThan(a.callIntervalMs);
