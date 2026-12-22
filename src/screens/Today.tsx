@@ -55,7 +55,7 @@ export function Today() {
   return (
     <Page title={phase === 'night' ? 'Fight night' : 'Today’s workout'} footer={<button className="btn primary big block" onClick={() => { setRun(plan); setRunning(true); }}>{done ? 'Go again' : phase === 'night' ? 'Ring the bell' : 'Start workout'}</button>}>
       {done && <div className="card tight note-card good-note"><Check size={18} className="ic" /><div>You’ve already done today’s workout. Going again is fine, so is resting.</div></div>}
-      {phase !== 'eve' && phase !== 'night' && <Seg label="Workout length" value={settings.sessionMinutes} options={([30, 35, 40, 45] as const).map((m) => ({ v: m, l: `${m} min` }))} onChange={(v) => updateSettings({ sessionMinutes: v })} />}
+      {phase !== 'eve' && phase !== 'night' && <Seg label="Workout length in minutes" value={settings.sessionMinutes} options={([15, 30, 35, 40, 45] as const).map((m) => ({ v: m, l: m === settings.sessionMinutes ? `${m} min` : String(m) }))} onChange={(v) => updateSettings({ sessionMinutes: v })} />}
       {phase && cd && (
         <button className="notice camp-note" onClick={() => go({ name: 'camp' })}>
           <span className="icon-tile"><Flag size={19} /></span>

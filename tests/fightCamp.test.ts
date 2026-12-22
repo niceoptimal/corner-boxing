@@ -35,7 +35,7 @@ describe('fight camp', () => {
     expect(kinds).toEqual(['rope', 'shadow', 'pads', 'cooldown']);
   });
   it('keeps to the time you have, at every level and length', () => {
-    for (const minutes of [30, 35, 40, 45]) for (const level of [1, 5, 10]) for (const d of [40, 20, 12, 5]) {
+    for (const minutes of [15, 30, 35, 40, 45]) for (const level of [1, 5, 10]) for (const d of [40, 20, 12, 5]) {
       const c = camp(42), base = plan(minutes, level), w = campWorkout(base, c, at(c, d));
       expect(w.estMinutes).toBeLessThanOrEqual(Math.max(minutes + 5, base.estMinutes + 5));
       expect(w.blocks.every((b) => !('rounds' in b) || b.rounds >= 1)).toBe(true);

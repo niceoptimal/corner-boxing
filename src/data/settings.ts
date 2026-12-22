@@ -14,7 +14,7 @@ export interface Settings {
   model: ModelVariant;
   sfx: boolean;
   debug: boolean;
-  sessionMinutes: 30 | 35 | 40 | 45;
+  sessionMinutes: 15 | 30 | 35 | 40 | 45;
   /** film sessions (shown as "Film my sessions") */
   recordDrills: boolean;
   /** old videos are removed above this; see videoLimit() */

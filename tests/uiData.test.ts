@@ -28,7 +28,7 @@ describe('old or damaged data', () => {
   it('keeps valid settings from older versions and repairs the rest', () => {
     const s = normalizeSettings({ stance: 'southpaw', onboarded: true, sessionMinutes: 7, voiceRate: 99 });
     expect(s).toMatchObject({ stance: 'southpaw', onboarded: true, weeklyGoal: 3, voiceRate: 1.6 });
-    expect([30, 35, 40, 45]).toContain(s.sessionMinutes);
+    expect([15, 30, 35, 40, 45]).toContain(s.sessionMinutes);
   });
 });
 

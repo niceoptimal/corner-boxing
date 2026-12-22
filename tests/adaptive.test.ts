@@ -107,7 +107,7 @@ describe('adaptive coaching', () => {
   });
 
   it('takes as long as you asked for, at every level', () => {
-    for (const minutes of [30, 35, 40, 45] as const) for (const level of [1, 3, 5, 7, 8.5, 10]) for (let seed = 1; seed < 12; seed++) {
+    for (const minutes of [15, 30, 35, 40, 45] as const) for (const level of [1, 3, 5, 7, 8.5, 10]) for (let seed = 1; seed < 12; seed++) {
       const { blocks } = generateWorkout({ minutes, level, skills: emptySkillModel(), weakPoints: [], seed });
       const real = blocks.reduce((a, b) => a + blockMinutes(b), 0) + (blocks.length - 1) * 0.2;
       expect(Math.abs(real - minutes), `${minutes} min at level ${level}`).toBeLessThanOrEqual(3.1);

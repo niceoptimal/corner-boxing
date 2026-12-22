@@ -162,10 +162,10 @@ export function generateWorkout(opts: {
   const { minutes, level, skills, weakPoints } = opts;
   const r = rng(opts.seed ?? Date.now());
   const p = params(level);
-  const long = minutes >= 40;
+  const long = minutes >= 40, short = minutes < 25;
   const blocks: Block[] = [];
 
-  blocks.push({ kind: 'rope', title: 'Rope warm-up', intervals: long ? 4 : 3, workSec: 60, restSec: 20 });
+  blocks.push({ kind: 'rope', title: 'Rope warm-up', intervals: long ? 4 : short ? 2 : 3, workSec: 60, restSec: 20 });
 
   // Correction drills for the top weak points (2 for short sessions, 3 for long).
   // One drill per technique (two jab fixes back to back is dull), and nothing for conditioning: that has its own block.
@@ -206,8 +206,17 @@ export function generateWorkout(opts: {
   // On a short day two stretches sit out, different ones each time. Breathing always comes last.
   const breathing = STRETCHES[STRETCHES.length - 1], rest = STRETCHES.slice(0, -1);
   const keep = new Set(long ? rest : shuffled(rest, r).slice(0, 4));
-  const stretches = [...rest.filter((x) => keep.has(x)), breathing];
+  const stretches = [...rest.filter((x) => keep.has(x)).slice(0, short ? 3 : 7), breathing];
   blocks.push({ kind: 'cooldown', title: 'Cool-down & stretch', stretches });
+
+  // Little time: warm up, the one thing you need most, then the pads. Better than skipping the day.
+  if (short) {
+    const use = [blocks[0], blocks.find((b) => b.kind === 'drill'), blocks.find((b) => b.kind === 'pads'), blocks[blocks.length - 1]].filter((b): b is Block => !!b);
+    const pads = use.find((b) => b.kind === 'pads') as Extract<Block, { kind: 'pads' }>;
+    pads.rounds = 2; pads.roundSec = 120;
+    const est = use.reduce((a, b) => a + blockMinutes(b), 0) + (use.length - 1) * 0.2;
+    return { minutes, level, blocks: use, estMinutes: Math.round(est), focus: weakPoints.slice(0, 1).map((w) => w.label) };
+  }
 
   // Fit it to the time there is, walks between the parts included. Shadowboxing gives way first, then
   // pads and an exercise. At high levels that isn't enough for a short day: then the rounds get shorter.

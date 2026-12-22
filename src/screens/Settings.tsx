@@ -11,7 +11,7 @@ import { voice } from '../lib/speech';
 import { Page, Row, Seg, Toggle, fmtDate, plural } from '../ui/components';
 import { askSheet, toast } from '../ui/sheet';
 
-const LENGTHS = [30, 35, 40, 45] as const;
+const LENGTHS = [15, 30, 35, 40, 45] as const;
 
 function Link({ label, hint, to, value }: { label: string; hint?: string; to: Route; value?: string }) {
   const { go } = useStore();
@@ -85,7 +85,7 @@ export function Settings() {
         <Row stack label="Stance" hint={s.stance === 'orthodox' ? 'Left foot forward, right hand is the power hand' : 'Right foot forward, left hand is the power hand'}>
           <Seg label="Stance" value={s.stance} options={[{ v: 'orthodox', l: 'Orthodox' }, { v: 'southpaw', l: 'Southpaw' }]} onChange={(v) => { u({ stance: v }); if (calib && calib.stance !== v) toast('Calibrate again for your new stance'); }} /></Row>
         <Row stack label="Weekly goal" hint="Sessions per week"><Seg label="Weekly goal" value={s.weeklyGoal} options={[1, 2, 3, 4, 5, 6, 7].map((n) => ({ v: n, l: String(n) }))} onChange={(v) => u({ weeklyGoal: v })} /></Row>
-        <Row stack label="Workout length"><Seg label="Workout length" value={s.sessionMinutes} options={LENGTHS.map((m) => ({ v: m, l: `${m} min` }))} onChange={(v) => u({ sessionMinutes: v })} /></Row>
+        <Row stack label="Workout length, minutes"><Seg label="Workout length" value={s.sessionMinutes} options={LENGTHS.map((m) => ({ v: m, l: String(m) }))} onChange={(v) => u({ sessionMinutes: v })} /></Row>
       </div>
 
       <h2>Coach</h2>
