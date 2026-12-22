@@ -83,6 +83,8 @@ class BendCycle {
   bent = false;
   min = 180;
   private top = 0;
+  /** straightest since the last rep. In a very slow one the joint hovers around the limit, and noise alone would start another */
+  private since = 180;
   private cur = 0;
   private lastT = 0;
   constructor(private readonly startDrop: number, private readonly startBelow: number, private readonly fallbackTop: number) {}
@@ -94,12 +96,13 @@ class BendCycle {
     const angleDeg = this.cur;
     if (!this.bent) {
       this.top = Math.max(angleDeg, this.top - decay);
-      if (angleDeg < Math.min(this.startBelow, Math.max(this.top, this.fallbackTop) - this.startDrop)) { this.bent = true; this.min = angleDeg; return 'start'; }
+      this.since = Math.max(this.since, angleDeg);
+      if (angleDeg < Math.min(this.startBelow, Math.max(this.top, this.fallbackTop) - this.startDrop, this.since - 20)) { this.bent = true; this.min = angleDeg; return 'start'; }
       return null;
     }
     this.min = Math.min(this.min, angleDeg);
     const top = Math.max(this.top, this.fallbackTop);
-    if (angleDeg > this.min + 0.72 * (top - this.min) && angleDeg > this.min + 18) { this.bent = false; this.top = Math.max(angleDeg, this.top - 5); return 'end'; }
+    if (angleDeg > this.min + 0.72 * (top - this.min) && angleDeg > this.min + 18) { this.bent = false; this.since = angleDeg; this.top = Math.max(angleDeg, this.top - 5); return 'end'; }
     return null;
   }
   cancel() { this.bent = false; }

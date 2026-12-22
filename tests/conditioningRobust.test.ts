@@ -114,6 +114,13 @@ describe('reps under realistic filming', () => {
   it('bending the elbows while standing is not a push-up', () => {
     expect(play('pushup', (s) => standing(wave(s, 1, 6)), 8, CAMS[0]).verdicts).toEqual([]);
   });
+  it('very slow reps count once', () => {
+    const slow = (s: number) => (1 - Math.cos(s * 0.15 * 2 * Math.PI)) / 2;
+    for (const c of CAMS) for (const seed of [1, 2]) {
+      if (c.aspect > 1) expect(play('pushup', (s) => pushup(0.52 - 0.32 * slow(s)), 33.4, c, undefined, seed).verdicts, `push-ups ${c.fps} fps`).toEqual(Array(5).fill('clean'));
+      expect(play('squat', (s) => squat(0.42 * slow(s)), 33.4, c, undefined, seed).verdicts, `squats ${c.fps} fps`).toEqual(Array(5).fill('clean'));
+    }
+  });
   it('lying flat is not a plank; propped up is', () => {
     expect((play('plank', () => pushup(0.04), 5, CAMS[0]).counter as PlankTimer).heldMs).toBeLessThan(300);
     expect((play('plank', () => pushup(0.5), 5, CAMS[0]).counter as PlankTimer).heldMs).toBeGreaterThan(4500);
