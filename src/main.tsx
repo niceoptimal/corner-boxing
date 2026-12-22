@@ -4,11 +4,13 @@ import App from './App';
 import './styles.css';
 import { initNative } from './lib/native';
 import { preloadPose } from './lib/pose';
+import { initUpdates } from './lib/update';
 import { simEnabled } from './lib/simCamera';
 import { getKV } from './data/db';
 import type { Settings } from './data/settings';
 
 initNative();
+if (import.meta.env.PROD && !__NATIVE__) initUpdates(`${import.meta.env.BASE_URL}sw.js`, import.meta.env.BASE_URL);
 
 // iOS: block pinch-zoom and the double-tap zoom gesture in standalone mode.
 document.addEventListener('gesturestart', (e) => e.preventDefault());

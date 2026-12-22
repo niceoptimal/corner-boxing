@@ -15,8 +15,8 @@ export default defineConfig(({ command, mode, isPreview }) => ({
     react(),
     ...(mode === 'http' || mode === 'native' ? [] : [basicSsl()]),
     ...(mode === 'native' ? [] : [VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      registerType: 'prompt', // src/lib/update.ts decides when
+      injectRegister: false,
       includeAssets: ['icons/*.png', 'icons/*.svg'],
       manifest: {
         name: 'Corner — Boxing Coach',
@@ -40,6 +40,7 @@ export default defineConfig(({ command, mode, isPreview }) => ({
         maximumFileSizeToCacheInBytes: 40 * 1024 * 1024,
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
+        clientsClaim: true,
       },
     })]),
   ],
