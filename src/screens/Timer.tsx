@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, Pause, Play, RotateCcw, SkipForward, X } from 'lucide-react';
 import { RoundClock, type ClockEvent } from '../engine/roundClock';
 import { getKV, setKV } from '../data/db';
+import { clearDraft, holdSession, saveDraft } from '../data/draft';
 import { emptyMetrics, finishSession } from '../data/progress';
 import { useInterval } from '../session/common';
 import { StartGate } from '../session/StartGate';
@@ -70,22 +71,29 @@ function Running({ cfg, onExit }: { cfg: Cfg; onExit: () => void }) {
   const [win, setWin] = useState({ w: innerWidth, h: innerHeight });
   useEffect(() => { const f = () => setWin({ w: innerWidth, h: innerHeight }); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []);
 
+  const record = () => {
+    const m = emptyMetrics();
+    m.rounds = rounds.current;
+    return { date: started.current, type: 'timer' as const, title: 'Round timer', durationSec: Math.round(trained.current / 1000), metrics: m, notes: [`${plural(rounds.current, 'round')} of ${cfg.roundSec / 60} min`] };
+  };
   /** At least one full round makes it a session. */
   const save = async () => {
     if (saved.current || rounds.current < 1) return;
     saved.current = true;
-    const m = emptyMetrics();
-    m.rounds = rounds.current;
     try {
-      await finishSession({ date: started.current, type: 'timer', title: 'Round timer', durationSec: Math.round(trained.current / 1000), metrics: m, notes: [`${plural(rounds.current, 'round')} of ${cfg.roundSec / 60} min`] }, { adapt: false });
+      await finishSession(record(), { adapt: false });
+      await clearDraft();
       toast(`${plural(rounds.current, 'round')} saved to your history`, 'good');
     } catch { toast('Couldn’t save this session', 'bad'); }
   };
+  // Left with the back gesture: finished rounds still count.
+  const saveRef = useRef(save); saveRef.current = save;
+  useEffect(() => { const release = holdSession(); return () => { release(); saveRef.current(); }; }, []);
   const handle = (events: ClockEvent[]) => {
     // After a spell in the background several events arrive at once: only the newest is worth hearing.
     const loud = [...events].reverse().find((e) => e.type !== 'countdown');
     for (const e of events) {
-      if (e.type === 'roundEnd') rounds.current = e.round;
+      if (e.type === 'roundEnd') { rounds.current = e.round; if (!saved.current) saveDraft(record(), false); } // in case the app gets closed
       if (e.type === 'countdown') sfx.tick();
       if (e !== loud) continue;
       if (e.type === 'roundStart') { sfx.bell(1); voice.say(`Round ${e.round}`); }

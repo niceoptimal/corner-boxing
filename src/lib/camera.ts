@@ -1,4 +1,6 @@
 // Front camera with ref-counting so consecutive workout blocks reuse one stream.
+import { isNative } from './native';
+
 export type CameraError = 'denied' | 'notFound' | 'insecure' | 'inUse' | 'unknown';
 
 let stream: MediaStream | null = null;
@@ -8,9 +10,10 @@ let stopTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function cameraErrorMessage(e: CameraError): string {
   switch (e) {
-    case 'denied': return 'Camera access was denied. On iPhone: Settings → Safari → Camera → Allow (or Settings → Corner if installed), then reopen the app.';
+    case 'denied': return isNative ? 'Corner isn’t allowed to use the camera. Open Settings → Apps → Corner, switch Camera on, then come back.'
+      : 'The camera is blocked for this site. On iPhone: Settings → Apps → Safari → Camera → Allow, then open this page again.';
     case 'notFound': return 'No camera found on this device.';
-    case 'insecure': return 'The camera needs HTTPS. Open the https:// address (see README).';
+    case 'insecure': return 'The camera only works on a secure page. Open the address that starts with https://.';
     case 'inUse': return 'The camera is busy in another app. Close it and try again.';
     default: return 'The camera could not start. Close other apps using it and try again.';
   }

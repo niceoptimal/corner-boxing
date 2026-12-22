@@ -7,7 +7,7 @@ import { distance } from '../data/settings';
 import { rng } from '../engine/combos';
 import { PosePacker } from '../engine/poseFile';
 import { PUNCH_LABELS, PUNCH_NAME } from '../engine/punchDetector';
-import { makeRound, scoreRound, wait, type RoundScore, type Section, type Step, type Tally } from '../engine/testRound';
+import { makeRound, scoreRound, sureAnswers, wait, type RoundScore, type Section, type Step, type Tally } from '../engine/testRound';
 import type { TrackerOutput } from '../engine/tracker';
 import type { PoseFrame, PunchBase, PunchEvent } from '../engine/types';
 import { shareText } from '../lib/shareFile';
@@ -18,7 +18,7 @@ import { CountUp, Page, Stat } from '../ui/components';
 import { askSheet, toast } from '../ui/sheet';
 import { Live } from './Live';
 
-interface Result { score: RoundScore; fps: number; file: string; name: string }
+interface Result { /** punches this phone learned from */ learned: number; score: RoundScore; fps: number; file: string; name: string }
 const SECTION: Record<Section, string> = { bounce: 'Bouncing', singles: 'Single punches', combos: 'Combinations', rolls: 'Slipping and rolling', side: 'Side-on' };
 
 export function TestRound() {
@@ -92,13 +92,16 @@ function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: (
     coach.sfx.bell(1);
     coach.say('Done. Thank you.', 'essential', 'urgent');
     const f = st.fps.slice(10), fps = f.length ? f.reduce((a, b) => a + b, 0) / f.length : 0;
+    // the calls are known, so this phone learns how its owner punches from them too
+    const pm = stage.current?.personal, sure = pm ? sureAnswers(steps, st.events) : [];
+    for (const x of sure) pm!.label(x.ev, x.base, 'check');
     const score = scoreRound(steps, st.events), date = new Date().toISOString();
     const file = JSON.stringify({
       app: 'corner-fixture', version: 3, kind: 'testround', stance: settings.stance, calib,
       meta: { fps: Math.round(fps * 10) / 10, delegate: (window as unknown as { __delegate?: string }).__delegate ?? '?', model: settings.model, date, total: score.total, falsePerMin: score.falsePerMin },
       steps, seen: st.events.map((e) => ({ t: Math.round(e.tPeak), base: e.base, hand: e.hand })), poses: st.poses.pack(),
     });
-    setTimeout(() => onDone({ score, fps, file, name: `corner-testround-${date.slice(0, 16).replace(/[:T]/g, '-')}.json` }), 900);
+    setTimeout(() => onDone({ learned: sure.length, score, fps, file, name: `corner-testround-${date.slice(0, 16).replace(/[:T]/g, '-')}.json` }), 900);
   };
 
   const steps = st.steps, cur = steps && ui.idx >= 0 ? steps[ui.idx] : null;
@@ -150,6 +153,7 @@ function TestResult({ r, sent, onSent, onAgain }: { r: Result; sent: boolean; on
         {PUNCH_LABELS.map((p) => <Line key={p} name={PUNCH_NAME[p]} v={`${s.byPunch[p].found}/${s.byPunch[p].called} seen, ${s.byPunch[p].named} right`} />)}
         {mix.length > 0 && <p className="small muted" style={{ margin: '12px 0 0' }}>Mixed up: {mix.map(([k, n]) => { const [a, b] = k.split('>'); return `${PUNCH_NAME[a as PunchBase]} read as ${PUNCH_NAME[b as PunchBase]?.toLowerCase() ?? 'unclear'} (${n})`; }).join(', ')}.</p>}
       </section>
+      {r.learned >= 6 && <p className="small muted">This phone also learned from {r.learned} of these punches, so it gets better at telling yours apart. That stays here.</p>}
       <p className="small muted">The file holds your joint positions and what was called, never video. You choose where it goes.{r.fps ? ` Tracking ran at ${r.fps.toFixed(0)} frames a second.` : ''}</p>
       <button className="btn ghost block" onClick={onAgain}><RotateCcw size={18} /> Do it again</button>
     </Page>

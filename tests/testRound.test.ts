@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { rng } from '../src/engine/combos';
 import { PosePacker, unpackPoses } from '../src/engine/poseFile';
 import { guardPose, punchSequence, toFrame } from '../src/engine/synthPose';
-import { align, makeRound, scoreRound, wait } from '../src/engine/testRound';
+import { align, makeRound, scoreRound, sureAnswers, wait } from '../src/engine/testRound';
 import { Tracker } from '../src/engine/tracker';
 import type { HandRole, PoseFrame, PunchBase, PunchEvent } from '../src/engine/types';
 
@@ -51,6 +51,17 @@ describe('scoring', () => {
     expect(r.mixups).toEqual({ 'cross>rearHook': 1 });
     expect(r.bySection.singles.extra).toBe(1);
     expect(r.bySection.combos).toMatchObject({ found: 2, named: 2, extra: 0 });
+  });
+});
+
+describe('what the phone learns from it', () => {
+  const s = makeRound(0, rng(1)), one = s.find((x) => x.show === 'Cross' && x.section === 'singles')!, two = s.find((x) => x.show === '1 - 2')!;
+  it('takes a punch with the wrong name, but only if there is no doubt which one it was', () => {
+    expect(sureAnswers(s, [ev(one.t + 700, 'rearHook')]).map((x) => [x.ev.base, x.base])).toEqual([['rearHook', 'cross']]);
+    expect(sureAnswers(s, [ev(one.t + 700, 'jab')])).toEqual([]);
+    expect(sureAnswers(s, [ev(one.t + 700, 'cross'), ev(one.t + 1500, 'cross')])).toEqual([]);
+    expect(sureAnswers(s, [ev(two.t + 600, 'leadHook'), ev(two.t + 850, 'cross')]).map((x) => x.base)).toEqual(['jab', 'cross']);
+    expect(sureAnswers(s, [ev(two.t + 600, 'jab')])).toEqual([]);
   });
 });
 

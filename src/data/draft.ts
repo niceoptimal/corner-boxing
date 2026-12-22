@@ -15,7 +15,7 @@ const queue = <T,>(f: () => Promise<T>): Promise<T> => { const p = io.then(f, f)
 let written = -1;
 /** Write down what there is so far. Mistakes carry their movement, so they're only written when there are new ones. */
 export function saveDraft(rec: Omit<SessionRecord, 'id'>, adapt: boolean): Promise<void> {
-  if (!hasContent(rec.metrics)) return Promise.resolve();
+  if (!hasContent(rec.metrics) && !(rec.type === 'timer' && rec.metrics.rounds > 0)) return Promise.resolve();
   return queue(async () => {
     const log = existingLog(rec.metrics), n = log?.happened ?? 0;
     await setKV<Draft>(KEY, { rec, adapt });

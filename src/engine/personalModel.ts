@@ -139,7 +139,7 @@ export class PersonalModel implements StrokeAdjuster {
     if (this.calls.length > 40) this.calls.shift();
   }
   /** Somebody who knows says what this punch was (calibration, or "that wasn't a mistake"). */
-  label(ev: PunchEvent, base: PunchBase, src: 'calibration' | 'correction') {
+  label(ev: PunchEvent, base: PunchBase, src: 'calibration' | 'correction' | 'check') {
     if (!ev.model || ev.hand !== HAND[base]) return;
     this.learn(ev.features, ev.model, base, src, false);
   }

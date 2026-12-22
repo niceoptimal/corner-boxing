@@ -110,7 +110,7 @@ export function styleLine(on: boolean, stance: Stance, x: Awaited<ReturnType<typ
   const { status: s } = x, n = s.examples;
   const from = `${n} known ${n === 1 ? 'punch' : 'punches'} from ${s.sessions} ${s.sessions === 1 ? 'session' : 'sessions'}`;
   const last = x.off ? ' Last time you looked different from usual, so the general recognition was used.' : '';
-  if (!n) return `Nothing learned yet. It learns from calibration, the tracking check and pads.${last}`;
+  if (!n) return `Nothing learned yet. It learns from calibration, the test round, the tracking check and pads.${last}`;
   if (!s.learned.length) return `${from}. No change so far: the general recognition is used as it is.${last}`;
   return `${from}. Adjusted for ${s.learned.length > 1 ? 'both hands' : `your ${handName(s.learned[0], stance)} hand`}.${last}`;
 }

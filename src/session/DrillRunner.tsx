@@ -32,7 +32,7 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
   const coach = ctx.coach;
   const target = useRef(0);
   target.current ||= Math.max(3, Math.round(drill.targetClean * (ctx.intensity < 1 ? 0.75 : 1)));
-  const goal = target.current;
+  const [goal, setGoal] = useState(target.current);
   /** A drill that isn't clicking today shouldn't go on forever. */
   const maxTries = Math.max(18, goal * 3);
   const ready = useReady(coach, { found: null });
@@ -41,11 +41,11 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
 
   useEffect(() => { coach.say(`${drill.title}. ${capital(drill.criteria)}.`, 'essential'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const finish = (passed: boolean, g = false) => {
+  const finish = (passed: boolean) => {
     if (done.current) return;
     done.current = true;
     if (passed) { coach.sfx.bell(1); coach.say(vary('pass', ['Drill passed!', 'That’s it. Drill passed.']), 'essential', 'urgent'); }
-    later(() => onDone({ gassed: g, passed }), passed ? 1600 : 0);
+    later(() => onDone({ gassed: false, passed }), passed ? 1600 : 0);
   };
 
   const onOutput = (out: TrackerOutput, api: StageApi) => {
@@ -128,6 +128,15 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
     setGassed(`Stopped at ${cleanRef.current}/${goal} clean`);
   };
 
+  /** Rested: the same drill goes on, with less left to do. A lesson keeps its full number, or it wouldn't mean anything. */
+  const afterRest = () => {
+    setGassed(null); gassedRef.current = false;
+    const left = goal - cleanRef.current, less = drill.id.startsWith('lesson:') ? left : Math.max(2, Math.ceil(left * 0.6));
+    if (less < left) setGoal(cleanRef.current + less);
+    matcher.current = null; idle.current = 0; ready.hold();
+    coach.say(`${Math.min(left, less)} more clean one${Math.min(left, less) === 1 ? '' : 's'}. Take your time.`, 'essential', 'urgent');
+  };
+
   const onPause = (v: boolean) => { paused.current = v; if (!v) { matcher.current = null; ready.hold(); } };
 
   return (
@@ -150,7 +159,7 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
           {drill.combo.length > 1 ? <CallChips combo={drill.combo} states={[]} stance={settings.stance} /> : <div className="s-sub">clean</div>}
         </div>
       )}
-      {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={() => { setGassed(null); finish(false, true); }} />}
+      {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={afterRest} />}
     </CameraStage>
   );
 }

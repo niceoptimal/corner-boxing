@@ -90,6 +90,16 @@ export function align(called: PunchBase[], seen: Pick<PunchEvent, 'base' | 'hand
   return out;
 }
 
+/** Punches that were surely the called ones, whatever the app took them for: exactly as many of that hand
+ * as were called, and nothing else. They teach the phone how this person punches. */
+export function sureAnswers(steps: Step[], events: PunchEvent[]): { ev: PunchEvent; base: PunchBase }[] {
+  return steps.flatMap((s) => {
+    if (s.kind !== 'punch') return [];
+    const seen = events.filter((e) => e.tPeak >= s.t + REACT_MS && e.tPeak < s.until + REACT_MS).sort((a, b) => a.tPeak - b.tPeak);
+    return seen.length === s.punches.length && s.punches.every((p, i) => HAND[p] === seen[i].hand) ? s.punches.map((base, i) => ({ ev: seen[i], base })) : [];
+  });
+}
+
 export function scoreRound(steps: Step[], events: PunchEvent[]): RoundScore {
   const total = tally(), mixups: RoundScore['mixups'] = {};
   const bySection = Object.fromEntries((['bounce', 'singles', 'combos', 'rolls', 'side'] as const).map((s) => [s, tally()])) as RoundScore['bySection'];
