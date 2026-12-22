@@ -2,17 +2,15 @@
 //   npx rolldown tests/tools/report.ts --file <tmp>/report.mjs --platform node && node <tmp>/report.mjs [folder]
 // Reads every test round in tests/fixtures (or the folder named), changes nothing.
 import { readdirSync, readFileSync } from 'node:fs';
-import { unpackPoses } from '../../src/engine/poseFile';
 import { PUNCH_LABELS } from '../../src/engine/punchDetector';
 import type { Tally } from '../../src/engine/testRound';
-import { label, play, type Round } from './teachLib';
+import { label, play, readRound } from './teachLib';
 
 const dir = process.argv[2] ?? 'tests/fixtures';
 const people = readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => {
-  const d = JSON.parse(readFileSync(`${dir}/${f}`, 'utf8'));
-  if (!d.steps?.length || !d.poses) return [];
-  const frames = unpackPoses(d.poses), secs = (frames.at(-1)!.t - frames[0].t) / 1000;
-  const r: Round = { name: f.replace('.json', ''), stance: d.stance ?? 'orthodox', calib: d.calib ?? null, steps: d.steps, frames: frames.map((frame) => ({ t: frame.t, frame })) };
+  const r = readRound(f.replace('.json', ''), readFileSync(`${dir}/${f}`, 'utf8'));
+  if (!r) return [];
+  const frames = r.frames, secs = (frames.at(-1)!.t - frames[0].t) / 1000;
   const seen = play(r, null), l = label(r), plain = r.calib ? play({ ...r, calib: null }, null) : null;
   return [{ r, seen, l, plain, fps: frames.length / secs }];
 });
@@ -30,7 +28,7 @@ row('right name, of those', (p) => pc(p.seen.total.named, p.seen.total.found));
 row('counted too many', (p) => String(p.seen.total.extra));
 row('  while not punching, per min', (p) => p.seen.falsePerMin.toFixed(1));
 row('missed: seen, but not believed', (p) => String(Math.max(0, p.l.located - p.seen.total.found)));
-row('missed: no movement seen', (p) => String(Math.min(p.l.notMoved, p.seen.total.called - p.seen.total.found)));
+row('missed: no punch seen (or not thrown)', (p) => String(Math.min(p.l.notMoved, p.seen.total.called - p.seen.total.found)));
 row('found without calibration', (p) => (p.plain ? `${p.plain.total.found} (${pc(p.plain.total.named, p.plain.total.found)})` : '-'));
 rows.push(['found (right name):', ...people.map(() => '')]);
 for (const b of PUNCH_LABELS) row(`  ${b}`, (p) => part(p.seen.byPunch[b]));

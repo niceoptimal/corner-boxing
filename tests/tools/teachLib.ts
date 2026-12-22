@@ -3,10 +3,23 @@
 // result is a small correction (src/engine/punchLesson.ts), learned together with simulated fighters
 // so that what suits one person doesn't spoil it for everybody else.
 import { LESSON, lessonShift, type Lesson } from '../../src/engine/punchLesson';
+import { unpackPoses } from '../../src/engine/poseFile';
 import { scoreRound, type Step } from '../../src/engine/testRound';
 import { Tracker } from '../../src/engine/tracker';
 import type { CalibrationProfile, HandRole, PoseFrame, PunchBase, PunchEvent, Stance } from '../../src/engine/types';
 import { ACTIVITIES, boxingRound, idleRound, SIM } from '../fightSim';
+
+/** The test round in this file, or null (said out loud) if it's damaged or something else. */
+export function readRound(name: string, text: string): Round | null {
+  try {
+    const d = JSON.parse(text);
+    if (!d.steps?.length || !d.poses) return null;
+    const frames = unpackPoses(d.poses).map((frame) => ({ t: frame.t, frame }));
+    if (frames.length > 1) return { name, stance: d.stance ?? 'orthodox', calib: d.calib ?? null, steps: d.steps, frames };
+  } catch { /* said below */ }
+  console.log(`${name} is damaged, left out. Send it again.`);
+  return null;
+}
 
 export interface Round { name: string; stance: Stance; calib: CalibrationProfile | null; steps: Step[]; frames: { t: number; frame: PoseFrame | null }[] }
 /** One look at a moving hand. l = how much the general model believes it's a punch (log-odds). */
@@ -41,9 +54,12 @@ function movements(ls: Look[]): Movement[] {
   return out.sort((a, b) => a.at - b.at);
 }
 
+/** Less believable than this and it was probably not thrown at all. With one call in five ignored, simulated
+ * boxers gave 219 wrong labels at -4.5 and 68 at -1.5, for 2 of 790 right ones lost. */
+const NOT_SEEN = -1.5;
 /** Which movements were the called punches: the most believable set, in the called order. */
 function answer(called: PunchBase[], ms: Movement[]): (Movement | null)[] {
-  const n = called.length, m = ms.length, NOT_SEEN = -4.5;
+  const n = called.length, m = ms.length;
   const memo = new Map<string, [number, (Movement | null)[]]>();
   const go = (i: number, j: number, lastSame: number): [number, (Movement | null)[]] => {
     if (i === n) return [0, []];

@@ -7,17 +7,16 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { unpackPoses } from '../../src/engine/poseFile';
 import type { Lesson } from '../../src/engine/punchLesson';
 import { CURRENT, scoreBoxing, scoreIdle } from '../fightScore';
 import { SIM } from '../fightSim';
-import { label, play, simExamples, teach, withLesson, type Example, type Round } from './teachLib';
+import { label, play, readRound, simExamples, teach, withLesson, type Example, type Round } from './teachLib';
 
 const DIR = 'tests/fixtures', args = process.argv.slice(2), write = args.includes('write'), names = args.filter((a) => a.endsWith('.json'));
 const rounds = new Map<string, Round>();
 for (const name of readdirSync(DIR).filter((f) => f.endsWith('.json'))) {
-  const d = JSON.parse(readFileSync(`${DIR}/${name}`, 'utf8'));
-  if (d.steps?.length && d.poses) rounds.set(name, { name, stance: d.stance ?? 'orthodox', calib: d.calib ?? null, steps: d.steps, frames: unpackPoses(d.poses).map((frame) => ({ t: frame.t, frame })) });
+  const r = readRound(name, readFileSync(`${DIR}/${name}`, 'utf8'));
+  if (r) rounds.set(name, r);
 }
 const own = names.map((n) => { const r = rounds.get(n); if (!r) throw new Error(`${n} isn't a test round in ${DIR}`); return r; });
 if (!own.length) { console.log(`Name the rounds to learn from. There: ${[...rounds.keys()].join(', ') || 'none'}`); process.exit(1); }
