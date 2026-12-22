@@ -7,6 +7,8 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 
 export const isNative = Capacitor.isNativePlatform();
+/** The app is heard on silent, a website on an iPhone may not be. */
+export const silentHint = !isNative && typeof navigator !== 'undefined' && /iPhone|iPad/.test(navigator.userAgent) ? 'Silent mode has to be off, or you won’t hear the coach.' : '';
 
 export const haptic = {
   tap: () => { if (isNative) Haptics.impact({ style: ImpactStyle.Light }).catch(() => {}); },

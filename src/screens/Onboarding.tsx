@@ -1,5 +1,6 @@
 // First launch: welcome → stance → set-up tips → calibration → placement test → result.
 // Opened again from Settings or Lessons, it goes straight to the placement test.
+import { silentHint } from '../lib/native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, Hand, Lock, ScanLine, Smartphone, Volume2 } from 'lucide-react';
 import { useStore } from '../app/store';
@@ -108,7 +109,7 @@ export function Onboarding() {
       <div ref={top} /><Steps n={2} />
       <div className="welcome-list">
         <div className="wl"><span className="icon-tile"><Smartphone size={19} /></span><div><b>Prop the phone {distance(2.5, settings.units)} away</b><span>Screen facing you, about waist height. Head to hips in view is enough.</span></div></div>
-        <div className="wl"><span className="icon-tile"><Volume2 size={19} /></span><div><b>Turn the sound up</b><span>The coach calls everything out loud, so you don’t need to read the screen.</span></div></div>
+        <div className="wl"><span className="icon-tile"><Volume2 size={19} /></span><div><b>Turn the sound up</b><span>The coach calls everything out loud, so you don’t need to read the screen. {silentHint}</span></div></div>
         <div className="wl"><span className="icon-tile"><Hand size={19} /></span><div><b>Gloves are fine</b><span>The camera follows your wrists and elbows, not your fingers.</span></div></div>
         <div className="wl"><span className="icon-tile"><ScanLine size={19} /></span><div><b>Then calibrate</b><span>Hold your guard, throw 5 of each punch, and the app learns your reach.</span></div></div>
       </div>
