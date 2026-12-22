@@ -159,10 +159,24 @@ export class Figure3D {
         if (this.disposed) { rig.dispose(); return; }
         this.rig = rig;
         this.root.add(rig.object);
-        opts.onReady?.();
+        void this.warmUp().then(() => { if (!this.disposed) opts.onReady?.(); });
       }).catch((e) => { console.warn('fighter model failed, using the simple figure', e); if (!this.disposed) this.buildFallback(opts.bodyColor); });
     }
   }
+
+  /** Builds the shaders in the background before the first picture. Without this, the whole app stands
+   * still for a moment each time he appears. Waits 3 s at most for the shaders. */
+  async warmUp() {
+    try {
+      await Promise.race([this.renderer.compileAsync(this.scene, this.camera), new Promise((r) => setTimeout(r, 3000))]);
+      // his skin and kit go to the graphics chip one picture at a time, with room to breathe in between
+      const maps = new Set<THREE.Texture>();
+      this.scene.traverse((o) => { for (const m of [(o as THREE.Mesh).material ?? []].flat()) for (const v of Object.values(m)) if ((v as THREE.Texture)?.isTexture) maps.add(v as THREE.Texture); });
+      for (const t of maps) { if (this.disposed) return; this.renderer.initTexture(t); await new Promise((r) => setTimeout(r, 0)); }
+    } catch (e) { console.warn('could not prepare the fighter in advance', e); }
+    this.warm = true;
+  }
+  private warm = false;
 
   /** Only if the model can't load: capsules and balls, still readable as a boxer. */
   private buildFallback(color = 0x9aa3b2) {
@@ -174,6 +188,7 @@ export class Figure3D {
     this.owned.push(mesh, spheres);
     this.root.add(mesh, spheres);
     this.fallback = { mesh, spheres };
+    this.warm = true;
   }
 
   /** Screen position and radius (CSS px) of a hand's mitt (0 = figure's left hand). */
@@ -290,7 +305,7 @@ export class Figure3D {
     return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h };
   }
 
-  render() { if (!this.disposed) this.renderer.render(this.scene, this.camera); }
+  render() { if (this.warm && !this.disposed) this.renderer.render(this.scene, this.camera); }
 
   dispose() {
     if (this.disposed) return;

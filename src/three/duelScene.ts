@@ -87,7 +87,7 @@ export class DuelScene {
     const blob = own(softDisc([[0, 'rgba(0,0,0,.85)'], [0.45, 'rgba(0,0,0,.5)'], [1, 'rgba(0,0,0,0)']], 64)), bg = own(new THREE.PlaneGeometry(1, 1)); bg.rotateX(-Math.PI / 2);
     const bm = own(new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }));
     const url = `${import.meta.env.BASE_URL}models/boxer.glb`;
-    Promise.all([HumanRig.create(url, KITS.boxer, true), HumanRig.create(url, OPPONENT, true)]).then((rigs) => {
+    Promise.all([HumanRig.create(url, KITS.boxer, true), HumanRig.create(url, OPPONENT, true)]).then(async (rigs) => {
       if (this.dead) { rigs.forEach((r) => r.dispose()); return; }
       const [u, o] = rigs.map((rig): Fighter => {
         const group = new THREE.Group(); group.add(rig.object); f.scene.add(group);
@@ -95,7 +95,10 @@ export class DuelScene {
         const blobs = [0, 1].map((i) => { const m = new THREE.Mesh(bg, bm); m.renderOrder = 1; m.position.y = 0.004 + i * 0.0005; group.add(m); return m; });
         return { rig, group, pts: Array.from({ length: 33 }, V), hands: [{ mitt: false, palm: V(), reach: V(), pull: 0, shift: V() }, { mitt: false, palm: V(), reach: V(), pull: 0, shift: V() }], blobs };
       });
-      this.user = u; this.opp = o; o.group.rotation.y = Math.PI;
+      o.group.rotation.y = Math.PI;
+      await f.warmUp();
+      if (this.dead) { u.rig.dispose(); o.rig.dispose(); return; }
+      this.user = u; this.opp = o;
       this.ready = true; this.place(); onReady?.();
     }).catch((e) => { console.warn('counter replay: model failed to load', e); this.failed = true; });
   }

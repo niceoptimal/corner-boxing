@@ -25,6 +25,8 @@ export const PUNCHES_PER_TYPE = 5;
 const GUARD_HOLD_MS = 3000;
 const FRAMING_HOLD_MS = 1500;
 const PUNCH_TYPE_TIMEOUT_MS = 25000;
+// ...but not while they're still at it, until this:
+const STILL_TRYING_MS = 6000, PUNCH_TYPE_MAX_MS = 60000;
 
 const median = (a: number[]) => {
   if (!a.length) return 0;
@@ -43,6 +45,8 @@ export class CalibrationSession {
   private guardFrames: { ff: FrameFeatures; frame: PoseFrame }[] = [];
   private punchIdx = 0;
   private punchSince = 0;
+  /** last punch with the right hand, taken or not */
+  private triedAt = 0;
   samples: Record<string, number[][]> = {};
   partial: CalibrationProfile | null = null;
 
@@ -85,7 +89,7 @@ export class CalibrationSession {
       case 'punches': {
         const label = PUNCH_LABELS[this.punchIdx];
         const n = this.samples[label]?.length ?? 0;
-        if (n >= PUNCHES_PER_TYPE || t - this.punchSince > PUNCH_TYPE_TIMEOUT_MS) return this.nextPunch(t);
+        if (n >= PUNCHES_PER_TYPE || (t - this.punchSince > PUNCH_TYPE_TIMEOUT_MS && t - this.triedAt > STILL_TRYING_MS) || t - this.punchSince > PUNCH_TYPE_MAX_MS) return this.nextPunch(t);
         return { step: 'punches', prompt: `${PUNCH_NAME[label]} — ${n}/${PUNCHES_PER_TYPE}`, progress: n / PUNCHES_PER_TYPE, punch: label, punchCount: n };
       }
       default:
@@ -98,6 +102,7 @@ export class CalibrationSession {
     if (this.step !== 'punches') return false;
     const label = PUNCH_LABELS[this.punchIdx];
     if (ev.hand !== punchHand(label)) return false;
+    this.triedAt = ev.tPeak;
     // Reject punches the rules confidently read as a different punch, but keep ambiguous ones. (Letting
     // repeated sure misreads in was tried: it made naming slightly worse. PersonalModel learns from them.)
     if (ev.base !== label && ev.base !== 'unclear' && ev.confidence >= 0.8) return false;

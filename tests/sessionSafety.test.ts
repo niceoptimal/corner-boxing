@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { START_LEVEL, normalizeLevel } from '../src/data/normalize';
 import { emptyMetrics } from '../src/engine/metrics';
+import { CalibrationSession } from '../src/engine/calibration';
 import { PersonalModel } from '../src/engine/personalModel';
 import { Tracker } from '../src/engine/tracker';
 import { reviewLog, type Moment } from '../src/session/review/moments';
@@ -61,4 +62,18 @@ it('sees most slips that go with a jab', () => {
     for (const h of s.heads) { n++; if (heads.some((g) => g > h.t - 330 && g < h.end)) seen++; }
   }
   expect(seen / n).toBeGreaterThan(0.7);
+});
+
+it('calibration doesn’t move on while you’re still throwing', () => {
+  const run = (every: number) => {
+    const c = new CalibrationSession('orthodox');
+    c.step = 'punches';
+    for (let t = 0; t < 90_000; t += 100) {
+      if (every && t % every === 0) c.addPunch({ kind: 'punch', hand: 'lead', base: 'leadHook', confidence: 0.95, tPeak: t, features: [] } as never);
+      if (c.update(t, null, null, { issue: 'ok' } as never).punch !== 'jab') return t;
+    }
+    return Infinity;
+  };
+  expect(run(0)).toBeCloseTo(25_100, -3);
+  expect(run(4000)).toBeCloseTo(60_100, -3);
 });

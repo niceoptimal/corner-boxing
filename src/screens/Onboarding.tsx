@@ -5,6 +5,7 @@ import { ArrowRight, Check, Hand, Lock, ScanLine, Smartphone, Volume2 } from 'lu
 import { useStore } from '../app/store';
 import { TRACKS } from '../content/lessons';
 import { setKV } from '../data/db';
+import { START_LEVEL } from '../data/normalize';
 import { finishSession } from '../data/progress';
 import { distance } from '../data/settings';
 import { MetricsCollector, avgGuardReturn, overallCleanPct } from '../engine/metrics';
@@ -94,7 +95,7 @@ export function Onboarding() {
     <Page key="stance" title="Your stance" onBack={() => setStep('welcome')} footer={<button className="btn primary big block" onClick={() => setStep('setup')}>Continue</button>}>
       <div ref={top} /><Steps n={1} />
       <p className="lead">Which foot goes in front? If you’re new, keep your writing hand at the back.</p>
-      <div className="card lesson-demo"><Demo3D compact moves={GUARD} southpaw={south} height={250} /></div>
+      <div className="card lesson-demo"><Demo3D compact moves={GUARD} southpaw={south} height={Math.round(Math.min(250, Math.max(130, innerHeight - 490)))} /></div>
       <div className="choice" role="radiogroup" aria-label="Stance">
         {([['orthodox', 'Orthodox', 'Left foot forward. Usual for right-handers.'], ['southpaw', 'Southpaw', 'Right foot forward. Usual for left-handers.']] as const).map(([v, l, d]) => (
           <button key={v} role="radio" aria-checked={settings.stance === v} className={settings.stance === v ? 'on' : ''} onClick={() => updateSettings({ stance: v })}><span className="tick">{settings.stance === v && <Check size={16} strokeWidth={3.2} />}</span><span className="grow"><b>{l}</b><span className="small muted">{d}</span></span></button>
@@ -114,7 +115,7 @@ export function Onboarding() {
     </Page>
   );
   if (step === 'test') return (
-    <Page key="placement" title="Placement test" onBack={returning ? undefined : () => setStep('setup')} footer={<><button className="btn primary big block" onClick={assess}>Start the test</button>{returning ? (!calibrated && <button className="btn ghost block" onClick={() => setStep('calibrate')}>Calibrate first (recommended)</button>) : <button className="btn ghost block" onClick={leave}>Skip and start at level 5</button>}</>}>
+    <Page key="placement" title="Placement test" onBack={returning ? undefined : () => setStep('setup')} footer={<><button className="btn primary big block" onClick={assess}>Start the test</button>{returning ? (!calibrated && <button className="btn ghost block" onClick={() => setStep('calibrate')}>Calibrate first (recommended)</button>) : <button className="btn ghost block" onClick={leave}>Skip and start at level {START_LEVEL}</button>}</>}>
       <div ref={top} />{!returning && <Steps n={3} />}
       <p className="lead">{returning ? 'Do this again if the level feels wrong.' : 'Last step.'} The coach calls {COMBOS} combos. How cleanly you throw them sets your level and which lessons you can skip.</p>
       <ul className="how"><li><b>Throw each combo once</b> when you hear it, then back to guard.</li><li><b>Some punches come back.</b> Slip them or roll under.</li><li><b>No pass or fail.</b> The level keeps adjusting after every session.</li></ul>
@@ -122,7 +123,7 @@ export function Onboarding() {
     </Page>
   );
   if (step === 'unclear' || !placement) return (
-    <Page key="unclear" title="Placement test" onBack={() => setStep('test')} footer={<><button className="btn primary big block" onClick={assess}>Try again</button><button className="btn ghost block" onClick={leave}>{returning ? 'Keep my current level' : 'Skip and start at level 5'}</button></>}>
+    <Page key="unclear" title="Placement test" onBack={() => setStep('test')} footer={<><button className="btn primary big block" onClick={assess}>Try again</button><button className="btn ghost block" onClick={leave}>{returning ? 'Keep my current level' : `Skip and start at level ${START_LEVEL}`}</button></>}>
       <div ref={top} />
       <p className="lead">There wasn’t enough to judge you fairly, so your level hasn’t changed.</p>
       <ul className="how"><li>Finish at least half of the {COMBOS} combos.</li><li>Keep your head, hands and hips in view.</li><li>Face the light, with no bright window behind you.</li></ul>
