@@ -107,7 +107,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     if (finished.current) return;
     finished.current = true;
     setCombo(null); scene.current.resting = true;
-    if (!ctx.last && !cfg.combos) coach.say(r.gassed ? 'That’s enough pads. Good effort.' : 'Pads done. Good work.', 'essential');
+    if (!ctx.last && !cfg.combos) coach.say('Pads done. Good work.', 'essential');
     onDone(r);
   };
 
@@ -397,10 +397,13 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
   const afterRecovery = () => {
     setGassed(null); gassedRef.current = false;
     const c = clock.current;
-    // One round comes off the plan; if that leaves nothing, you're done.
-    if (cfg.fixedCombos || c.phase === 'done' || c.cfg.rounds - c.round <= 1) { finish({ gassed: true }); return; }
-    c.setRounds(c.cfg.rounds - 1);
-    c.restNow(6);
+    if (fixed || c.easeOff(6) === 'resume') {
+      scene.current.resting = c.phase !== 'round';
+      ready.hold();
+      nextCallAt.current = performance.now() + 2500;
+      coach.say('Carrying on where you stopped. Easy pace.', 'essential', 'urgent');
+      return;
+    }
     setReport(null); setPhase(c.phase);
     coach.say('Easier pace now. Hands up.', 'essential', 'urgent');
   };

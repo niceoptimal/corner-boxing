@@ -78,10 +78,10 @@ export class ComboMatcher {
       if (ev.hand !== handOf(tok.base)) { this.push('wrong', t, 'wrong hand'); return true; }
       const okBase = ev.base === tok.base || !clearlyOther(ev, tok.base);
       // Body/head only enforced when explicitly a body call; head calls accept head shots.
-      const okTarget = tok.target === 'body' ? ev.target === 'body' : ev.target === 'head';
+      const okTarget = tok.target !== 'body' || ev.target === 'body';
       if (!okBase || !okTarget) {
         // The right hand but another punch: could still be a misread, so it's said, not held against you.
-        if (okBase) this.push('wrong', t, tok.target === 'body' ? 'that one was upstairs — go to the body' : 'keep it to the head');
+        if (okBase) this.push('wrong', t, 'that one was upstairs — go to the body');
         else { this.looked ??= `looked like a ${PUNCH_NAME[ev.base as PunchBase]}`; this.push('unclear', t); }
         return true;
       }

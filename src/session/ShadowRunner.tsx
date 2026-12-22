@@ -160,9 +160,12 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
   const afterRecovery = () => {
     setGassed(null); gassedRef.current = false;
     const c = clock.current;
-    if (c.phase === 'done' || c.cfg.rounds - c.round <= 1) { finish({ gassed: true }); return; }
-    c.setRounds(c.cfg.rounds - 1);
-    c.restNow(6);
+    if (c.easeOff(6) === 'resume') {
+      ready.hold();
+      nextTipAt.current = performance.now() + 10000;
+      coach.say('Carrying on where you stopped. Easy pace.', 'essential', 'urgent');
+      return;
+    }
     setReport(null); setPhase(c.phase);
     coach.say('One round less. Easier pace now.', 'essential', 'urgent');
   };

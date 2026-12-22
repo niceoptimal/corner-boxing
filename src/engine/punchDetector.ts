@@ -61,6 +61,8 @@ interface Live {
   quietSince: number;
   /** when the hand was first home again (0 = not yet) */
   homeAt: number;
+  /** since when the fist has been back where this hand usually rests, without a break */
+  nearSince?: number;
 }
 /** Where this person holds this hand when nothing is going on (side view: + = outside, y down). */
 export interface Rest { x: number; y: number; ex: number; ey: number; guard: number; n: number;
@@ -110,6 +112,7 @@ const RELOAD = 0.25; // share of its reach a hand must give back before it can t
 const MIN_REPEAT_MS = 230; // one hand can't land twice faster than this: it's a wind-up and its punch
 const PEAK_WINDOW = 130; // ms after the first impact report in which the furthest point may still move
 const MAX_RETURN_WAIT = 1200; // landing → give up waiting for the hand to come home
+const HOME_DIST = 0.2; // sw: this close to where the hand usually rests, it's home
 const QUIET_MS = 280; // hand parked away from the chin this long: it isn't coming home
 const BODY_TARGET_Y = 0.4; // wrist this far below shoulder line (sw, torso frame) at peak = body shot
 const BODY_LEVEL_DROP = 0.33; // or: fist this far below the STANDING shoulder line in the image (torso lengths)
@@ -487,14 +490,17 @@ export class PunchDetector {
     if (st.flip && s.t - st.flip.last >= GATES.flipWait && this.unflip(st, s)) return;
     const L = st.live;
     if (!L || L.open) return;
-    const back = s.guardDist <= this.guardThreshold(role) && reach(s, L.start) < L.peakReach * 0.7;
+    const near = s.guardDist <= this.guardThreshold(role);
+    L.nearSince = near && fromRest(s, st.rest, role) < HOME_DIST ? L.nearSince || s.t : 0;
+    const back = near && reach(s, L.start) < L.peakReach * 0.7;
     if (back && !L.homeAt) L.homeAt = s.t;
     // Stay correctable until a wind-up can no longer be mistaken for the punch (see MIN_REPEAT_MS).
     if (L.homeAt) { if (s.t - L.peak.t >= MIN_REPEAT_MS) this.finish(st, s, L.homeAt - L.peak.t, false); return; }
     // Parked somewhere else (came back low, or stayed out).
     if (s.speed < 1) { if (!L.quietSince) L.quietSince = s.t; } else L.quietSince = 0;
     const parked = L.quietSince > 0 && s.t - L.quietSince > QUIET_MS && s.t - L.peak.t > this.thresholds.guardReturnMs;
-    if (parked || s.t - L.peak.t > MAX_RETURN_WAIT) this.finish(st, s, null, false);
+    // Staying at the chin is home, even when the punch set off from a dip or a wind-up and `back` can't tell.
+    if (parked || s.t - L.peak.t > MAX_RETURN_WAIT) this.finish(st, s, L.nearSince && s.t - L.nearSince >= QUIET_MS ? L.nearSince - L.peak.t : null, false);
   }
 
   /** The pose model has the body the right way round again. That short confusion comes from a fist
@@ -658,6 +664,11 @@ export function personalScale(calib: CalibrationProfile | null): number {
 function reach(s: Sample, start: Sample) {
   return Math.min(dist3(s.rel, start.rel), dist3(s.arm, start.arm))
     + 0.2 * Math.abs(s.forearmUp - start.forearmUp) + 0.25 * Math.abs(s.elbowAngle - start.elbowAngle) / 90;
+}
+
+/** How far the fist is from where this hand usually rests (shoulder widths). Infinite until that is known. */
+function fromRest(s: Sample, q: Rest, role: HandRole) {
+  return q.n < 0.4 ? Infinity : Math.hypot((role === 'lead' ? 1 : -1) * s.arm.x - q.x, s.arm.y - q.y, s.guardDist - q.guard);
 }
 
 /** probability p moved by `by` log-odds */

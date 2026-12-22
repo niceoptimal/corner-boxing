@@ -68,6 +68,16 @@ export class RoundClock {
     this.phase = this.round > 0 ? 'rest' : 'ready';
     this.remainingMs = sec * 1000; this.lastCount = 99; this.warned = true;
   }
+  /**
+   * After "I'm gassed" and a breather: one round comes off the plan. With rounds to spare the next one
+   * starts after a short rest; otherwise you carry on right where you stopped.
+   */
+  easeOff(restSec: number): 'rest' | 'resume' {
+    const left = this.cfg.rounds - this.round;
+    if (this.phase !== 'done' && left > 1) { this.setRounds(this.cfg.rounds - 1); this.restNow(restSec); return 'rest'; }
+    if (this.phase === 'round') this.setRounds(this.round);
+    return 'resume';
+  }
   /** Start the get-ready countdown over (the person stepped out of the picture). */
   restartReady() { if (this.phase === 'ready') { this.remainingMs = this.cfg.readySec * 1000; this.lastCount = 99; } }
   extendRest(sec: number) { if (this.phase === 'rest') this.remainingMs += sec * 1000; }
