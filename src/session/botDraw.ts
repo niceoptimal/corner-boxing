@@ -320,7 +320,7 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
     if (attack.feint && now > attack.at) { h.p = lerp3(h.p, idle(s), after); h.w = 20; }
     h.style.color = 0xff3b3b; h.style.glow = strike > 0 ? 0.5 * (1 - after) : 0.12 * amp;
     const g = of(-s); // the other mitt stays home and covers his chin
-    if (!mitts.some((m) => m.side === -s)) g.p = lerp3(g.p, rel(v(-s * 0.13, -0.52, -0.24)), amp * (1 - after));
+    if (!mitts.some((m) => m.side === -s)) g.p = lerp3(g.p, rel(v(-s * 0.155, -0.47, -0.31)), amp * (1 - after));
   }
   if (demo) for (const s of [1, -1]) { // he throws it himself, mitts on
     const h = of(s), q = s > 0 ? demo.b.lw : demo.b.rw, on = demo.side === s;
