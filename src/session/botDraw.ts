@@ -26,8 +26,8 @@ export interface BotScene {
   taggedAt: number;
   banner: { text: string; color: string; t: number } | null;
   resting: boolean;
-  /** optional: a measured hit. side −1 = his right mitt (screen-left), +1 = his left; power 0..1; t = performance.now() */
-  hit?: { side: number; power: number; t: number } | null;
+  /** how much was behind the last punch that landed: power 0..1; t = performance.now() */
+  hit?: { power: number; t: number } | null;
 }
 
 const v = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
@@ -88,7 +88,7 @@ interface State {
   last: number; hand: [Spring3, Spring3]; normal: [Spring3, Spring3];
   root: Spring3; lean: Spring3; hips: Spring; chest: Spring; drop: Spring; tilt: Spring; lift: Spring;
   /** 0 = left foot in front, 1 = right foot; `south` = where he's heading */
-  turn: Spring; south: boolean; feet: [Foot, Foot]; stepped: number; effort: number; seen: WeakSet<MittCue>; hitT: number;
+  turn: Spring; south: boolean; feet: [Foot, Foot]; stepped: number; effort: number; seen: WeakSet<MittCue>;
 }
 const states = new WeakMap<BotScene, State>();
 /** Where his feet stand relative to his hips: [left (lead), right (rear)]. */
@@ -141,7 +141,7 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   if (!st) {
     const s3 = () => new Spring3();
     st = { last: now, hand: [s3(), s3()], normal: [s3(), s3()], root: s3(), lean: s3(), hips: new Spring(), chest: new Spring(), drop: new Spring(), tilt: new Spring(), lift: new Spring(), turn: new Spring(), south: false,
-      feet: [foot(0), foot(1)], stepped: 0, effort: 0, seen: new WeakSet(), hitT: -1e9 };
+      feet: [foot(0), foot(1)], stepped: 0, effort: 0, seen: new WeakSet() };
     states.set(sc, st);
   }
   const dt = fresh ? 0 : (now - st.last) / 1000;
@@ -194,21 +194,21 @@ export function botFrame(sc: BotScene, now: number): BotFrame {
   }
 
   // --- hits: the pad is knocked back, the shoulder gives, the body rocks ---
-  const hit = (side: number, power: number, spot: { normal: Vec3 } | null) => {
-    const i = side > 0 ? 0 : 1, n = spot ? spot.normal : v(0, 0, -1), l = Math.hypot(n.x, n.y, n.z) || 1, k = 1.3 + 2.6 * power;
+  const hit = (side: number, power: number, spot: { normal: Vec3 }) => {
+    const i = side > 0 ? 0 : 1, n = spot.normal, l = Math.hypot(n.x, n.y, n.z) || 1, k = 0.9 + 3.3 * power;
     st!.hand[i].kick((-n.x / l) * k, (-n.y / l) * k * 0.8 - 0.3 * power, (-n.z / l) * k);
-    st!.chest.v += side * (90 + 170 * power);
-    st!.lean.kick(0, 0, 0.18 + 0.4 * power);
+    st!.chest.v += side * (55 + 215 * power);
+    st!.lean.kick(0, 0, 0.1 + 0.5 * power);
     st!.drop.v += 0.12 * power;
     st!.effort = Math.max(st!.effort, 0.35 + 0.5 * power);
   };
-  if (sc.hit && sc.hit.t !== st.hitT && !fresh) { if (now - sc.hit.t < 250) hit(sc.hit.side, clamp01(sc.hit.power), null); }
-  if (sc.hit) st.hitT = sc.hit.t;
   for (const c of cues) {
     if (c.kind !== 'mitt' || !c.grade || st.seen.has(c)) continue;
     st.seen.add(c);
-    if (fresh || now - (c.resolvedAt ?? 0) > 250 || (sc.hit && Math.abs(sc.hit.t - (c.resolvedAt ?? 0)) < 250)) continue;
-    const pw = c.grade === 'perfect' ? 1 : c.grade === 'good' ? 0.75 : c.grade === 'flawed' ? 0.45 : 0;
+    if (fresh || now - (c.resolvedAt ?? 0) > 250) continue;
+    const measured = sc.hit && Math.abs(sc.hit.t - (c.resolvedAt ?? 0)) < 60 ? clamp01(sc.hit.power) : 0;
+    const landed = c.grade === 'perfect' || c.grade === 'good' || c.grade === 'flawed';
+    const pw = landed && measured ? measured : c.grade === 'perfect' ? 1 : c.grade === 'good' ? 0.75 : c.grade === 'flawed' ? 0.45 : 0;
     if (pw) { const spot = mittSpot(c.token.base, c.token.target === 'body', leadSide); hit(spot.side, pw, spot); }
   }
 

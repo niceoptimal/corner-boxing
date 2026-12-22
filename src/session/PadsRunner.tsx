@@ -19,6 +19,7 @@ import { allowAutoPause, CallChips, capital, CornerCard, cornerOf, useTimers, Fe
 import { flawLine, flawShort, praise, vary } from './coachLines';
 import { BotCanvas } from './BotCanvas';
 import type { BotScene } from './botDraw';
+import { PunchPower } from '../engine/punchPower';
 import { fmtTime } from '../ui/components';
 import { teachCombo } from './personal';
 import { FormWatch, fromAttack, fromGuard, fromMitt, fromPunch } from './review/report';
@@ -51,6 +52,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
   const rand = useMemo(() => rng(Date.now() & 0xffff), []);
   const picker = useMemo(() => new ComboPicker(rand, settings.stance), [rand, settings.stance]);
   const flow = useRef(new PadFlow()).current;
+  const power = useRef(new PunchPower()).current;
   const scene = useRef<BotScene>({
     stance: settings.stance, beatMs: bcfg.current.beatMs, combo: null, show: null,
     tellAmp: Math.max(0.55, 1 - (ctx.level - 1) * 0.05), labelTells: ctx.level < 4,
@@ -218,9 +220,11 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
   const watch = useRef<FormWatch>(null as unknown as FormWatch);
   const onCueResolved = (c: Cue, now: number, ev?: PunchEvent) => {
     if (c.kind === 'mitt') {
-      if (c.grade === 'perfect' || c.grade === 'good' || c.grade === 'flawed')
-        coach.sfx.pop({ base: c.token.base, target: c.token.target, speed: c.grade === 'perfect' ? 1 : ev ? Math.max(0.35, (420 - (ev.tPeak - ev.tStart)) / 260) : 0.6 });
-      else if (c.grade !== 'unclear' && !buzzed.current) { buzzed.current = true; coach.sfx.bad(); } // one buzz per combo is plenty
+      if (c.grade === 'perfect' || c.grade === 'good' || c.grade === 'flawed') {
+        const hard = ev ? power.rate(ev, c.token.base) : 0.6;
+        scene.current.hit = { power: hard, t: c.resolvedAt ?? now };
+        coach.sfx.pop({ base: c.token.base, target: c.token.target, speed: hard });
+      } else if (c.grade !== 'unclear' && !buzzed.current) { buzzed.current = true; coach.sfx.bad(); } // one buzz per combo is plenty
       if (combo.current) apiRef.current?.mistake(fromMitt(c, ev, combo.current, now, round()));
       redraw();
       return;

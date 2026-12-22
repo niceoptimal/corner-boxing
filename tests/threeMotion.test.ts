@@ -86,7 +86,7 @@ describe('pad holder', () => {
       let z0 = 0, max = 0;
       run(sc, 0, 2300, (p, now) => {
         if (now < 2000) z0 = p[LM.leftWrist].z;
-        else { if (!sc.hit) { sc.hit = { side: 1, power, t: now }; c.grade = 'good'; c.resolvedAt = now; } max = Math.max(max, p[LM.leftWrist].z - z0); }
+        else { if (!sc.hit) { sc.hit = { power, t: now }; c.grade = 'good'; c.resolvedAt = now; } max = Math.max(max, p[LM.leftWrist].z - z0); }
       });
       return max;
     };
