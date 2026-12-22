@@ -32,7 +32,7 @@ export function params(level: number, intensity = 1): DifficultyParams {
     guardReturnMs: Math.round(Math.max(380, 760 - L * 32)),
     padRounds: Math.round((3 + Math.floor(L / 4)) * (i < 1 ? 0.75 : 1)),
     roundSec: L >= 6 ? 180 : 120,
-    restSec: Math.round(Math.max(30, 75 - L * 4) / i),
+    restSec: Math.round(Math.max(30, 75 - L * 4) / i / 5) * 5, // what a coach would say, not 62
     drillReps: 6 + Math.round(L * 0.8),
     incomingRate: Math.min(0.4, 0.08 + L * 0.03),
   };
@@ -196,11 +196,17 @@ export function generateWorkout(opts: {
   const stretches = STRETCHES.slice(0, long ? 7 : 5);
   blocks.push({ kind: 'cooldown', title: 'Cool-down & stretch', stretches });
 
-  // Trim / extend shadow rounds to fit the requested length.
-  let est = blocks.reduce((a, b) => a + blockMinutes(b), 0);
-  const shadow = blocks.find((b) => b.kind === 'shadow') as Extract<Block, { kind: 'shadow' }>;
-  while (est > minutes + 2 && shadow.rounds > 1) { shadow.rounds--; est = blocks.reduce((a, b) => a + blockMinutes(b), 0); }
-  while (est < minutes - 3 && shadow.rounds < 5) { shadow.rounds++; est = blocks.reduce((a, b) => a + blockMinutes(b), 0); }
+  // Fit it to the time there is, walks between the parts included. Shadowboxing gives way first, then
+  // pads and an exercise. At high levels that isn't enough for a short day: then the rounds get shorter.
+  const total = () => blocks.reduce((a, b) => a + blockMinutes(b), 0) + (blocks.length - 1) * 0.2;
+  const get = <K extends Block['kind']>(k: K) => blocks.find((b) => b.kind === k) as Extract<Block, { kind: K }>;
+  const shadow = get('shadow'), pads = get('pads'), fitness = get('conditioning'), over = () => total() > minutes + 2;
+  while (over() && shadow.rounds > 1) shadow.rounds--;
+  while (over() && pads.rounds > 2) pads.rounds--;
+  if (over() && fitness.items.length > 2) fitness.items.pop();
+  if (over() && p.roundSec > 120) pads.roundSec = shadow.roundSec = 120;
+  while (total() < minutes - 3 && shadow.rounds < 5) shadow.rounds++;
+  const est = total();
 
   return {
     minutes, level, blocks, estMinutes: Math.round(est),

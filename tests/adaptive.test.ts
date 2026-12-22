@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adaptLevel, drillFor, generateWorkout, params } from '../src/engine/adaptive';
+import { adaptLevel, blockMinutes, drillFor, generateWorkout, params } from '../src/engine/adaptive';
 import { MetricsCollector, emptyMetrics } from '../src/engine/metrics';
 import { emptySkillModel, findWeakPoints, updateSkills } from '../src/engine/skillModel';
 import { scorePlacement } from '../src/engine/placement';
@@ -85,6 +85,14 @@ describe('adaptive coaching', () => {
     const p = scorePlacement({ punchClean: 0.85, comboClean: 0.8, headSuccess: 0.7, guardReturnMs: 400 });
     expect(p.level).toBeGreaterThanOrEqual(7);
     expect(p.skipTracks).toContain('fundamentals');
+  });
+
+  it('takes as long as you asked for, at every level', () => {
+    for (const minutes of [30, 35, 40, 45] as const) for (const level of [1, 3, 5, 7, 8.5, 10]) for (let seed = 1; seed < 12; seed++) {
+      const { blocks } = generateWorkout({ minutes, level, skills: emptySkillModel(), weakPoints: [], seed });
+      const real = blocks.reduce((a, b) => a + blockMinutes(b), 0) + (blocks.length - 1) * 0.2;
+      expect(Math.abs(real - minutes), `${minutes} min at level ${level}`).toBeLessThanOrEqual(3.1);
+    }
   });
 
   it('empty metrics are safe', () => {

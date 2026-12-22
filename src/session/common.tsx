@@ -249,7 +249,7 @@ export function PunchReport({ m, title, footer, pads, brief }: { m: SessionMetri
       {!brief && <div className="s-sub">{title}</div>}
       <div className="grid">
         <Stat v={pads ? `${m.combos.clean}/${m.combos.total}` : totalPunches(m)} k={pads ? 'combos clean' : 'punches'} />
-        <Stat v={pct(overallCleanPct(m))} k="clean" />
+        <Stat v={pct(overallCleanPct(m))} k={pads ? 'punches clean' : 'clean'} />
         <Stat v={m.guardDrops} k="guard drops" />
       </div>
       {!brief && <div className="more">

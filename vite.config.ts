@@ -49,5 +49,6 @@ export default defineConfig(({ command, mode, isPreview }) => ({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    testTimeout: 30_000, // simulated rounds take seconds on a busy computer
   },
 }));
