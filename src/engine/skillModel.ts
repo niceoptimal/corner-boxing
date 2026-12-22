@@ -150,5 +150,7 @@ export function nextFocus(m: SessionMetrics): Focus {
   if (judged >= 20) return { tone: 'push', title: 'Add a round', detail: 'No single mistake stood out today. Do one more round next time and keep the same form when you’re tired.' };
   const reps = Object.values(m.reps).reduce((a, r) => a + r!.clean, 0);
   if (reps >= 10 || m.plankSec >= 20) return { tone: 'push', title: 'Add a few reps', detail: 'Your form held up. Go up by two or three reps next time.' };
+  // a whole one-minute round is no half round: what's missing is punches
+  if (m.activeMs >= 50_000) return { tone: 'data', title: 'Throw a few more', detail: judged ? `I saw ${judged} punch${judged === 1 ? '' : 'es'} well enough to grade. From about 20 I can tell you what to work on.` : 'I didn’t see any punches well enough to grade. From about 20 I can tell you what to work on.' };
   return { tone: 'data', title: 'Give me a full round', detail: 'That was too short to judge anything fairly. One full round is enough for a proper read.' };
 }

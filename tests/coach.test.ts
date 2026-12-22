@@ -172,6 +172,10 @@ describe('scores', () => {
   it('an empty session gets an honest focus', () => {
     expect(nextFocus(emptyMetrics()).tone).toBe('data');
   });
+  it('a whole one-minute round is not called too short', () => {
+    expect(nextFocus({ ...emptyMetrics(), activeMs: 58_000 }).title).toBe('Throw a few more');
+    expect(nextFocus({ ...emptyMetrics(), activeMs: 20_000 }).title).toBe('Give me a full round');
+  });
   it('a southpaw is asked for every dodge, and everybody gets the same placement test', () => {
     for (const st of ['orthodox', 'southpaw'] as const) {
       const p = new ComboPicker(rng(4), st);

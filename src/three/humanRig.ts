@@ -514,6 +514,10 @@ export class HumanRig {
     const rise = sstep(0.05, 0.95, t2.y), across = sstep(-0.1, 0.75, -A.side * t2.x) * (1 - rise);
     A.clav.d.premultiply(q1.setFromAxisAngle(fa.copy(Z).applyQuaternion(chest.d), A.side * 0.45 * rise));
     A.clav.d.premultiply(q1.setFromAxisAngle(fa.copy(Y).applyQuaternion(chest.d), -A.side * 0.4 * across));
+    // an arm that goes out and back pulls the shoulder back with it
+    const back = sstep(0.1, 0.6, -t2.z) * sstep(0.2, 0.7, A.side * t2.x);
+    A.clav.d.premultiply(q1.setFromAxisAngle(fa.copy(Y).applyQuaternion(chest.d), A.side * 0.4 * back));
+    A.clav.d.premultiply(q1.setFromAxisAngle(fa.copy(Z).applyQuaternion(chest.d), -A.side * 0.25 * back));
     this.place(A.up);
     const sh = A.up.p;
 

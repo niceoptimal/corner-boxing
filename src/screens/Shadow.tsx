@@ -20,14 +20,15 @@ export function Shadow() {
   const [run, setRun] = useState<{ blocks: Block[]; level: number } | null>(null);
   const rs = roundSec ?? p.roundSec;
   if (run) return <Live onLeave={back}><WorkoutRunner blocks={run.blocks} level={run.level} title="Shadowboxing" type="shadow" weakPoints={data.weak} record={record} onExit={back} /></Live>;
-  const total = Math.round((rounds * rs + (rounds - 1) * p.restSec) / 60);
+  const restSec = rs === 60 ? Math.min(30, p.restSec) : p.restSec; // a short round needs only a short break
+  const total = Math.round((rounds * rs + (rounds - 1) * restSec) / 60);
   return (
-    <Page title="Shadowboxing" footer={<button className="btn primary big block" onClick={() => setRun({ level, blocks: [{ kind: 'shadow', title: 'Shadowboxing', rounds, roundSec: rs, restSec: p.restSec }] })}>Start · {total} min</button>}>
+    <Page title="Shadowboxing" footer={<button className="btn primary big block" onClick={() => setRun({ level, blocks: [{ kind: 'shadow', title: 'Shadowboxing', rounds, roundSec: rs, restSec }] })}>Start · {total} min</button>}>
       <div className="mode-hero"><Demo3D compact moves={MOVES} southpaw={settings.stance === 'southpaw'} height={240} /></div>
       <p className="lead">Box freely. The coach counts your punches, warns you when your guard drops and throws in a call now and then. You get a report after every round.</p>
       <div className="card">
         <Row stack label="Rounds"><Seg label="Rounds" value={rounds} options={[1, 2, 3, 4, 6].map((n) => ({ v: n, l: String(n) }))} onChange={setRounds} /></Row>
-        <Row stack label="Round length" hint={`${p.restSec} s rest between rounds`}><Seg label="Round length" value={rs} options={[120, 180].map((n) => ({ v: n, l: `${n / 60} min` }))} onChange={setRoundSec} /></Row>
+        <Row stack label="Round length" hint={`${restSec} s rest between rounds`}><Seg label="Round length" value={rs} options={[60, 120, 180].map((n) => ({ v: n, l: `${n / 60} min` }))} onChange={setRoundSec} /></Row>
         <Row label="Film my session" hint="See your mistakes punished on your own video. It stays on this phone"><Toggle label="Film my session" on={record} onChange={setRecord} /></Row>
       </div>
     </Page>
