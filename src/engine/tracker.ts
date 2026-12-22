@@ -7,6 +7,7 @@ import { HeadMovementDetector } from './headMovement';
 import { NoiseMeter } from './noiseMeter';
 import { PunchDetector } from './punchDetector';
 import type { PersonalModel } from './personalModel';
+import { SamePerson } from './samePerson';
 import { PoseSmoother } from './smoothing';
 import type { CalibrationProfile, HeadMoveEvent, PoseFrame, PunchEvent, Stance, Thresholds } from './types';
 import { DEFAULT_THRESHOLDS } from './types';
@@ -46,6 +47,7 @@ export class Tracker {
   noise = new NoiseMeter();
   thresholds: Thresholds;
   private body = new BodyScale();
+  private who = new SamePerson();
   private qualityFilter = new QualityFilter();
   private formFilter = new FormFilter();
   private lastPresent = -Infinity;
@@ -75,6 +77,12 @@ export class Tracker {
   }
 
   process(rawFrame: PoseFrame | null, t: number, brightness?: number): TrackerOutput {
+    // Somebody walking through the picture isn't you (exercises on the floor move too differently to tell).
+    if (rawFrame && this.opts.boxing !== false) {
+      const who = this.who.check(rawFrame);
+      if (who === 'skip') rawFrame = null;
+      else if (who === 'new') { this.punch.reset(); this.smoother.reset(); this.head.reset(); }
+    }
     // Smooth landmark jitter before anything reads it (the skeleton drawn also uses this).
     this.noise.update(rawFrame);
     this.punch.strictness = this.noise.strictness;
