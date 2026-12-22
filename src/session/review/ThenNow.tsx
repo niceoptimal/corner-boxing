@@ -8,7 +8,7 @@ import { PUNCH_NAME } from '../../engine/punchDetector';
 import type { PunchBase } from '../../engine/types';
 import { Figure3D } from '../../three/figure';
 import { Empty, Page, plural } from '../../ui/components';
-import { useScreen } from '../../ui/screen';
+import { useScreen, useSeen } from '../../ui/screen';
 import { Clip } from './clip';
 import { grounded, SpeedPick, type Speed } from './ClipPlayer';
 import type { PunchSample } from './samples';
@@ -69,6 +69,7 @@ const PAUSE_MS = 700;
 /** Both figures land at the same moment and are turned by the same drag. */
 function Duo({ pair }: { pair: Pair }) {
   const a = useRef<HTMLCanvasElement>(null), b = useRef<HTMLCanvasElement>(null);
+  const seen = useSeen();
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState<Speed>(0.5);
   const [failed, setFailed] = useState(false);
@@ -86,6 +87,7 @@ function Duo({ pair }: { pair: Pair }) {
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(100, now - last), len = before + after; last = now;
+      if (!seen.current) return;
       if (st.playing) { if (st.t >= len) { st.hold += dt; if (st.hold > PAUSE_MS) { st.t = 0; st.hold = 0; } } else st.t = Math.min(len, st.t + dt * st.speed); }
       const cv = a.current, key = `${st.t.toFixed(0)}|${st.az}|${cv?.clientWidth}|${cv?.clientHeight}`;
       if (!cv || (key === drawn && figs.every((f) => f.rig))) return;
@@ -100,7 +102,7 @@ function Duo({ pair }: { pair: Pair }) {
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); figs.forEach((f) => f.dispose()); };
-  }, [pair]);
+  }, [pair, seen]);
   const turn = {
     onPointerDown: (e: PointerEvent) => { e.currentTarget.setPointerCapture(e.pointerId); s.current.drag = { x: e.clientX, az: s.current.az }; },
     onPointerMove: (e: PointerEvent) => { const d = s.current.drag; if (d) s.current.az = d.az + (e.clientX - d.x) * 0.5; },

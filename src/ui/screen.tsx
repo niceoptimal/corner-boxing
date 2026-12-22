@@ -15,6 +15,14 @@ interface ScreenInfo {
 const ScreenCtx = createContext<ScreenInfo>({ active: true, settled: true, setBack: () => {} });
 export const useScreen = () => useContext(ScreenCtx);
 
+/** For drawing loops: true while this screen can be seen. A covered screen stays mounted and still counts as
+ * "on screen" for the browser, so without asking this its 3D would keep running underneath. */
+export const useSeen = () => {
+  const { active, settled } = useScreen(), seen = useRef(true);
+  seen.current = active || !settled;
+  return seen;
+};
+
 /** Turns true once the screen has finished arriving, and stays true. Heavy visuals wait for this. */
 export const useSettled = () => {
   const s = useScreen();

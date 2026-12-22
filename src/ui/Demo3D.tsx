@@ -4,6 +4,7 @@ import { Pause, Play } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Figure3D, type HandStyle } from '../three/figure';
 import type { DemoMove } from './StickFigure';
+import { useSeen } from './screen';
 import { moveTiming, palmUp, sampleMove } from '../three/technique';
 import { DEMO_NOTES, mirrorIdx, type DemoNote } from '../content/demoNotes';
 
@@ -19,7 +20,7 @@ const LABEL: Record<DemoMove, string> = {
 /** `compact`: just the fighter on a transparent background, looping (for live screens like calibration).
  * `fullBody`: with `compact`, frames him from head to boots (for moves where the feet matter). */
 export function Demo3D({ moves, southpaw = false, height = 360, compact = false, fullBody = false }: { moves: DemoMove[]; southpaw?: boolean; height?: number; compact?: boolean; fullBody?: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null), seen = useSeen();
   const [speed, setSpeed] = useState(1);
   const [highlights, setHighlights] = useState(true);
   const [playing, setPlaying] = useState(true);
@@ -46,7 +47,7 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false,
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(100, now - lastNow); lastNow = now;
-      if (!visible || document.hidden) return;
+      if (!visible || !seen.current || document.hidden) return;
       const c = ctl.current;
       const W = cv.clientWidth, H = cv.clientHeight;
       if (W !== w || H !== h) { w = W; h = H; fig.resize(W, H); }
@@ -89,7 +90,7 @@ export function Demo3D({ moves, southpaw = false, height = 360, compact = false,
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); io.disconnect(); fig.dispose(); };
-  }, [key, southpaw, compact, fullBody]);
+  }, [key, southpaw, compact, fullBody, seen]);
 
   if (failed) return <div className="small muted" style={{ padding: 20, textAlign: 'center' }}>3D isn’t available on this device.</div>;
 

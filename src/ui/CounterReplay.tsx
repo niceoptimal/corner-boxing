@@ -4,10 +4,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CounterReplayProps } from '../three/counterTypes';
 import { DuelScene } from '../three/duelScene';
+import { useSeen } from './screen';
 
 export function CounterReplay({ script, mode, speed, playing, view, film = null, onPhase, onEnd, onTiming, onFilmError, onHit, height = 360 }: CounterReplayProps) {
   const cv = useRef<HTMLCanvasElement>(null), scene = useRef<DuelScene | null>(null), video = useRef<HTMLVideoElement>(null), stage = useRef<HTMLDivElement>(null), flash = useRef<HTMLDivElement>(null);
   const live = useRef({ speed, playing, view, onPhase, onEnd, onTiming, onFilmError, onHit, over: false }), drag = useRef<number | null>(null);
+  const front = useSeen();
   const [failed, setFailed] = useState(false), [shown, setShown] = useState(false);
   // pressing play after the end starts again
   if (playing && !live.current.playing && live.current.over) { live.current.over = false; scene.current?.restart(); }
@@ -39,7 +41,7 @@ export function CounterReplay({ script, mode, speed, playing, view, film = null,
       raf = requestAnimationFrame(tick);
       const gap = now - last, dt = Math.min(50, gap); last = now;
       if (s.failed) { cancelAnimationFrame(raf); setFailed(true); return; }
-      if (!seen || document.hidden) return;
+      if (!seen || !front.current || document.hidden) { s.sync?.pause(); return; }
       if (el.clientWidth !== w || el.clientHeight !== h) { w = el.clientWidth; h = el.clientHeight; if (w && h) s.fig.resize(w, h); }
       if (gap < 150) s.adapt(gap);
       if (w && h) { s.frame(dt, live.current.speed, live.current.playing); dress(); }

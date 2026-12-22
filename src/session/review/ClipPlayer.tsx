@@ -5,6 +5,7 @@ import { Pause, Play, StepBack, StepForward } from 'lucide-react';
 import { Figure3D } from '../../three/figure';
 import { BONES } from '../../engine/landmarks';
 import type { Clip, P3 } from './clip';
+import { useSeen } from '../../ui/screen';
 
 export interface Film { url: string; /** where the clip starts in the video, ms */ startMs: number }
 export type Speed = 0.25 | 0.5 | 1;
@@ -24,6 +25,7 @@ export function ClipPlayer({ clip, parts, badFrom, badTo, film, height, compact 
   clip: Clip; parts: number[]; badFrom: number; badTo: number; film: Film | null; height: number; /** just the picture */ compact?: boolean;
 }) {
   const box = useRef<HTMLCanvasElement>(null), over = useRef<HTMLCanvasElement>(null), video = useRef<HTMLVideoElement>(null), bar = useRef<HTMLDivElement>(null);
+  const seen = useSeen();
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState<Speed>(0.25);
   const [three, setThree] = useState(!film);
@@ -45,6 +47,7 @@ export function ClipPlayer({ clip, parts, badFrom, badTo, film, height, compact 
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(100, now - last); last = now;
+      if (!seen.current) { if (v && !v.paused) v.pause(); return; }
       if (useFilm && v) {
         if (v.readyState >= 2 && !v.seeking) {
           const at = v.currentTime * 1000 - film!.startMs;
@@ -87,7 +90,7 @@ export function ClipPlayer({ clip, parts, badFrom, badTo, film, height, compact 
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); v?.pause(); fig?.dispose(); };
-  }, [clip, parts, badFrom, badTo, film, useFilm, dur, compact]);
+  }, [clip, parts, badFrom, badTo, film, useFilm, dur, compact, seen]);
 
   const to = (t: number) => { setPlaying(false); s.current.t = Math.max(0, Math.min(dur, t)); };
   const scrub = (e: React.PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); to(((e.clientX - r.left) / r.width) * dur); };
