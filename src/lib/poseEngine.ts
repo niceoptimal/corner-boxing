@@ -57,7 +57,15 @@ async function grab(video: HTMLVideoElement, t: number): Promise<ImageBitmap | V
   }
   setMetrics({ transfer: 'bitmap' });
   if (grabMode === 'bitmap') {
-    try { return await createImageBitmap(video); } catch { grabMode = 'canvas'; }
+    // Should this ever not answer, nothing would be tracked any more: then go the other way.
+    const shot = createImageBitmap(video);
+    let late = false, timer = 0;
+    try {
+      return await Promise.race([shot, new Promise<never>((_, no) => { timer = window.setTimeout(() => { late = true; no(new Error('no picture')); }, 1500); })]);
+    } catch {
+      grabMode = 'canvas';
+      if (late) shot.then((b) => b.close(), () => {});
+    } finally { clearTimeout(timer); }
   }
   const w = video.videoWidth, h = video.videoHeight;
   if (!grabCanvas || grabCanvas.width !== w || grabCanvas.height !== h) grabCanvas = new OffscreenCanvas(w, h);

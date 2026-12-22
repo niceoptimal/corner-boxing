@@ -1,0 +1,24 @@
+name: Retry the iPhone build when no Mac was free
+
+# GitHub's free Macs are sometimes all taken; the job is then dropped before it starts. That isn't
+# a broken build, so it's simply asked for again (a build that really failed is left alone).
+on:
+  workflow_run:
+    workflows: ["Build iPhone app (unsigned IPA)"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          steps=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --jq '[.jobs[].steps | length] | add // 0')
+          echo "steps that ran: $steps"
+          if [ "$steps" = "0" ]; then gh run rerun "$RUN" -R "$GITHUB_REPOSITORY"; fi

@@ -31,7 +31,7 @@ export function Settings() {
     db.recordings.orderBy('[date+size]').eachKey((k) => { n++; size += (k as unknown as number[])[1]; }).then(() => { if (on) setRecs({ n, size }); }, () => {});
     return () => { on = false; };
   }, []);
-  const sample = () => voice.say(s.callStyle === 'names' ? 'Jab, cross, lead hook!' : 'One, two, three!', 'urgent');
+  const sample = () => voice.say(s.callStyle === 'names' ? 'Jab, jab, hook!' : 'One, one, three!', 'urgent');
 
   const doExport = async () => {
     setBusy('export');
@@ -96,7 +96,7 @@ export function Settings() {
           <Row stack label="How much the coach talks" hint={{ minimal: 'Calls and safety only', normal: 'Calls, counts and corrections', chatty: 'All that, plus encouragement' }[s.verbosity]}>
             <Seg label="How much the coach talks" value={s.verbosity} options={[{ v: 'minimal', l: 'Little' }, { v: 'normal', l: 'Normal' }, { v: 'chatty', l: 'A lot' }]} onChange={(v) => u({ verbosity: v })} /></Row>
         </>)}
-        <Row stack label="Punch calls" hint={s.callStyle === 'numbers' ? '“One, two, three!”' : '“Jab, cross, lead hook!”'}><Seg label="Punch calls" value={s.callStyle} options={[{ v: 'numbers', l: 'Numbers' }, { v: 'names', l: 'Names' }]} onChange={(v) => u({ callStyle: v })} /></Row>
+        <Row stack label="Punch calls" hint={s.callStyle === 'numbers' ? '“One, one, three!”' : '“Jab, jab, hook!”'}><Seg label="Punch calls" value={s.callStyle} options={[{ v: 'numbers', l: 'Numbers' }, { v: 'names', l: 'Names' }]} onChange={(v) => u({ callStyle: v })} /></Row>
         <Row label="Sound effects" hint="Bell, ticks, mitt pops"><Toggle label="Sound effects" on={s.sfx} onChange={(v) => u({ sfx: v })} /></Row>
       </div>
 

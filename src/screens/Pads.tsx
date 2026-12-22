@@ -32,7 +32,7 @@ export function Pads() {
       <div className="card">
         <Row stack label="Rounds" hint={`${p.roundSec / 60} min each, ${p.restSec} s rest. Set by your level, ${level.toFixed(1)}`}>
           <Seg label="Rounds" value={r} options={[2, 3, 4, 5, 6].map((n) => ({ v: n, l: String(n) }))} onChange={setRounds} /></Row>
-        <Row stack label="How punches are called" hint={settings.callStyle === 'numbers' ? '“One, two, three!”' : '“Jab, cross, lead hook!”'}>
+        <Row stack label="How punches are called" hint={settings.callStyle === 'numbers' ? '“One, one, three!”' : '“Jab, jab, hook!”'}>
           <Seg label="How punches are called" value={settings.callStyle} options={[{ v: 'numbers', l: 'Numbers' }, { v: 'names', l: 'Names' }]} onChange={(v) => updateSettings({ callStyle: v })} /></Row>
         <Row label="Show me each combo first" hint="He throws it once, then it’s your turn"><Toggle label="Show me each combo first" on={settings.showCombos} onChange={(v) => updateSettings({ showCombos: v })} /></Row>
         <Row label="Film my session" hint="See your mistakes punished on your own video. It stays on this phone"><Toggle label="Film my session" on={record} onChange={setRecord} /></Row>

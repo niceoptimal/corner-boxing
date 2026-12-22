@@ -226,7 +226,6 @@ export function Recovery({ seconds, note, coach, onDone }: { seconds: number; no
   );
 }
 
-/** Between rounds: three numbers you can read from where you're standing, details under them. */
 /** The session's corner man: the same person in every part of it. */
 export function cornerOf(metrics: SessionMetrics, stance: Stance): CornerMan {
   const x = reviewLog(metrics).extra;

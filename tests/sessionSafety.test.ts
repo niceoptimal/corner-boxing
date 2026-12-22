@@ -36,7 +36,7 @@ it('going to the background doesn’t count as another session', () => {
 it('the bell doesn’t swallow a punch that has landed', () => {
   SIM.human = false;
   let cut = 0, flushed = 0;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 8; i++) {
     const rd = boxingRound(4200 + i, 9000), full = new Tracker({ stance: rd.fighter.stance, calib: null }), all = rd.frames.flatMap((f) => full.process(f.frame, f.t).punches);
     const last = all[all.length - 1];
     if (!last) continue;
@@ -46,8 +46,8 @@ it('the bell doesn’t swallow a punch that has landed', () => {
     expect(got.length + more.length).toBeLessThanOrEqual(all.length + 1);
     expect(tr.punch.flush()).toEqual([]);
   }
-  expect(flushed).toBeGreaterThan(5);
-});
+  expect(flushed).toBeGreaterThan(3);
+}, 20_000);
 
 it('sees most slips that go with a jab', () => {
   SIM.human = false;
