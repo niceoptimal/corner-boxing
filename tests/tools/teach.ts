@@ -5,6 +5,8 @@
 // that is refused unless it finds more punches without counting more false ones, on rounds it hasn't
 // learned from, and leaves the simulated fighters as they were. The rounds themselves never leave this PC.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { unpackPoses } from '../../src/engine/poseFile';
 import type { Lesson } from '../../src/engine/punchLesson';
 import { CURRENT, scoreBoxing, scoreIdle } from '../fightScore';
@@ -21,7 +23,7 @@ const own = names.map((n) => { const r = rounds.get(n); if (!r) throw new Error(
 if (!own.length) { console.log(`Name the rounds to learn from. There: ${[...rounds.keys()].join(', ') || 'none'}`); process.exit(1); }
 const others = [...rounds.values()].filter((r) => !own.includes(r));
 
-const labelled = own.map((r) => { const l = label(r); console.log(`${r.name}: ${l.located} of ${l.called} called punches located, ${l.examples.length} examples`); return l; });
+const labelled = own.map((r) => { const l = label(r); if (isMainThread) console.log(`${r.name}: ${l.located} of ${l.called} called punches located, ${l.examples.length} examples`); return l; });
 const sim = simExamples(120);
 
 type T = { called: number; found: number; named: number; extra: number };
@@ -51,12 +53,18 @@ function everyone(l: Lesson | null) {
 }
 interface Opt { real: number; careful: number; l2: number }
 const show = (t: T) => `found ${t.found}/${t.called}, named ${t.named}, extra ${t.extra}`;
+// The settings are tried side by side, two to a helper: each helper is this same file.
+if (!isMainThread) { parentPort!.postMessage((workerData as Opt[]).map((o) => ({ o, t: unseen(o) }))); await new Promise((r) => setTimeout(r, 600_000)); }
+const OPTS: Opt[] = [0.3, 0.5].flatMap((real) => [1, 1.3, 1.7, 2.2].map((careful) => ({ real, careful, l2: 0.01 })));
+const trying = Promise.all([0, 1, 2, 3].map((i) => new Promise<{ o: Opt; t: T }[]>((ok, no) => {
+  const w = new Worker(fileURLToPath(import.meta.url), { workerData: OPTS.filter((_, k) => k % 4 === i), argv: args });
+  w.on('message', (r) => { ok(r); void w.terminate(); }).on('error', no);
+})));
 const before = unseen(null), all0 = everyone(null);
 console.log(`now, on what it hasn't seen: ${show(before)} | simulated ${(100 * all0.found).toFixed(1)}%, ${all0.wrong.toFixed(2)} false/min`);
 let best: { o: Opt; t: T } | null = null;
-for (const real of [0.3, 0.5]) for (const careful of [1, 1.3, 1.7, 2.2]) {
-  const o = { real, careful, l2: 0.01 }, t = unseen(o);
-  console.log(`  real ${real} careful ${careful}: ${show(t)}`);
+for (const { o, t } of (await trying).flat().sort((a, b) => a.o.real - b.o.real || a.o.careful - b.o.careful)) {
+  console.log(`  real ${o.real} careful ${o.careful}: ${show(t)}`);
   if (t.extra <= before.extra && t.found > before.found && (!best || t.found - 2 * t.extra > best.t.found - 2 * best.t.extra)) best = { o, t };
 }
 if (!best) { console.log('Nothing here is better without more false punches. The app stays as it is.'); process.exit(0); }
