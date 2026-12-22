@@ -43,11 +43,13 @@ export function TestRound() {
 
 /** Out of the picture, or the phone was put away: the round waits. */
 const LOST_MS = 700;
+/** Away for longer than this (a phone call, say): time to get back into place before the next call. */
+const AWAY_MS = 2500, BACK_IN_MS = 3500, BACK_IN_MAX_MS = 20_000;
 
 function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: () => void }) {
   const { settings, calib } = useStore();
   const coach = useRef(new Coach(settings.verbosity)).current;
-  const st = useRef({ steps: null as Step[] | null, idx: -1, last: 0, seen: false, done: false, events: [] as PunchEvent[], poses: new PosePacker(), tight: 0, told: -1e9, fps: [] as number[] }).current;
+  const st = useRef({ steps: null as Step[] | null, idx: -1, last: 0, seen: false, done: false, events: [] as PunchEvent[], poses: new PosePacker(), tight: 0, told: -1e9, back: 0, fps: [] as number[] }).current;
   const [ui, setUi] = useState({ idx: -1, left: 0, lost: false });
   const [close, setClose] = useState(false);
   const show = (idx: number, left: number, lost: boolean) => setUi((u) => (u.idx === idx && u.left === left && u.lost === lost ? u : { idx, left, lost }));
@@ -83,7 +85,14 @@ function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: (
       st.last = out.t;
     }
     const steps = st.steps, gap = out.t - st.last;
-    if (gap > LOST_MS) wait(steps, st.last, gap);
+    if (gap > AWAY_MS) {
+      // seen again, but maybe still right at the phone: it goes on once you're in place
+      st.back ||= out.t;
+      if ((!out.quality.upperBodyOk || tooTight(out.frame?.image, out.frame?.aspect)) && out.t - st.back < BACK_IN_MAX_MS) { setUi((u) => (u.lost ? u : { ...u, lost: true })); return; }
+      wait(steps, st.last, gap + BACK_IN_MS);
+      coach.say('Got you. Hands up, we carry on.', 'essential', 'urgent');
+    } else if (gap > LOST_MS) wait(steps, st.last, gap);
+    st.back = 0;
     st.last = out.t;
     st.events.push(...out.punches);
     let i = st.idx;
@@ -125,7 +134,7 @@ function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: (
         <div className="hud-mid">
           {ui.lost ? <div className="callout accent">Step back in</div> : !steps ? <div className="callout">{close ? 'One more step back' : 'Step in · guard up'}</div> : cur && (<>
             <div className="eyebrow accent" style={{ fontSize: 14 }}>{cur.kind === 'talk' ? 'Next' : cur.kind === 'punch' ? 'Throw' : 'Keep going'}</div>
-            <div className={`callout ${cur.kind === 'punch' ? '' : 'accent'}`}>{cur.show}</div>
+            <div className={cur.kind === 'punch' ? 's-big' : 'callout accent'}>{cur.show}</div>
             {ui.left > 0 && <div className="callout" style={{ marginTop: 16 }}>{ui.left}</div>}
           </>)}
         </div>
