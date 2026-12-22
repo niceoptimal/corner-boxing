@@ -71,10 +71,19 @@ export function sessionStories(all: Moment[], again: Record<number, number> = {}
     const s = counterStory({ ...w, stance: m.stance, attack: m.attack, move: m.move, seed: seedOf(m.at, again[m.at] ?? 0), style, seenBefore: Math.max(0, (m.nth ?? 1) - 1 - gone), last });
     if (!s) return;
     last = s.key;
-    s.script.clip = s.fixedScript.clip = clipFrames(c, w.openFrom);
+    const frames = clipFrames(c, w.openFrom);
+    s.script.clip = frames;
+    // not falling for it: you keep standing the way you stood before he moved
+    s.fixedScript.clip = m.kind === 'feint' ? stillBefore(frames, -250) : frames;
     out.set(m, s);
   });
   return out;
+}
+
+/** Only what came before `t`; the scene lets him breathe and sway on from there. */
+function stillBefore(f: ClipFrame[], t: number): ClipFrame[] {
+  const n = f.findIndex((x) => x.t > t);
+  return n < 0 ? f : f.slice(0, Math.max(3, n));
 }
 
 /** The examples he really punishes come first, the ones he lets go last; otherwise in the order they happened. */

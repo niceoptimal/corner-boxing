@@ -174,6 +174,9 @@ function userTable(s: CounterScript, t0: number, n: number, fixed: boolean, land
   const T = new Table(t0, n, 99), ph = rand() * 6, hitLeft = s.openSpot.endsWith('Left') || (s.openSpot.endsWith('Front') && s.guiltyPart === 'leftArm');
   const set = (k: number, i: number, p: Vec3) => { const o = k * 99 + i * 3; T.data[o] = p.x; T.data[o + 1] = p.y; T.data[o + 2] = p.z; };
   const R = hit.map((h) => ({ ...h, head: spring(t0, n, h.at - 4, 12, 3.4, 0.52), chest: spring(t0, n, h.at + 34, 32, 1.7, 0.55), root: spring(t0, n, h.at + 75, 60, 0.95, 0.7) }));
+  // how he carries his head when nothing is wrong: the middle of the time before the opening
+  const quietK = Array.from({ length: 12 }, (_, i) => idx(lerp(clip[0].t, Math.max(clip[0].t, Math.min(s.openFromMs, peakMs - 200) - 150), i / 11))), middle = (f: (h: HeadAt) => number) => quietK.map((k) => f(headAt(Object.fromEntries([0, 7, 8, 11, 12].map((i) => [i, turn(get(k, i))]))))).sort((a, b) => a - b)[6];
+  const calm: HeadAt = { pitch: middle((h) => h.pitch), y: middle((h) => h.y), z: middle((h) => h.z) };
   for (let k = 0; k < n; k++) {
     const t = t0 + k * DT, P: Pose = {}; for (let i = 0; i < 33; i++) P[i] = turn(get(k, i));
     const before = 1 - ease(clip[0].t - 200, clip[0].t + 60, t), after = ease(clip[clip.length - 1].t - 60, clip[clip.length - 1].t + 300, t), still = Math.max(before, after);
@@ -184,7 +187,7 @@ function userTable(s: CounterScript, t0: number, n: number, fixed: boolean, land
     off.y += quiet * (0.02 * ld - 0.006 * rb + 0.007 * Math.sin(tt * 7.4 + ph) * (1 - 0.6 * ld));
     const air = 0.0045 * Math.sin(tt * 3.6 + ph * 0.7);
     const hc = mid(P[23], P[24]); for (let i = 0; i < 23; i++) P[i].y -= air; for (let i = 0; i < 33; i++) { P[i].x += off.x - hc.x; P[i].y += off.y - hc.y; P[i].z += off.z - hc.z; }
-    if (fixed) correct(P, s, { punchLeft, peakMs, t, hitLeft, land, south });
+    if (fixed) { if (s.guiltyPart === 'head') levelHead(P, calm); correct(P, s, { punchLeft, peakMs, t, hitLeft, land, south }); }
     // the blow: the head goes first, then the chest, then the weight
     const root = mid(P[23], P[24]);
     for (const r of R) {
@@ -221,6 +224,21 @@ function userTable(s: CounterScript, t0: number, n: number, fixed: boolean, land
 }
 
 /** The same exchange without the mistake. */
+interface HeadAt { /** nose below (+) or above (-) the ears (rad) */ pitch: number; /** ears seen from the middle of the shoulders */ y: number; z: number }
+function headAt(P: Pose): HeadAt {
+  const e = v((P[7].x + P[8].x) / 2, (P[7].y + P[8].y) / 2, (P[7].z + P[8].z) / 2), o = P[0];
+  return { pitch: Math.atan2(o.y - e.y, Math.hypot(o.x - e.x, o.z - e.z) || 0.01), y: e.y - (P[11].y + P[12].y) / 2, z: e.z - (P[11].z + P[12].z) / 2 };
+}
+/** Chin down and eyes up again: the head goes back to how he carries it when nothing is wrong. */
+function levelHead(P: Pose, calm: HeadAt) {
+  const h = headAt(P), ex = (P[7].x + P[8].x) / 2, ey = (P[7].y + P[8].y) / 2, ez = (P[7].z + P[8].z) / 2, l = Math.hypot(P[0].x - ex, P[0].z - ez) || 1, fx = (P[0].x - ex) / l, fz = (P[0].z - ez) / l;
+  const a = calm.pitch - h.pitch, c = Math.cos(a), s = Math.sin(a), dy = (calm.y - h.y) * 0.8, dz = (calm.z - h.z) * 0.8;
+  for (const i of FACE) {
+    const x = P[i].x - ex, y = P[i].y - ey, z = P[i].z - ez, f = x * fx + z * fz, side = [x - f * fx, z - f * fz], g = f * c - y * s;
+    P[i] = v(ex + side[0] + g * fx, ey + f * s + y * c + dy, ez + side[1] + g * fz + dz);
+  }
+}
+
 function correct(P: Pose, s: CounterScript, c: { punchLeft: boolean; peakMs: number; t: number; hitLeft: boolean; land: number; south: boolean }) {
   const g = s.guiltyPart, back = ease(c.peakMs + 30, Math.min(c.peakMs + 330, Math.max(c.peakMs + 230, c.land - 60)), c.t);
   if (g === 'head' || g === 'torso') { // weight stays between the feet

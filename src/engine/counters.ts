@@ -252,7 +252,7 @@ export function counterStory(x: CounterInput): CounterStory | null {
   }[result];
   const fixed = {
     handLate: one([`Your ${hands} ${are} already home.`, `Touch and back.`]), otherHandDown: one([`Your ${hands} stays on your chin.`, 'Glove stays on the cheek.']),
-    guardDown: `Your ${hands} stay${open ? 's' : ''} up.`, chinUp: 'Your chin stays down.', headDown: 'Your eyes stay on him.', hit: 'You’re already off the line.', feint: 'You don’t bite.',
+    guardDown: `Your ${hands} stay${open ? 's' : ''} up.`, chinUp: 'Your chin stays down.', headDown: 'Your eyes stay on him.', hit: 'Your glove is there first.', feint: 'You don’t bite.',
   }[x.fault];
 
   const side = { handLate: `Your ${open} side was open for`, otherHandDown: `Your ${open} side was open for`, guardDown: open ? `Your ${open} side was open for` : 'Your chin was open for',
@@ -278,12 +278,13 @@ export function counterStory(x: CounterInput): CounterStory | null {
   if (x.fault !== 'hit' && !read) script.reactionMs = reactionMs;
   if (result !== 'noticed') script.result = result;
   return {
-    script, fixedScript: { ...script, counter: plan.punches.map((punch) => ({ punch, target: 'head' as const })), result: undefined }, result, read, openMs, key: keyOf(plan),
+    // a feint you don't fall for gives him nothing to punch at
+    script, fixedScript: { ...script, counter: x.fault === 'feint' ? [] : plan.punches.map((punch) => ({ punch, target: 'head' as const })), result: undefined }, result, read, openMs, key: keyOf(plan),
     lines: { punch: start, defence, opening, counter, freeze },
     fixedLines: {
       punch: start, defence: x.fault === 'feint' ? 'You stay where you are.' : defence, opening: fixed,
       counter: x.fault === 'feint' ? 'He has to start again.' : `${said}.`,
-      freeze: x.fault === 'hit' ? 'He hits air.' : x.fault === 'feint' ? 'And you’re still in position.' : one(['All he hits is your glove.', 'Nothing there for him.']),
+      freeze: x.fault === 'feint' ? 'And you’re still in position.' : one(['All he hits is your glove.', 'Only leather for him.']),
     },
     note, defend: main === 'leadHook' || main === 'rearHook' ? 'hook' : 'straight',
   };

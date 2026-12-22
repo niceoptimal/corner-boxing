@@ -23,6 +23,9 @@ export const BESIDE = [0.5, 0.62, 0.74, 0.86, 0.98, 1.1];
 
 interface Fighter { rig: HumanRig; group: THREE.Group; pts: THREE.Vector3[]; hands: [HandPose, HandPose]; blobs: THREE.Mesh[] }
 
+/** First person: a glove's middle never gets closer to the lens than this (m). */
+const LENS_ROOM = 0.2;
+
 export class DuelScene {
   fig: Figure3D;
   t = 0;
@@ -46,7 +49,7 @@ export class DuelScene {
   private film: CounterFilm | null = null; private track: ((t: number) => FilmCam) | null = null;
   private yaw = 0; /** direction from the user to the opponent */ private psi = 0; private toOpp = new THREE.Vector3(0, 0, 1); private hitDone = 0; private size = { w: 0, h: 0 };
   private user!: Fighter; private opp!: Fighter;
-  private script: CounterScript | null = null;
+  private script: CounterScript | null = null; /** the corrected version without a punch: nothing to mark */ private calmly = false;
   private owned: { dispose(): void }[] = [];
   private mark: THREE.Sprite; private burst: THREE.Sprite; private shade: THREE.Sprite; private matched = false; private calm = false;
   private spot: THREE.Sprite; private puff: THREE.Sprite; private drops: THREE.Sprite[] = [];
@@ -107,7 +110,7 @@ export class DuelScene {
   private dead = false;
 
   load(script: CounterScript, mode: 'mistake' | 'fixed') {
-    this.script = script; this.duel = planDuel(script, mode);
+    this.script = script; this.duel = planDuel(script, mode); this.calmly = mode === 'fixed' && !script.counter.length;
     const g = script.guiltyPart, s = script.openSpot;
     // film the side the mistake is on
     this.side = g === 'rightArm' ? -1 : g === 'leftArm' ? 1 : s.endsWith('Left') ? 1 : s.endsWith('Right') ? -1 : script.userStance === 'southpaw' ? 1 : -1;
@@ -387,10 +390,10 @@ export class DuelScene {
 
   private effects() {
     const d = this.duel!, s = this.script!, t = this.t, { a, b } = this, U = this.user, k0 = d.focus;
-    const on = ease(s.openFromMs - 60, s.openFromMs + 120, t) * (1 - ease(k0.t + 260, k0.t + 700, t)), bad = !k0.safe || !d.timing.inWindow, none = !d.contacts.length;
+    const on = ease(s.openFromMs - 60, s.openFromMs + 120, t) * (1 - ease(k0.t + 260, k0.t + 700, t)), bad = !this.calmly && (!k0.safe || !d.timing.inWindow), none = !d.contacts.length;
     // open spot
     U.rig.spot(k0.spot, a); U.group.localToWorld(a);
-    const fixed = k0.safe && d.timing.inWindow;
+    const fixed = this.calmly || (k0.safe && d.timing.inWindow);
     const shown = on * (1 - 0.75 * ease(k0.t - 60, k0.t, t)); this.spot.visible = on > 0.01 && !fixed && this.view !== 'pov'; this.spot.position.copy(a);
     this.spot.scale.setScalar(0.17 + 0.02 * Math.sin(this.clock / 110)); (this.spot.material as THREE.SpriteMaterial).opacity = shown * 0.75;
     // the part that made the opening
@@ -450,6 +453,10 @@ export class DuelScene {
     // a person is holding this camera
     const w = this.view === 'side' ? 0.007 : 0.003;
     cam.position.copy(this.eye); cam.position.x += w * Math.sin(h * 1.1); cam.position.y += w * (Math.sin(h * 1.63 + 1) + 0.4 * Math.sin(h * 3.1)); cam.position.z += w * Math.sin(h * 0.83 + 2);
+    if (this.view !== 'side') { // a glove on the chin is closer than the lens can see: the head gives way, or you'd look inside it
+      const you = this.view === 'pov' ? this.opp : this.user;
+      for (const fist of you.rig.fists) { b.copy(fist); you.group.localToWorld(b); c.copy(cam.position).sub(b); const r = c.length(); if (r < LENS_ROOM) cam.position.addScaledVector(c.normalize(), LENS_ROOM - r); }
+    }
     b.copy(this.look); b.y += w * 0.8 * Math.sin(h * 1.37 + 0.6);
     cam.lookAt(b);
     if (this.view === 'pov') for (const k of d.contacts) { const e = (t - k.t) / 1000; if (e <= 0 || e > 0.6) continue; const j = Math.min(1, e / 0.02) * Math.exp(-e * 8) * (k.glove ? 0.4 : k.power), dir = k.punch === 'leadHook' ? 1 : k.punch === 'rearHook' ? -1 : 0; cam.rotateZ(-dir * 0.16 * j * Math.cos(e * 22)); cam.rotateX((dir ? 0.03 : 0.11) * j * Math.cos(e * 26)); cam.rotateY(dir * 0.10 * j * Math.cos(e * 18)); }

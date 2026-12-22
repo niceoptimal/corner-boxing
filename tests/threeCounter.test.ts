@@ -52,7 +52,9 @@ describe('counter replay', () => {
       const d = planDuel({ ...st.script, clip }, 'mistake'), c = d.contacts[0], tag = `${f.fault} ${open} ${seed} ${st.result} read ${st.read}`; seen[st.result + (st.read ? '+read' : '')] = 1;
       if (st.result === 'noticed') { expect(d.contacts.length, tag).toBe(0); d.opponent(d.focus.t); continue; }
       if (st.result === 'late') { expect(c.t, tag).toBeGreaterThan(open); expect(c.glove, tag).not.toBeNull(); } else { expect(c.glove, tag).toBeNull(); expect(c.t, tag).toBeLessThanOrEqual(open); expect(c.t, tag).toBeGreaterThanOrEqual(0); }
-      const x = planDuel({ ...st.fixedScript, clip }, 'fixed').contacts[0]; expect(x.glove, tag).not.toBeNull();
+      const x = planDuel({ ...st.fixedScript, clip }, 'fixed').contacts[0];
+      if (f.fault === 'feint') { expect(x, tag).toBeUndefined(); continue; } // you don't bite, so he has nothing to throw at
+      expect(x.glove, tag).not.toBeNull();
     }
     expect(Object.keys(seen).sort()).toEqual(['clean', 'clean+read', 'late', 'noticed', 'partial']);
   }, 30000);
