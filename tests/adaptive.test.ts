@@ -77,8 +77,11 @@ describe('adaptive coaching', () => {
     expect(pads && pads.kind === 'pads' && (pads.weights.leadHook ?? 0)).toBeGreaterThan(pads && pads.kind === 'pads' ? pads.weights.jab ?? 0 : 0);
   });
 
-  it('placement never starts an experienced boxer below level 3 and skips fundamentals when sharp', () => {
-    expect(scorePlacement({ punchClean: 0.1, comboClean: 0.1, headSuccess: 0.1, guardReturnMs: 900 }).level).toBe(3);
+  it('placement goes by the combos you got right, and skips fundamentals when sharp', () => {
+    expect(scorePlacement({ punchClean: 0.1, comboClean: 0.1, headSuccess: 0.1, guardReturnMs: 900 }).level).toBe(2);
+    // clean punches, but none of the combos: not an advanced boxer
+    expect(scorePlacement({ punchClean: 1, comboClean: 0, headSuccess: null, guardReturnMs: 400, combos: 12 }).level).toBeLessThanOrEqual(3);
+    expect(scorePlacement({ punchClean: 0.7, comboClean: 0.55, headSuccess: 0.6, guardReturnMs: 550, combos: 12 }).level).toBeGreaterThanOrEqual(5);
     const p = scorePlacement({ punchClean: 0.85, comboClean: 0.8, headSuccess: 0.7, guardReturnMs: 400 });
     expect(p.level).toBeGreaterThanOrEqual(7);
     expect(p.skipTracks).toContain('fundamentals');

@@ -71,7 +71,7 @@ export function Onboarding() {
   if (step === 'assess') return (
     <Live key="test" what="test" onLeave={() => setStep('test')}>
       <StartGate title="Placement test" sub={`${COMBOS} combos from the coach, some with punches coming back at you.`} onCancel={() => setStep('test')}>
-        <PadsRunner ctx={ctx} cfg={{ rounds: 1, roundSec: 600, restSec: 0, fixedCombos: COMBOS, title: 'Placement' }} onDone={finishAssessment} />
+        <PadsRunner ctx={ctx} cfg={{ rounds: 1, roundSec: 600, restSec: 0, fixedCombos: COMBOS, placement: true, title: 'Placement' }} onDone={finishAssessment} />
       </StartGate>
     </Live>
   );

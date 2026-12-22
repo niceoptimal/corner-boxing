@@ -68,6 +68,9 @@ export function mirrorSlips(c: ComboToken[]): ComboToken[] {
     : t.kind === 'defense' && t.move === 'slipRight' ? { ...t, move: 'slipLeft' } : t));
 }
 
+/** A written combination for this boxer: the slips change sides for a southpaw. */
+export const comboFor = (s: string, stance: 'orthodox' | 'southpaw'): ComboToken[] => (stance === 'southpaw' ? mirrorSlips(parseCombo(s)) : parseCombo(s));
+
 /** A whole combo on screen: the plain numbers, with L or R where the call names the hand. */
 export const comboLabels = (c: readonly ComboToken[], stance: 'orthodox' | 'southpaw'): string[] =>
   c.map((t, i) => (t.kind === 'punch' && handUnclear(c, i) ? sideOf(t, stance)[0].toUpperCase() : '') + displayToken(t));
@@ -84,11 +87,11 @@ export function rng(seed: number) {
 }
 
 const LIBRARY: Record<number, string[]> = {
-  1: ['1', '1-1', '1-2', '2', '1-1-2'],
-  2: ['1-2-3', '1-2-3-2', '3-2', '1-6-3', '2-3-2', '1-2-5-2', '1b-2', '1-2b'],
-  3: ['1-2-3-2', '1-1-2-3', '1-2-3b-3', '5-2-3', '3b-3-2', '6-3-2', '1-2-slipR-2', '1-2-slipL-3', '1-2-roll-2'],
-  4: ['1-2-3-2-slipR-2', '1-1-2-roll-3-2', '2b-3-2-slipL-3', '1-6-3-2-roll-2', '3-4-3-2', '1-2-5-2-3', 'slipR-2-3-2'],
-  5: ['1-2-3-2-roll-2-3-2', '1-1-2-3b-3-2', 'slipL-3-2-3-roll-3', '1-2-3-4', '2-3-2-pull-2-3', '5-6-3-2-slipR-2-3', '1b-2b-3-2-roll-3-2'],
+  1: ['1', '1-1', '1-2', '2', '1-1-2', '1-2-1', '1-1-1', '1b-1'],
+  2: ['1-2-3', '1-2-3-2', '3-2', '1-6-3', '2-3-2', '1-2-5-2', '1b-2', '1-2b', '2-3', '1-3-2', '1-1-2b', '1-2-1-2', '1b-1-2'],
+  3: ['1-2-3-2', '1-1-2-3', '1-2-3b-3', '5-2-3', '3b-3-2', '6-3-2', '1-2-slipR-2', '1-2-slipL-3', '1-2-roll-2', '1-2b-3', '1-6-3-2', '3-2-3', '2-5-2', '1b-2-3', '1-2-3-6', '1-slipR-2', 'slipL-3-2', '1-2-pull-2'],
+  4: ['1-2-3-2-slipR-2', '1-1-2-roll-3-2', '2b-3-2-slipL-3', '1-6-3-2-roll-2', '3-4-3-2', '1-2-5-2-3', 'slipR-2-3-2', '1-2-3b-3-2', '1-1-2b-3-2', '1-2-3-2-1', '1-2-slipR-6-3', '1-2-slipL-3b-3', '1-2-pull-2-3', '2-3-6-3'],
+  5: ['1-2-3-2-roll-2-3-2', '1-1-2-3b-3-2', 'slipL-3-2-3-roll-3', '1-2-3-4', '2-3-2-pull-2-3', '5-6-3-2-slipR-2-3', '1b-2b-3-2-roll-3-2', '1-2-3b-6-3-2', '1-1-2-slipR-2-3-2', '1-6-3-slipR-2-3-2', '1-2-pull-2-3-2', '1-2-5-2-roll-3-2'],
 };
 
 /** Pick a combo for a difficulty level (1..10). Weight list nudges toward weak punches. */
@@ -116,6 +119,11 @@ function weightedPick(pool: string[], rand: () => number, weights: Partial<Recor
   return scored[scored.length - 1].c;
 }
 
+/** The placement test: the same twelve for everybody, from easy to hard, so that two people (or the
+ * same one a month later) can be compared. */
+export const PLACEMENT_COMBOS = ['1', '1-2', '1-1-2', '1-2-3', '2-3-2', '1-2-slipR-2', '1-6-3', '1-2b-3', '1-2-5-2', '1-2-slipL-3', '1-2-3-2-roll-2', '1-1-2-roll-3-2'];
+export const placementCombo = (i: number, stance: 'orthodox' | 'southpaw') => comboFor(PLACEMENT_COMBOS[i % PLACEMENT_COMBOS.length], stance);
+
 /** Bursts for the last ten seconds of a round. There's no time to show them, so only jabs and crosses. */
 const FINISHERS = ['1-2-1-2', '1-1-2-1-2', '1-2-1-2-1-2'];
 const DEFENSE_CALLS = ['slipL', 'slipR', 'roll', 'duck'];
@@ -124,13 +132,14 @@ const DEFENSE_CALLS = ['slipL', 'slipR', 'roll', 'duck'];
 export class ComboPicker {
   private recent: string[] = [];
   constructor(private rand: () => number, private stance: 'orthodox' | 'southpaw' = 'orthodox') {}
-  private remember(c: ComboToken[], keep = 5) {
-    const key = comboToString(this.stance === 'southpaw' ? mirrorSlips(c) : c);
+  /** Library combos are remembered the way the library writes them, single dodges as they are called. */
+  private remember(c: ComboToken[], keep = 5, mirrored = false) {
+    const key = comboToString(mirrored ? mirrorSlips(c) : c);
     this.recent = [...this.recent.filter((k) => k !== key), key].slice(-keep);
     return c;
   }
   next(level: number, weights: Partial<Record<PunchBase, number>> = {}, allowDefense = true): ComboToken[] {
-    return this.remember(pickCombo(level, this.rand, weights, allowDefense, { recent: this.recent, stance: this.stance }));
+    return this.remember(pickCombo(level, this.rand, weights, allowDefense, { recent: this.recent, stance: this.stance }), 8, this.stance === 'southpaw');
   }
   defense(): ComboToken[] { return this.from(DEFENSE_CALLS); }
   finisher(level: number): ComboToken[] { return this.from(level < 3 ? FINISHERS.slice(0, 2) : FINISHERS); }

@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../app/store';
 import { params } from '../engine/adaptive';
-import { callText, ComboPicker, comboToString, parseCombo, rng, type ComboToken } from '../engine/combos';
+import { callText, ComboPicker, comboFor, comboToString, placementCombo, rng, type ComboToken } from '../engine/combos';
 import { BotCombo, botConfig, breakDown, ComboShow, PadFlow, repsFor, surpriseAttack, TELL_TEXT, type AttackCue, type BotConfig, type Cue } from '../engine/padBot';
 import { RoundClock, type ClockEvent } from '../engine/roundClock';
 import { totalPunches } from '../engine/metrics';
@@ -28,6 +28,8 @@ export interface PadsConfig {
   weights?: Partial<Record<PunchBase, number>>;
   /** assessment mode: fixed number of combos, no clock */
   fixedCombos?: number;
+  /** the placement test's own list, the same for everybody */
+  placement?: boolean;
   title?: string;
   /** fixed combo list to cycle through (lessons) */
   combos?: string[];
@@ -180,7 +182,8 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
     const isRedo = !!redo.current.combo;
     const level = Math.max(1, pRef.current.comboLevel + (fixed ? 0 : flow.offset));
     if (redo.current.combo) toks = redo.current.combo;
-    else if (cfg.combos?.length) toks = parseCombo(cfg.combos[fixedIdx.current++ % cfg.combos.length]);
+    else if (cfg.combos?.length) toks = comboFor(cfg.combos[fixedIdx.current++ % cfg.combos.length], settings.stance);
+    else if (cfg.placement) toks = placementCombo(combosDone.current, settings.stance);
     else if (closing.current) toks = picker.finisher(lvl);
     else if (work.current.combo && work.current.left > 0) { toks = work.current.combo; work.current.left--; }
     else if (lvl >= 3 && combosDone.current >= 3 && rand() < pRef.current.incomingRate * 0.7) toks = picker.defense(); // hands first, then the head

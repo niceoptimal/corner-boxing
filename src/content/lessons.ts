@@ -1,7 +1,7 @@
 // Curriculum. Written for an experienced amateur: short, technical, honest about what the
 // camera can and can't verify.
 import { params, type DrillSpec } from '../engine/adaptive';
-import { parseCombo } from '../engine/combos';
+import { comboFor } from '../engine/combos';
 import type { DemoMove } from '../ui/StickFigure';
 import type { TellKind } from '../engine/padBot';
 import type { HeadMoveType } from '../engine/types';
@@ -183,9 +183,9 @@ const BASE_TRACKS: Track[] = [
       { id: 'a-3b32', title: '3 body - 3 - 2', demo: ['leadHookBody', 'leadHook', 'cross'],
         explain: ['Switching the attack between body and head keeps you unpredictable.', 'Change level with the knees, not the waist.'],
         practice: D('3b-3-2', 8, '8 clean'), pass: '8 clean.', sources: [c('eb', 'pp. 74, 88')] },
-      { id: 'a-def', title: 'Punch – move – punch', demo: ['jab', 'cross', 'slipLeft', 'cross'],
+      { id: 'a-def', title: 'Punch – move – punch', demo: ['jab', 'cross', 'slipRight', 'cross'],
         explain: ['Defence and attack should flow together. The best defences move your weight so a counter fires straight out of them.', 'Never stay still on the centre line after you throw.'],
-        practice: D('1-2-slipL-2', 8, '8 clean 1-2, slip, 2'), pass: '8 clean.', sources: [c('eb', 'pp. 79, 88'), c('bc', 'p. 70')] },
+        practice: D('1-2-slipR-2', 8, '8 clean 1-2, slip, 2'), pass: '8 clean.', sources: [c('eb', 'pp. 79, 88'), c('bc', 'p. 70')] },
     ],
   },
   {
@@ -223,7 +223,7 @@ const BASE_TRACKS: Track[] = [
         sources: [c('eb', 'pp. 83, 88')] },
       { id: 'd-slip-counter', title: 'Slip & counter', demo: ['slipRight', 'cross', 'slipLeft', 'leadHook'],
         explain: ['The outside slip lets you stay inside the opponent’s range and punish their loss of balance.', 'Your weight shifts as you slip, and the counter comes from that shift: slip right loads the right hand, slip left loads the left hook. In orthodox that makes it slip right then 2, slip left then 3. Southpaws mirror it.'],
-        practice: D('slipR-2', 8, '8 clean slip-right cross counters'), pass: '8 clean.', sources: [c('eb', 'pp. 85, 88')] },
+        practice: D('slipR-2', 8, '8 clean slips with the rear hand straight after'), pass: '8 clean.', sources: [c('eb', 'pp. 85, 88')] },
       { id: 'd-roll-counter', title: 'Roll & counter', demo: ['roll', 'leadHook', 'cross'],
         explain: ['Defences using the trunk leave both hands free to counter, as long as you stay balanced.', 'Roll under, come up with the hook, finish with 2.'],
         practice: D('roll-3-2', 8, '8 clean'), pass: '8 clean.', sources: [c('eb', 'pp. 84, 88')] },
@@ -316,11 +316,11 @@ export function findLesson(id: string): { track: Track; lesson: Lesson } | null 
   return null;
 }
 
-export function lessonDrill(l: Lesson, level: number): DrillSpec | null {
+export function lessonDrill(l: Lesson, level: number, stance: 'orthodox' | 'southpaw'): DrillSpec | null {
   if (l.practice.type !== 'drill') return null;
   const p = params(level);
   return {
-    id: `lesson:${l.id}`, title: l.title, why: l.explain[0], combo: parseCombo(l.practice.combo),
+    id: `lesson:${l.id}`, title: l.title, why: l.explain[0], combo: comboFor(l.practice.combo, stance),
     targetClean: l.practice.reps, criteria: l.practice.criteria,
     guardReturnMs: l.practice.strictReturn ? Math.max(350, p.guardReturnMs - 100) : p.guardReturnMs,
   };

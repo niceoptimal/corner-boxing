@@ -71,7 +71,7 @@ export function Lesson({ id }: { id: string }) {
   if (stage === 'practice') {
     const p = lesson.practice;
     let body = null;
-    if (p.type === 'drill') body = <DrillRunner ctx={ctx} drill={lessonDrill(lesson, level)!} onDone={(r) => complete(r.passed, r.passed ? lesson.pass : r.gassed ? 'You ran out of gas. Logged honestly: rest, then go again.' : 'You left the drill before the last clean rep.')} />;
+    if (p.type === 'drill') body = <DrillRunner ctx={ctx} drill={lessonDrill(lesson, level, settings.stance)!} onDone={(r) => complete(r.passed, r.passed ? lesson.pass : r.gassed ? 'You ran out of gas. Logged honestly: rest, then go again.' : 'You left the drill before the last clean rep.')} />;
     if (p.type === 'guard') body = <GuardHoldRunner ctx={ctx} seconds={p.seconds} label={p.label} onDone={(f) => complete(f >= 0.8, `In a good position ${Math.round(f * 100)}% of the time. You need 80%.`)} />;
     if (p.type === 'shadow') body = <ShadowRunner ctx={ctx} cfg={{ rounds: p.rounds, roundSec: p.roundSec, restSec: 30 }} onDone={() => {
       const c = overallCleanPct(metrics.m), drops = metrics.m.guardDrops;

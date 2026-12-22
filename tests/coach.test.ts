@@ -6,8 +6,9 @@ import { emptyMetrics, MetricsCollector, metricsDelta } from '../src/engine/metr
 import { emptySkillModel, findWeakPoints, nextFocus } from '../src/engine/skillModel';
 import { drillFor } from '../src/engine/adaptive';
 import { BotCombo, botConfig, breakDown, PadFlow, type MittCue } from '../src/engine/padBot';
-import { callText, ComboPicker, parseCombo, rng } from '../src/engine/combos';
+import { callText, ComboPicker, parseCombo, placementCombo, rng } from '../src/engine/combos';
 import { ReadyGate, RoundClock, type ClockEvent } from '../src/engine/roundClock';
+import { START_LEVEL } from '../src/data/normalize';
 import { scorePlacement } from '../src/engine/placement';
 import type { PunchBase, PunchEvent } from '../src/engine/types';
 
@@ -169,8 +170,16 @@ describe('scores', () => {
   it('an empty session gets an honest focus', () => {
     expect(nextFocus(emptyMetrics()).tone).toBe('data');
   });
+  it('a southpaw is asked for every dodge, and everybody gets the same placement test', () => {
+    for (const st of ['orthodox', 'southpaw'] as const) {
+      const p = new ComboPicker(rng(4), st);
+      expect(new Set(Array.from({ length: 40 }, () => callText(p.defense(), 'names', st))).size).toBe(4);
+    }
+    expect(placementCombo(5, 'southpaw')).toEqual(parseCombo('1-2-slipL-2'));
+    expect(placementCombo(5, 'orthodox')).toEqual(parseCombo('1-2-slipR-2'));
+  });
   it('placement without data does not pretend to know', () => {
     const p = scorePlacement({ punchClean: null, comboClean: null, headSuccess: null, guardReturnMs: null });
-    expect(p.level).toBe(4);
+    expect(p.level).toBe(START_LEVEL);
   });
 });
