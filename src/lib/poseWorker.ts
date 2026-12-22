@@ -1,5 +1,6 @@
 // Pose tracking off the main thread. One landmarker per worker; the page sends at most one
 // frame at a time and always gets exactly one answer per frame.
+import './stayHome'; // first: before the library can keep a fetch of its own
 import { PoseLandmarker } from '@mediapipe/tasks-vision';
 import { packPose } from './posePack';
 import type { ToWorker, FromWorker } from './poseEngine';
