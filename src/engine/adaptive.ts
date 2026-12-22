@@ -130,7 +130,7 @@ export interface WorkoutPlan { minutes: number; level: number; blocks: Block[]; 
 
 export const STRETCHES = [
   { name: 'Shoulder cross-body', seconds: 30, cue: 'Pull your arm across your chest. Switch halfway.' },
-  { name: 'Triceps overhead', seconds: 30, cue: 'Elbow up, hand down your back. Switch halfway.' },
+  { name: 'Chest opener', seconds: 30, cue: 'Arms wide and back, chest up. Breathe into it.' },
   { name: 'Hip flexor lunge', seconds: 40, cue: 'Low lunge, squeeze the back glute. Switch halfway.' },
   { name: 'Hamstring fold', seconds: 30, cue: 'Soft knees, let your head hang.' },
   { name: 'Calf stretch', seconds: 30, cue: 'Hands on the wall, back heel down. Switch halfway.' },

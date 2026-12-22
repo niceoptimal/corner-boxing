@@ -508,6 +508,12 @@ export class HumanRig {
     const ang = 2 * Math.acos(clamp(Math.abs(q1.w), 0, 1)), lim = 0.5;
     if (ang > lim) q1.slerp(q2.identity(), 1 - lim / ang);
     A.clav.d.copy(q1).multiply(chest.d);
+    // the shoulder blade does its share: it turns up under a raised arm and slides round for one across
+    // the chest. Without it the whole bend sits in one spot and the muscles fold into each other.
+    t2.copy(E).sub(S).normalize().applyQuaternion(q2.copy(chest.d).invert());
+    const rise = sstep(0.05, 0.95, t2.y), across = sstep(-0.1, 0.75, -A.side * t2.x) * (1 - rise);
+    A.clav.d.premultiply(q1.setFromAxisAngle(fa.copy(Z).applyQuaternion(chest.d), A.side * 0.45 * rise));
+    A.clav.d.premultiply(q1.setFromAxisAngle(fa.copy(Y).applyQuaternion(chest.d), -A.side * 0.4 * across));
     this.place(A.up);
     const sh = A.up.p;
 
@@ -553,6 +559,11 @@ export class HumanRig {
     q1.setFromUnitVectors(fa.copy(A.u0).applyQuaternion(A.clav.d), u);
     A.up.d.copy(q1).multiply(A.clav.d);
     frameQ(A.up2.d, u, n).multiply(A.upRestInv);
+    if (u.y > 0.05) { // a raised arm turns in the shoulder too, not only between shoulder and elbow
+      q2.copy(A.up2.d).multiply(q3.copy(A.up.d).invert());
+      const twist = 2 * Math.atan2(fa.set(q2.x, q2.y, q2.z).dot(u) * Math.sign(q2.w || 1), Math.abs(q2.w));
+      A.up.d.premultiply(q2.setFromAxisAngle(u, twist * 0.4 * sstep(0.05, 0.8, u.y)));
+    }
     A.up1.d.slerpQuaternions(A.up.d, A.up2.d, 0.5);
     A.up1.p.copy(sh); A.up2.p.copy(sh);
     A.fore.p.copy(sh).addScaledVector(u, A.l1);

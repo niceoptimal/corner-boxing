@@ -17,11 +17,10 @@ const STAND: Full = {
 };
 const from = (o: Partial<Full>): Full => ({ ...STAND, ...o });
 
-export type StretchId = 'crossBody' | 'triceps' | 'lunge' | 'fold' | 'calf' | 'neck' | 'breath';
-const POSES: Record<StretchId, { b: Full; /** camera round him (deg) */ az: number; /** how much of him is in the picture */ view: 'upper' | 'full'; wall?: boolean; /** on the way there he passes near this */ via?: Full }> = {
+export type StretchId = 'crossBody' | 'chest' | 'lunge' | 'fold' | 'calf' | 'neck' | 'breath';
+const POSES: Record<StretchId, { b: Full; /** camera round him (deg) */ az: number; /** how much of him is in the picture */ view: 'upper' | 'full'; wall?: boolean }> = {
   crossBody: { az: -18, view: 'upper', b: from({ chest: 10, rw: v(0.34, -0.44, -0.2), rBend: v(0, 0.3, -1), lw: v(0.06, -0.4, -0.27), lBend: v(0.5, 1, -0.3) }) },
-  // the arm goes up at the side first, or the elbow would have to flip over
-  triceps: { az: 24, view: 'upper', via: from({ rw: v(-0.45, -1.05, 0), rBend: v(-1, -0.6, 0.1), lw: v(0.42, -0.62, -0.25), lBend: v(1, 0, 0.5) }), b: from({ liftR: 0.04, rw: v(-0.09, -0.52, 0.15), rBend: v(-0.35, -1, 0.05), lw: v(-0.13, -0.77, 0.03), lBend: v(1, -0.7, 0.2), head: v(0.01, 0, -0.03) }) },
+  chest: { az: 24, view: 'full', b: from({ lw: v(0.58, -0.13, 0.27), rw: v(-0.58, -0.13, 0.27), lBend: v(0.2, 1, 0.4), rBend: v(-0.2, 1, 0.4), lean: v(0, 0, 0.035), head: v(0, -0.01, 0.02), headPitch: 12, liftL: -0.012, liftR: -0.012 }) },
   lunge: { az: -62, view: 'full', b: from({ drop: 0.4, lean: v(0, 0, 0.03), leadFoot: v(0.12, 0.86, -0.42), rearFoot: v(-0.12, 0.86, 0.56), leadPivot: 4, rearPivot: -4, rearHeel: 0.1, lw: v(0.13, 0.27, -0.33), rw: v(0.02, 0.25, -0.33), lBend: v(1, 0.3, 0.4), rBend: v(-1, 0.3, 0.4) }) },
   fold: { az: -62, view: 'full', b: from({ drop: 0.05, root: v(0, 0, 0.1), lean: v(0, 0.64, -0.36), head: v(0, 0.34, -0.03), headPitch: -120, lw: v(0.13, 0.74, -0.3), rw: v(-0.13, 0.74, -0.3), lBend: v(0.6, 0, -0.4), rBend: v(-0.6, 0, -0.4) }) },
   calf: { az: -66, view: 'full', wall: true, b: from({ drop: 0.09, root: v(0, 0, -0.08), lean: v(0, 0.02, -0.14), leadFoot: v(0.1, 0.86, -0.3), rearFoot: v(-0.1, 0.86, 0.42), leadPivot: 2, rearPivot: -2, lw: v(0.17, -0.42, -0.66), rw: v(-0.17, -0.42, -0.66), lBend: v(0.6, 1, 0), rBend: v(-0.6, 1, 0) }) },
@@ -29,7 +28,7 @@ const POSES: Record<StretchId, { b: Full; /** camera round him (deg) */ az: numb
   breath: { az: -14, view: 'upper', b: from({ lw: v(0.07, -0.13, -0.17), rw: v(-0.05, -0.2, -0.17), lBend: v(1, 0.5, 0.4), rBend: v(-1, 0.5, 0.4) }) },
 };
 const NAMES: Record<string, StretchId> = {
-  'Shoulder cross-body': 'crossBody', 'Triceps overhead': 'triceps', 'Hip flexor lunge': 'lunge', 'Hamstring fold': 'fold',
+  'Shoulder cross-body': 'crossBody', 'Chest opener': 'chest', 'Hip flexor lunge': 'lunge', 'Hamstring fold': 'fold',
   'Calf stretch': 'calf', 'Neck release': 'neck', 'Box breathing': 'breath',
 };
 export const stretchId = (name: string): StretchId | null => NAMES[name] ?? null;
@@ -57,12 +56,11 @@ const MOVE = 1.6; // seconds into the position
 /** The fighter `t` seconds into a stretch of `seconds`. `sides`: the other side after half of it.
  * `breath`: 0 = empty, 1 = full lungs (default: slow and by himself). */
 export function stretchPose(id: StretchId, t: number, seconds: number, sides: boolean, breath?: number): Pose {
-  const full = POSES[id].b, via = POSES[id].via, half = seconds / 2;
-  const go = (f: Full, w: Full | undefined, k: number) => (w ? mix(mix(STAND, w, k), mix(w, f, k), k) : mix(STAND, f, k));
+  const full = POSES[id].b, half = seconds / 2;
   let b: Full;
-  if (!sides || t < half) b = go(full, via, ease(t / MOVE));
-  else if (t < half + MOVE * 0.8) b = go(full, via, 1 - ease((t - half) / (MOVE * 0.8)));
-  else b = go(other(full), via && other(via), ease((t - half - MOVE * 0.8) / MOVE));
+  if (!sides || t < half) b = mix(STAND, full, ease(t / MOVE));
+  else if (t < half + MOVE * 0.8) b = mix(STAND, full, 1 - ease((t - half) / (MOVE * 0.8)));
+  else b = mix(STAND, other(full), ease((t - half - MOVE * 0.8) / MOVE));
   const air = breath ?? 0.5 - 0.5 * Math.cos((t / 5.5) * 2 * Math.PI);
   const lift = air * (id === 'breath' ? 0.022 : 0.008);
   // breathing out, he sinks a little deeper into it
