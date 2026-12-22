@@ -14,7 +14,7 @@ import { CameraStage, type StageApi } from './CameraStage';
 import { reviewLog } from './review/moments';
 import type { CornerTalk } from './cornerMan';
 import { allowAutoPause, CornerCard, cornerOf, useTimers, Feedback, GetReady, Live, metricsDelta, PunchReport, Recovery, TopBar, useFeedback, usePauseWhenHidden, useReady, useTick, type BlockResult, type SessionCtx } from './common';
-import { CorrectionCoach, flawShort, roundLine, vary } from './coachLines';
+import { CorrectionCoach, flawShort, roundLine, vary, guardText } from './coachLines';
 import { fmtTime } from '../ui/components';
 
 const TIPS = [
@@ -130,7 +130,7 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
     }
     if (out.guardDropped) {
       ctx.metrics.addGuardDrop(); api.mistake(fromGuard(out, api.tracker, clock.current.round));
-      coach.sfx.warn(); showFb(out.form?.cue ?? 'Hands up!', 'bad', 1600);
+      coach.sfx.warn(); showFb(guardText(out.form?.cue, settings.stance), 'bad', 1600);
       const say = corrections.onGuardDrop(out.form?.cue, now);
       if (say) coach.say(say, 'essential');
     }

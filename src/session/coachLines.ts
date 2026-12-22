@@ -46,11 +46,11 @@ export function flawShort(code: FlawCode | undefined, hand: HandRole, stance: St
 const PRAISE = ['Good.', 'Nice.', 'Sharp.', 'That’s it.', 'Clean.', 'Yes!', 'Beautiful.', 'Crisp.'];
 export const praise = () => vary('praise', PRAISE);
 
-const GUARD: Record<string, string[]> = {
-  'Hands up!': ['Hands up!', 'Guard up!', 'Both hands up.'],
-  'Rear hand up': ['Rear hand up.', 'Back hand to your chin.'],
-  'Lead hand up': ['Lead hand up.', 'Front hand up.'],
-};
+/** The guard cue with left or right in it, like every other correction. */
+export function guardText(cue: string | null | undefined, stance: Stance): string {
+  const role = cue === 'Rear hand up' ? 'rear' : cue === 'Lead hand up' ? 'lead' : null;
+  return role ? `${cap(handName(role, stance))} hand up` : 'Hands up!';
+}
 
 /** Decides which flaws get spoken in free rounds: only repeated ones, one at a time, with space
  * between them, and says so when it's fixed. */
@@ -91,8 +91,8 @@ export class CorrectionCoach {
     const gap = this.verbosity === 'minimal' ? 15000 : this.verbosity === 'chatty' ? 5000 : 8000;
     if (t - this.guardAt < gap || t - this.lastAt < 2000) return null;
     this.guardAt = t; this.lastAt = t;
-    const key = cue && GUARD[cue] ? cue : 'Hands up!';
-    return vary('guard', GUARD[key], this.rand);
+    const text = guardText(cue, this.stance);
+    return vary('guard', text === 'Hands up!' ? [text, 'Guard up!', 'Both hands up.'] : [`${text}.`, `${text.replace(' up', ' to your chin')}.`], this.rand);
   }
 }
 

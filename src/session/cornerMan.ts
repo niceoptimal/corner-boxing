@@ -103,7 +103,7 @@ function positive(d: SessionMetrics, before: SessionMetrics | null): string | nu
   const c = overallCleanPct(d), b = before && overallCleanPct(before), n = judged(d), r = avgGuardReturn(d);
   if (c !== null && b !== null && n >= 15 && before && judged(before) >= 15 && c - b >= 0.12) return 'Your punches were cleaner than last round.';
   if (d.head.called >= 4 && d.head.success / d.head.called >= 0.8) return 'Your head movement was good.';
-  if (d.combos.total >= 6 && d.combos.clean / d.combos.total >= 0.75) return 'The combinations are sitting.';
+  if (d.combos.total >= 6 && d.combos.clean / d.combos.total >= 0.75) return 'Your combinations look sharp.';
   if (c !== null && n >= 15 && c >= 0.8) return 'Punches look clean.';
   if (handDrops(d) === 0 && totalPunches(d) >= 25 && d.activeMs >= 60_000) return 'Your hands stayed up.';
   if (r !== null && d.guardReturnN >= 15 && r < 380) return 'Your hands come home fast.';
