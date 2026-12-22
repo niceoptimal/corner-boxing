@@ -144,7 +144,7 @@ export function nextFocus(m: SessionMetrics): Focus {
   }
   if (c.length) return c.sort((a, b) => b.score - a.score)[0].f;
   if (m.combos.total >= 5 && m.combos.clean / m.combos.total < 0.6)
-    return { tone: 'fix', title: 'Stay on the beat', detail: `${m.combos.clean} of ${m.combos.total} combos were clean. Throw as the ring closes on the mitt, one punch per beat.` };
+    return { tone: 'fix', title: 'Throw the whole combo', detail: `${m.combos.clean} of ${m.combos.total} combos were clean. Start as the first ring closes, then throw it through at your own speed. He follows you.` };
   if (judged < 10 && m.unclearPunches > judged)
     return { tone: 'data', title: 'Help me see you', detail: 'Most punches were too unclear to grade. Put a light in front of you, and stand so your head and hips are in the picture.' };
   if (judged >= 20) return { tone: 'push', title: 'Add a round', detail: 'No single mistake stood out today. Do one more round next time and keep the same form when you’re tired.' };
