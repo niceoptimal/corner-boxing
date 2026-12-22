@@ -75,7 +75,17 @@ export class ComboMatcher {
         this.push('unclear', t);
         return true;
       }
-      if (ev.hand !== handOf(tok.base)) { this.push('wrong', t, 'wrong hand'); return true; }
+      if (ev.hand !== handOf(tok.base)) {
+        // The next punch of the combo instead of this one: thrown and not seen, or left out. No way to tell, so it isn't "wrong hand".
+        const next = this.combo[this.idx + 1];
+        if (next?.kind === 'punch' && ev.hand === handOf(next.base) && !clearlyOther(ev, next.base)) {
+          this.looked ??= 'looked one punch short';
+          this.push('unclear', t);
+          return this.feed(ev);
+        }
+        this.push('wrong', t, 'wrong hand');
+        return true;
+      }
       const okBase = ev.base === tok.base || !clearlyOther(ev, tok.base);
       // Body/head only enforced when explicitly a body call; head calls accept head shots.
       const okTarget = tok.target !== 'body' || ev.target === 'body';

@@ -114,8 +114,9 @@ const PEAK_WINDOW = 130; // ms after the first impact report in which the furthe
 const MAX_RETURN_WAIT = 1200; // landing → give up waiting for the hand to come home
 const HOME_DIST = 0.2; // sw: this close to where the hand usually rests, it's home
 const QUIET_MS = 280; // hand parked away from the chin this long: it isn't coming home
-const BODY_TARGET_Y = 0.4; // wrist this far below shoulder line (sw, torso frame) at peak = body shot
-const BODY_LEVEL_DROP = 0.33; // or: fist this far below the STANDING shoulder line in the image (torso lengths)
+/** A body shot lands this far below the STANDING shoulder line (torso lengths): aimed down, or level after bending the knees. */
+const BODY_DEPTH = 0.2;
+const SW_PER_TORSO = 0.75; // shoulder width in torso lengths
 const ROLES: HandRole[] = ['lead', 'rear'];
 
 const sig = (x: number) => 1 / (1 + Math.exp(-x));
@@ -612,10 +613,10 @@ export class PunchDetector {
       if (d[0] || d[1] || d[2]) own = [probs[0], probs[1] * Math.exp(d[0]), probs[2] * Math.exp(d[1]), probs[3] * Math.exp(d[2])];
     }
     const cls = classify(stored, own, role, this.knn);
-    // Body shot: aimed down relative to the torso, or thrown level after dropping with the knees
-    // (then the fist ends well below where the shoulders were when standing).
-    const levelDrop = (peak.imgY - start.shImgY) / Math.max(0.02, start.torsoImg);
-    const target = peak.rel.y > BODY_TARGET_Y || levelDrop > BODY_LEVEL_DROP ? 'body' : 'head';
+    // How far down it went: the fist against the shoulders, plus the shoulders against where they were.
+    // (Not the fist's height in the picture: with the phone low or high, a stretched-out arm looks lower than it is.)
+    const kneesBent = (peak.shImgY - start.shImgY) / Math.max(0.02, start.torsoImg);
+    const target = SW_PER_TORSO * peak.rel.y + kneesBent > BODY_DEPTH ? 'body' : 'head';
     // The other hand must be home around the moment of impact (peak ± a little).
     const otherRole: HandRole = role === 'lead' ? 'rear' : 'lead', otherThr = this.guardThreshold(otherRole);
     let down = 0;
@@ -695,7 +696,7 @@ export function judgePunch(
   }
   if (ctx.chinUp) return { status: 'flawed', reason: 'chin up — tuck it', code: 'chinUp' };
   const needsTurn = ev.base === 'cross' || ev.base === 'leadHook' || ev.base === 'rearHook';
-  if (needsTurn && ev.shoulderTurnDeg !== null && ev.shoulderTurnDeg < ctx.thresholds.minShoulderTurn)
+  if (needsTurn && ev.shoulderTurnDeg !== null && ev.shoulderTurnDeg < ctx.thresholds.minShoulderTurn - (ev.base === 'leadHook' ? 2 : 0)) // the front shoulder has less far to go
     return { status: 'flawed', reason: 'turn the shoulders into it', code: 'noRotation' };
   return { status: 'clean' };
 }
