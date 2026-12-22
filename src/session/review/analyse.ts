@@ -53,7 +53,7 @@ export function titleOf(m: Moment): string {
     case 'noReturn': return `${h} hand doesn’t come back`;
     case 'noRotation': return 'Punching with the arm only';
     case 'chinUp': return 'Chin comes up';
-    case 'wrongPunch': return 'A different punch than called';
+    case 'wrongPunch': return 'Looked like a different punch';
     case 'wrongLevel': return 'Body shot thrown too high';
     case 'wrongHand': return 'Wrong hand';
     case 'missed': return 'Called punches not seen';
@@ -79,7 +79,7 @@ export function titleOf(m: Moment): string {
 /** How much a mistake matters in a fight, 1..10. What gets you hit comes first. */
 const WEIGHT: Record<MistakeKind, number> = {
   otherHandDropped: 10, guardDrop: 9, noReturn: 9, chinUp: 8, tagged: 8, slowReturn: 7, wrongDodge: 7, headDown: 6,
-  leadFoot: 6, stanceNarrow: 5, stanceWide: 4, noRotation: 5, wrongHand: 4, wrongPunch: 4, wrongLevel: 4, feint: 4, missed: 2,
+  leadFoot: 6, stanceNarrow: 5, stanceWide: 4, noRotation: 5, wrongHand: 4, wrongPunch: 3, wrongLevel: 4, feint: 4, missed: 2,
   hipsSag: 6, kneesIn: 7, leanForward: 6, shallow: 4, hipsHigh: 4, armsNotOverhead: 2, feetNotWide: 2, noJump: 2,
 };
 
@@ -136,6 +136,7 @@ export function spreadText(g: Group): string | null {
 }
 
 const DOUBT_MISS = 'This isn’t proof of a mistake. The app only knows that it saw no matching punch in time: it may have come late, stayed home, or been missed by the camera.';
+const DOUBT_NAME = 'It was the right hand, so this may just be the app misreading your punch. Watch it. If you threw what was called, tell it below and it learns from that.';
 const DOUBT = 'The camera didn’t see this one well, so it may be wrong. Watch it and judge for yourself.';
 
 const ALSO: Partial<Record<MistakeKind, string>> = {
@@ -161,7 +162,7 @@ export function analyse(m: Moment): Analysis {
   const out = (x: Text): Analysis => ({
     title: titleOf(m), measure: null, demo: m.base ?? 'guard', parts: m.hand ? ARM[h] : [],
     practise: lesson(m.base ? LESSON[m.base] : ['pb-hands', 'Dropping your hands']),
-    doubt: m.kind === 'missed' ? DOUBT_MISS : isSure(m) ? null : DOUBT,
+    doubt: m.kind === 'missed' ? DOUBT_MISS : m.kind === 'wrongPunch' ? DOUBT_NAME : isSure(m) ? null : DOUBT,
     ...x,
   });
   const also = m.also?.length ? ` On the same punch, ${m.also.map((k) => ALSO[k]).filter(Boolean).join(' and ')}.` : '';

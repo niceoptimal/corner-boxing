@@ -4,11 +4,11 @@ import type { FrameFeatures } from '../src/engine/features';
 import type { PunchEvent } from '../src/engine/types';
 import { findLesson } from '../src/content/lessons';
 import { startOffset } from '../src/lib/recorder';
-import { analyse, groupMoments, spreadText } from '../src/session/review/analyse';
+import { analyse, groupMoments, mistakeScore, spreadText } from '../src/session/review/analyse';
 import { Clip, CLIP_POINTS, clipBytes } from '../src/session/review/clip';
 import { counterFor, fullPose } from './reviewHelpers';
 import { handAway, measureClip } from '../src/session/review/measure';
-import { PER_GROUP, PER_SESSION, punchMistake, ReviewLog, trim, type Mistake, type MistakeKind, type Moment } from '../src/session/review/moments';
+import { isSure, PER_GROUP, PER_SESSION, punchMistake, ReviewLog, trim, type Mistake, type MistakeKind, type Moment } from '../src/session/review/moments';
 import { fromAttack, fromGuard, fromMitt, fromRep, FormWatch } from '../src/session/review/report';
 import { momentFromBackup, momentToBackup, toPrune } from '../src/session/review/store';
 import { frameAt, makeMoment, ringOf } from './reviewHelpers';
@@ -168,6 +168,10 @@ describe('what the review says', () => {
     expect(analyse(fill('missed')).doubt).toMatch(/proof/);
     expect(analyse({ ...fill('chinUp'), confidence: 0.5 }).doubt).toBeTruthy();
     expect(analyse(fill('chinUp')).doubt).toBeNull();
+  });
+  it('never puts a possible misread above getting hit, however often it happened', () => {
+    expect(mistakeScore('wrongPunch', 34, 0)).toBeLessThan(mistakeScore('tagged', 6, 1));
+    expect(isSure(makeMoment('wrongPunch', { confidence: 0.99 }))).toBe(false);
   });
   it('puts what gets you hit first, and shaky things lower', () => {
     const some = (kind: MistakeKind, n: number, confidence = 0.9) => Array.from({ length: n }, (_, i) => makeMoment(kind, { hand: 'rear', at: i, confidence, total: n, rounds: { 'Pads|1': n } }));

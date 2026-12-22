@@ -89,7 +89,8 @@ export interface Moment {
 /** Below this the moment is shown as "not certain". */
 export const SURE = 0.7;
 /** "Missed" only means no punch was seen in time. It can always be the camera. */
-export const isSure = (m: Moment) => m.kind !== 'missed' && m.confidence >= SURE;
+/** 'wrongPunch' never is: the right hand came, and the camera may just have read it as another punch. */
+export const isSure = (m: Moment) => m.kind !== 'missed' && m.kind !== 'wrongPunch' && m.confidence >= SURE;
 
 /** One card in the review: the same mistake with the same hand (or in the same exercise). */
 export const groupKey = (m: Pick<Moment, 'kind' | 'hand' | 'exercise'>) => {

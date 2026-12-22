@@ -115,7 +115,7 @@ export function Progress() {
               <div className="grow">
                 <b>{weakName(id, h.label)}</b>
                 <div className="small muted">{h.resolved ? <span className="good-text"><Check size={13} strokeWidth={3} /> Fixed</span>
-                  : <>{weakNow(id, last)}{h.points.length > 1 && <> · <span className={better ? 'good-text' : 'bad-text'}>was {weakShort(id, first)}</span></>}</>}</div>
+                  : <>{weakNow(id, last)}{h.points.length > 1 && weakShort(id, first) !== weakShort(id, last) && <> · <span className={better ? 'good-text' : 'bad-text'}>was {weakShort(id, first)}</span></>}</>}</div>
               </div>
               <Spark ys={h.points.map((p) => p.rate)} good={better || !!h.resolved} />
             </div>
