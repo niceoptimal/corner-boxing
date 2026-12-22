@@ -200,7 +200,8 @@ export class BotCombo {
   onImpact(ev: PunchEvent): MittCue | null {
     if (this.done) return null;
     // Hooks can be reported later than the straight that followed them: give the skipped mitt its punch.
-    const late = this.cues.findIndex((c) => c.kind === 'mitt' && !!c.skipped && c.hand === ev.hand && Math.abs(ev.tPeak - c.at) < this.cfg.beatMs * 0.6);
+    const late = this.cues.findIndex((c, i) => c.kind === 'mitt' && !!c.skipped && c.hand === ev.hand && Math.abs(ev.tPeak - c.at) < this.cfg.beatMs * 0.6
+      && ev.tPeak < (this.cues[i + 1]?.resolvedAt ?? Infinity) + 60); // it did happen before the one that followed
     if (late >= 0) {
       const s = this.cues[late] as MittCue;
       if (this.firstFlaw && this.firstFlaw === s.reason) this.firstFlaw = null;
@@ -218,7 +219,12 @@ export class BotCombo {
     if (ev.hand !== c.hand) {
       const n = this.cues[idx + 1];
       // You're already on the next punch: either this one was skipped or the camera missed it.
-      if (n?.kind === 'mitt' && n.hand === ev.hand && t > c.at + this.cfg.beatMs * 0.35 && t <= n.at + this.late(idx + 1) + (idx === 0 ? 450 : 0)) {
+      // Two in a row with the same hand (1-1-2) and only one was seen: that one took the first mitt, and
+      // the beat moved with it, so the other hand looks early although it's right on time.
+      const before = this.cues[idx - 1];
+      const twin = before?.kind === 'mitt' && before.hand === c.hand && !before.skipped && before.resolvedAt !== undefined
+        && ev.base !== 'unclear' && ev.confidence >= 0.75 && t > before.resolvedAt + 120;
+      if (n?.kind === 'mitt' && n.hand === ev.hand && (twin || t > c.at + this.cfg.beatMs * 0.35) && t <= n.at + this.late(idx + 1) + (idx === 0 ? 450 : 0)) {
         const mitts = this.cues.filter((x) => x.kind === 'mitt').length;
         const doubt = mitts >= 3 && !this.cues.some((x) => x.grade === 'unclear');
         this.resolve(c, doubt ? 'unclear' : 'miss', t, doubt ? `didn’t see the ${punchCall(c.token)}` : `missed the ${punchCall(c.token)}`);
@@ -268,7 +274,7 @@ export class BotCombo {
   private speedUp(idx: number, t: number) {
     const c = this.cues[idx], prev = this.cues[idx - 1];
     const planned = c.at - (prev?.resolvedAt ?? c.at), took = t - (prev?.resolvedAt ?? t);
-    const pace = prev?.kind === 'mitt' && planned > 0 ? Math.max(0.45, Math.min(1, took / planned)) : 1;
+    const pace = prev?.kind === 'mitt' && !prev.skipped && planned > 0 ? Math.max(0.45, Math.min(1, took / planned)) : 1;
     let was = c.at, now = t, afterMitt = true;
     for (const o of this.cues.slice(idx + 1)) {
       const gap = o.at - was;
