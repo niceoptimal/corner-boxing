@@ -1,10 +1,12 @@
 // End-of-session summary.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, CheckCircle2, Clock, Dumbbell, Flag, NotebookPen, Repeat, Target, Trophy } from 'lucide-react';
 import type { SessionMetrics } from '../engine/metrics';
 import { PUNCH_NAME } from '../engine/punchDetector';
 import { avgGuardReturn, cleanPct, handDrops, overallCleanPct, punchRate, totalPunches } from '../engine/metrics';
 import { nextFocus } from '../engine/skillModel';
+import { betterThanBefore } from '../engine/trend';
+import { db } from '../data/db';
 import { EXERCISES, type ExerciseId } from '../engine/repCounters';
 import type { PunchBase } from '../engine/types';
 import { Stat, fmtTime, pct } from '../ui/components';
@@ -14,8 +16,21 @@ import { CornerStory } from './CornerStory';
 import { MistakeReview, ReviewButton, useMistakes } from './review/entry';
 import './session.css';
 
-export function Summary({ title, metrics, durationSec, notes, levelBefore, levelAfter, early = false, saved = true, onClose }: {
-  title: string; metrics: SessionMetrics; durationSec: number; notes: string[]; levelBefore?: number; levelAfter?: number; /** ended before the plan was done */ early?: boolean; /** false = too short to keep */ saved?: boolean; onClose: () => void;
+/** What got better against the last sessions of the same kind. */
+function useBetter(title: string, startedAt: number, metrics: SessionMetrics) {
+  const [line, setLine] = useState<string | null>(null);
+  useEffect(() => {
+    let on = true;
+    const before: SessionMetrics[] = [];
+    db.sessions.orderBy('date').reverse().filter((s) => s.title === title && s.date < startedAt).limit(12).each((s) => { before.push(s.metrics); })
+      .then(() => { if (on) setLine(betterThanBefore(metrics, before)); }).catch(() => {});
+    return () => { on = false; };
+  }, [title, startedAt, metrics]);
+  return line;
+}
+
+export function Summary({ startedAt, title, metrics, durationSec, notes, levelBefore, levelAfter, early = false, saved = true, onClose }: {
+  startedAt: number; title: string; metrics: SessionMetrics; durationSec: number; notes: string[]; levelBefore?: number; levelAfter?: number; /** ended before the plan was done */ early?: boolean; /** false = too short to keep */ saved?: boolean; onClose: () => void;
 }) {
   const reps = Object.entries(metrics.reps) as [ExerciseId, { clean: number; flawed: number; unclear: number }][];
   const types = (Object.keys(metrics.punches) as PunchBase[]).filter((k) => metrics.punches[k].total > 0);
@@ -27,7 +42,7 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
   const repN = reps.reduce((a, [, r]) => a + r.clean, 0);
   const empty = tp === 0 && repN === 0 && metrics.plankSec < 1 && metrics.head.called === 0;
   const headline = early ? (empty ? 'Stopped early' : 'Ended early, still counts') : saved ? 'Session complete' : 'That was a short one';
-  const good = bestThing(metrics);
+  const better = useBetter(title, startedAt, metrics), good = bestThing(metrics);
   const { settings } = useStore();
   const source = useMemo(() => ({ metrics }), [metrics]);
   const mistakes = useMistakes(source);
@@ -46,7 +61,7 @@ export function Summary({ title, metrics, durationSec, notes, levelBefore, level
             {metrics.rounds > 0 && <span className="chip"><Repeat size={12} /> {metrics.rounds} round{metrics.rounds === 1 ? '' : 's'}</span>}
             {lvlUp !== null && <span className={`chip ${lvlUp > 0 ? 'good' : ''}`}>{lvlUp > 0 ? <ArrowUpRight size={12} /> : lvlUp < 0 ? <ArrowDownRight size={12} /> : null} Level {lvlUp ? `${levelBefore!.toFixed(1)} → ` : ''}{levelAfter!.toFixed(1)}</span>}
           </div>
-          {good && <p style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 600 }}>{good}</p>}
+          {(better ?? good) && <p style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 600 }}>{better && <ArrowUpRight size={18} style={{ verticalAlign: '-3px', color: 'var(--good)' }} />} {better ?? good}</p>}
           {!saved && <p className="small muted" style={{ margin: '12px 0 0' }}>Not enough recorded to save, so your history and level stay as they were.</p>}
         </div>
 

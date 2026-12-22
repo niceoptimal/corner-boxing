@@ -118,7 +118,7 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
     if (betweenLeft.current <= 0) startNext();
   }, 100, between);
 
-  if (summary) return <Summary title={title} metrics={metrics.m} durationSec={summary.dur} notes={summary.notes} levelBefore={summary.before} levelAfter={summary.after} early={summary.early} saved={summary.saved} onClose={onExit} />;
+  if (summary) return <Summary startedAt={startedAt.current} title={title} metrics={metrics.m} durationSec={summary.dur} notes={summary.notes} levelBefore={summary.before} levelAfter={summary.after} early={summary.early} saved={summary.saved} onClose={onExit} />;
 
   const b = blocks[idx];
   let body;
