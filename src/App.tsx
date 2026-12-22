@@ -6,7 +6,8 @@ import { Demo3D, PadHolder, loadSessions } from './screens/lazy';
 import { Page } from './ui/components';
 import { lazyView, type LazyView } from './ui/lazyView';
 import { ScreenStack } from './ui/screen';
-import { Overlays } from './ui/sheet';
+import { Overlays, toast } from './ui/sheet';
+import { recoverDraft } from './data/draft';
 
 const loading = (title: string) => () => <Page title={title}><div className="page-loading"><span className="spinner" role="progressbar" aria-label="Loading" /></div></Page>;
 const plain = () => <div className="overlay-screen solid"><span className="spinner" role="progressbar" aria-label="Loading" /></div>;
@@ -73,6 +74,9 @@ function Shell() {
   }, [ready, boot, route.name]);
   useEffect(() => { if (boot) requestAnimationFrame(() => hideSplash()); }, [boot]);
   usePreload(boot);
+  useEffect(() => {
+    recoverDraft().then((t) => { if (t) toast(`“${t}” was cut off last time. What you did is saved.`, 'good'); }).catch((e) => console.warn(e));
+  }, []);
   const render = useCallback((e: Entry) => <ErrorBoundary>{view(e)}</ErrorBoundary>, []);
   if (!boot) return <div className="boot"><div className="wordmark">CORNER<i>.</i></div></div>;
   return <div id="app-shell"><ScreenStack render={render} ready={readyFor} /></div>;

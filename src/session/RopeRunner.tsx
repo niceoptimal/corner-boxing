@@ -15,7 +15,7 @@ export function RopeRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: { inter
   const before = useRef(0);
   const [phase, setPhase] = useState(clock.current.phase);
   const [gassed, setGassed] = useState<string | null>(null);
-  const gassedRef = useRef(false);
+  const gassedRef = useRef(false), anyGassed = useRef(false);
   const paused = useRef(false);
   const finished = useRef(false);
   const apiRef = useRef<StageApi | null>(null);
@@ -33,7 +33,7 @@ export function RopeRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: { inter
       if (e.type === 'half') coach.say(vary('rope', ['Halfway. Stay light.', 'Halfway. Small jumps, loose wrists.']), 'normal');
       if (e.type === 'warning') coach.say('Ten seconds!', 'normal');
       if (e.type === 'roundEnd') { coach.sfx.longBeep(); coach.say(`${e.round < clock.current.cfg.rounds ? 'Rest' : 'Time'}. ${n ? `${n} jump${n === 1 ? '' : 's'}.` : 'I couldn’t count any jumps. Keep your hips and feet in the picture.'}`, 'essential', 'urgent'); }
-      if (e.type === 'done') finish(false);
+      if (e.type === 'done') finish(anyGassed.current);
     }
     if (evs.length) setPhase(clock.current.phase);
   };
@@ -51,7 +51,8 @@ export function RopeRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: { inter
   const onGassed = () => {
     if (gassedRef.current || finished.current) return;
     const at = `interval ${Math.max(1, clock.current.round)}/${cfg.intervals}`;
-    ctx.metrics.addGassed('rope', at);
+    if (clock.current.phase !== 'ready') ctx.metrics.addGassed('rope', at);
+    anyGassed.current = true;
     ctx.setIntensity(Math.max(0.6, ctx.intensity * 0.8));
     gassedRef.current = true;
     setGassed(`Stopped at ${at}`);
@@ -70,9 +71,9 @@ export function RopeRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: { inter
             <div className="small" style={{ marginTop: 8, opacity: 0.75 }}>Counted from your bounce, so missed skips aren’t spotted.</div>
           </>)}
         </div>
-        <div className="hud-bot"><button className="btn ghost" onClick={() => finish(false)}>Skip ›</button></div>
+        <div className="hud-bot"><button className="btn ghost" onClick={() => finish(anyGassed.current)}>Skip ›</button></div>
       </div>
-      {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={() => { setGassed(null); gassedRef.current = false; finish(true); }} />}
+      {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={() => { setGassed(null); gassedRef.current = false; ready.hold(); coach.say('Carrying on where you stopped. Easy pace.', 'essential'); }} />}
     </CameraStage>
   );
 }

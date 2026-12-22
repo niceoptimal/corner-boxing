@@ -29,7 +29,7 @@ async function read(s: Stance): Promise<PersonalRecord> {
 let io: Promise<unknown> = Promise.resolve();
 const queue = <T,>(f: () => Promise<T>): Promise<T> => { const p = io.then(f, f); io = p.catch(() => {}); return p; };
 
-interface Open { stance: Stance; refs: number; ready: Promise<PersonalModel>; timer: ReturnType<typeof setTimeout> | undefined }
+interface Open { stance: Stance; refs: number; ready: Promise<PersonalModel>; /** counted as a session already */ counted?: boolean; timer: ReturnType<typeof setTimeout> | undefined }
 let open: Open | null = null;
 /** long enough to get from one camera screen to the next */
 const CLOSE_MS = 500;
@@ -40,9 +40,10 @@ function store(o: Open): Promise<void> {
     const pm = await o.ready, rec = await read(o.stance);
     for (const f of rec.fixes) pm.label({ hand: f.hand, features: f.features, model: f.model } as unknown as PunchEvent, f.base, 'correction');
     pm.endRound();
-    const { reason, sessions } = pm.status;
-    const state = pm.endSession();
-    await setKV(personalKey(o.stance), { state, fixes: state.sessions > sessions ? [] : rec.fixes, ...(reason === 'ok' ? {} : { off: reason }) } satisfies PersonalRecord);
+    const { reason } = pm.status;
+    const state = pm.endSession({ again: o.counted });
+    if (pm.kept) o.counted = true;
+    await setKV(personalKey(o.stance), { state, fixes: pm.kept ? [] : rec.fixes, ...(reason === 'ok' ? {} : { off: reason }) } satisfies PersonalRecord);
   }).catch((e) => console.warn('style not saved', e));
 }
 

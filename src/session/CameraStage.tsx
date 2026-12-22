@@ -9,6 +9,7 @@ import type { PoseFrame, PunchEvent, Thresholds } from '../engine/types';
 import { acquireCamera, cameraErrorMessage, releaseCamera, reviveCamera, type CameraError } from '../lib/camera';
 import { getPoseEngine, PoseLoop } from '../lib/pose';
 import { PosePredictor } from '../lib/posePredict';
+import { trainingClock } from './trainingClock';
 import { liveMetrics, metricsLine } from '../lib/trackingMetrics';
 import { SessionRecorder } from '../lib/recorder';
 import { SimLoop, simEnabled } from '../lib/simCamera';
@@ -193,7 +194,7 @@ export function CameraStage(p: Props) {
       flag: (label) => recorderRef.current?.flag(label),
       mistake,
       takeBack: (combo) => log?.takeBack(combo),
-      setPaused: (paused) => { tracker.gestures.setPaused(paused); showUi({ ...uiNow.current, paused }); propsRef.current.onPauseChange?.(paused); },
+      setPaused: (paused) => { tracker.gestures.setPaused(paused); showUi({ ...uiNow.current, paused }); trainingClock.paused = paused; propsRef.current.onPauseChange?.(paused); },
     };
     apiRef.current = api;
     if (p.apiRef) p.apiRef.current = api;
@@ -271,7 +272,9 @@ export function CameraStage(p: Props) {
       const v = videoRef.current;
       if (v?.videoWidth) aspect = v.videoWidth / v.videoHeight;
       if (recorderRef.current) {
-        if (loop.fps <= 0 || loop.fps >= SLOW_FPS) slowSince = 0;
+        // In a dim room the camera itself slows down. Tracking can't be faster than that, and filming isn't why.
+        const cam = liveMetrics.cameraFps, enough = cam > 0 ? Math.min(SLOW_FPS, cam * 0.8) : SLOW_FPS;
+        if (loop.fps <= 0 || loop.fps >= enough) slowSince = 0;
         else if (t - (slowSince ||= t) > SLOW_MS) { slowSince = 0; stopFilm(); setFilming(false); toast('Filming stopped: the phone needs its power for tracking.'); }
       }
       if (fixture.current) {
@@ -282,8 +285,8 @@ export function CameraStage(p: Props) {
         }
       }
       for (const g of out.gestures) {
-        if (g === 'pause') { sfx.warn(); voice.say('Paused. Step back in and take your guard to resume.', 'urgent'); propsRef.current.onPauseChange?.(true); }
-        if (g === 'resume') { sfx.go(); voice.say('Back to work.', 'urgent'); propsRef.current.onPauseChange?.(false); }
+        if (g === 'pause') { trainingClock.paused = true; sfx.warn(); voice.say('Paused. Step back in and take your guard to resume.', 'urgent'); propsRef.current.onPauseChange?.(true); }
+        if (g === 'resume') { trainingClock.paused = false; sfx.go(); voice.say('Back to work.', 'urgent'); propsRef.current.onPauseChange?.(false); }
         if (g === 'gassed') propsRef.current.onGassed?.();
       }
       try { propsRef.current.onOutput?.(out, api); } catch (e) { console.error(e); }
@@ -306,6 +309,7 @@ export function CameraStage(p: Props) {
       style.release();
       log?.flush(); // before the recorder stops: the flags belong in its video
       cancelled = true;
+      trainingClock.paused = false;
       document.removeEventListener('visibilitychange', onVisible);
       loopRef.current?.stop();
       stopFilm();

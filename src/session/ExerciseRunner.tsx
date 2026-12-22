@@ -153,12 +153,24 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
 
   const onGassed = () => {
     if (gassedRef.current || done.current || phaseRef.current === 'between') return;
+    const some = hold ? held.current >= 1 : counter.current.clean + counter.current.flawed > 0;
     const at = hold ? `${Math.floor(held.current)}/${target}s` : `${counter.current.clean}/${target}`;
-    ctx.metrics.addGassed(info.name, at);
+    if (some) ctx.metrics.addGassed(info.name, at); // out of breath before it began says nothing about this one
     ctx.setIntensity(Math.max(0.6, ctx.intensity * 0.8));
     scale.current *= 0.8;
     anyGassed.current = true; gassedRef.current = true;
-    setGassed(`Stopped at ${at} ${info.name.toLowerCase()}`);
+    setGassed(some ? `Stopped at ${at} ${info.name.toLowerCase()}` : `${info.name} next, when you’re ready`);
+  };
+  /** Breath back: the same exercise goes on where you left it, with the smaller target. */
+  const carryOn = () => {
+    setGassed(null); gassedRef.current = false;
+    const goal = Math.max(hold ? 10 : 3, Math.round(item.target * scale.current)), left = Math.ceil(goal - (hold ? held.current : counter.current.clean));
+    if (left <= 0) { complete('That’s enough of those. Well done.'); return; }
+    setCue(null); cueRef.current = { text: null, since: 0, saidAt: -Infinity, n: 0 };
+    setupLeft.current = SETUP_SEC;
+    ready.hold();
+    setPhase('setup');
+    coach.say(`${left} ${hold ? 'seconds ' : ''}to go. Back into position.`, 'essential');
   };
 
   const size = Math.min(innerWidth * 0.84, innerHeight * 0.48);
@@ -174,7 +186,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
             <div className="s-panel" style={{ pointerEvents: 'auto' }}>
               <Live className="s-count" get={() => Math.max(1, Math.ceil(setupLeft.current))} />
               <div className="s-report">
-                <div className="s-sub" style={{ color: 'var(--accent)' }}>{target}{hold ? ' seconds' : ''} {info.name}</div>
+                <div className="s-sub" style={{ color: 'var(--accent)' }}>{Math.max(1, Math.ceil(target - (hold ? held.current : count)))}{hold ? ' seconds' : ''} {(hold ? held.current : count) > 0 ? 'to go' : info.name}</div>
                 <p className="s-note" style={{ margin: '8px auto' }}>{info.placement.replace(/(\d(?:\.\d)?(?:–\d)?) m/g, (_, d: string) => (d.includes('–') ? `${d}\u00a0m` : distance(+d, settings.units).replace(' ', '\u00a0')))}</p>
                 <p className="muted small">{info.honesty}</p>
                 <button className="btn primary" onClick={startWork}>Start now</button>
@@ -194,7 +206,7 @@ export function ExerciseRunner({ ctx, items, onDone, title = 'Conditioning' }: {
         </div>
         <div className="hud-bot"><button className="btn ghost" onClick={next}>Skip ›</button></div>
       </div>
-      {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={() => { setGassed(null); gassedRef.current = false; next(); }} />}
+      {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={carryOn} />}
     </CameraStage>
   );
 }

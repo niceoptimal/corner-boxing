@@ -280,6 +280,13 @@ export class ReviewLog {
     return [...out.values()];
   }
   get size() { return this.kept.length + this.pending.length; }
+  /** how many mistakes have been finished so far, kept or not */
+  get happened() { let n = 0; for (const t of this.tally.values()) n += t.n; return n; }
+  /** Carry on from a list saved earlier. */
+  restore(list: Moment[]) {
+    this.kept = list.map((m) => ({ ...m }));
+    for (const m of this.kept) this.tally.set(groupKey(m), { n: m.total ?? 1, rounds: m.rounds ?? {} });
+  }
 }
 
 // A session is known by its metrics object, which every kind of session already carries from its

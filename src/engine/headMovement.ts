@@ -16,6 +16,9 @@ export const HEAD_THRESHOLDS = {
   slipMinLean: 0.1, // ...which only counts with some lean in it: a side step isn't a slip
   pull: 0.27, // head back (world z, shoulder widths)
   decideMs: 70, // once off the line, wait this long to see whether a slip turns into a roll
+  // While a hand is out, the punch itself turns and leans the body: then it takes a clearer move.
+  punchLat: 1.5, punchDrop: 1.4, punchBack: 2,
+  punchDrift: 2, // and the neutral position follows this much faster, so the turn of a punch wears off
   gapMs: 500, // not seen for this long: wherever you are now is the new neutral
   maxHoldMs: 2500, // held longer than this = new position, re-baseline
 };
@@ -50,7 +53,7 @@ export class HeadMovementDetector {
   /** Current offset from neutral (for live checks, e.g. "has the head moved off the line"). */
   offset(): HeadOffset | null { return this.cur; }
 
-  update(frame: PoseFrame, worldBackZ: number | null, opts: { suppress?: boolean } = {}): HeadMoveEvent | null {
+  update(frame: PoseFrame, worldBackZ: number | null, opts: { punching?: boolean } = {}): HeadMoveEvent | null {
     const im = frame.image;
     const t = frame.t;
     const pos = measure(im, frame.world, frame.aspect ?? 0.75, worldBackZ);
@@ -79,7 +82,7 @@ export class HeadMovementDetector {
 
     if (!this.active) {
       // Baseline follows slowly (time constant ~1.2 s) so stance drift and stepping around don't count.
-      const a = 1 - Math.exp(-dt / 1200);
+      const a = 1 - Math.exp((-dt / 1200) * (opts.punching ? T.punchDrift : 1));
       this.base = {
         hx: this.base.hx + a * (p.hx - this.base.hx),
         hy: this.base.hy + a * (p.hy - this.base.hy),
@@ -88,7 +91,8 @@ export class HeadMovementDetector {
         z: this.base.z + a * (p.z - this.base.z),
       };
       this.scale = this.scale + a * (torso - this.scale);
-      if (!opts.suppress && (latScore >= 1 || dropScore >= 1 || backScore >= 1)) {
+      const [kl, kd, kb] = opts.punching ? [T.punchLat, T.punchDrop, T.punchBack] : [1, 1, 1];
+      if (latScore >= kl || dropScore >= kd || backScore >= kb) {
         this.active = true;
         this.activeSince = t;
         this.emitted = false;

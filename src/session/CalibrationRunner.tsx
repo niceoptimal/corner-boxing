@@ -87,7 +87,7 @@ export function CalibrationRunner({ onDone, onCancel }: { onDone: (c: Calibratio
       finished.current = true;
       say.sfx.bell(1);
       const prof = cal.result();
-      later(() => (prof ? onDone(prof) : onCancel()), 2600);
+      later(() => (prof ? onDone(prof) : onCancel()), Math.max(2600, Math.min(9000, say.freeInMs() + 400)));
     }
     if (out.t - lastUi.current > 100 || r.say || finished.current) { lastUi.current = out.t; setUi(r); }
   };

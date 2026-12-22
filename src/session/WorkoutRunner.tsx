@@ -7,6 +7,7 @@ import { blockMinutes, type Block } from '../engine/adaptive';
 import { MetricsCollector } from '../engine/metrics';
 import { nextFocus, type WeakPoint } from '../engine/skillModel';
 import { finishSession, hasContent, loadDifficulty } from '../data/progress';
+import { clearDraft, holdSession, saveDraft } from '../data/draft';
 import type { SessionType } from '../data/db';
 import { describe } from './blockText';
 import { Coach } from './coach';
@@ -21,9 +22,12 @@ import { CooldownRunner } from './CooldownRunner';
 import { Summary } from './Summary';
 import { holdPersonal } from './personal';
 import { capital, cornerOf, Live, useTick, type SessionCtx } from './common';
+import { trainingClock } from './trainingClock';
 import { keepAwake } from '../lib/wakeLock';
 
 const BETWEEN_SEC = 12;
+/** How often a running session is written down. */
+const DRAFT_MS = 15_000;
 
 export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], record, onExit }: {
   blocks: Block[]; level: number; title: string; type: SessionType; weakPoints?: WeakPoint[]; record?: boolean; onExit: () => void;
@@ -47,14 +51,36 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   // One session for the learning too, from the first part to the end of the review.
   useEffect(() => holdPersonal(settings.stance, settings.learnStyle).release, [settings.stance, settings.learnStyle]);
   const onStart = useCallback(() => { startedAt.current ||= Date.now(); }, []);
+  useEffect(() => holdSession(), []);
 
-  const save = async () => {
-    const dur = startedAt.current ? Math.round((Date.now() - startedAt.current) / 1000) : 0;
+  /** time spent training: not while paused, and not while the phone is locked */
+  const trainedMs = useRef(0), draftIn = useRef(DRAFT_MS);
+  useTick((dt) => {
+    if (!startedAt.current || ended.current || document.hidden) return;
+    if (!trainingClock.paused) trainedMs.current += dt;
+    if ((draftIn.current -= dt) <= 0) writeDraft();
+  }, 250);
+
+  const current = () => {
+    const dur = Math.round(trainedMs.current / 1000);
     const notes = metrics.m.gassed.map((g) => `${capital(g.block)}: stopped at ${g.at}, recovered, and the rest was eased.`);
     const corner = cornerOf(metrics.m, settings.stance).notes;
-    const id = await finishSession({ date: startedAt.current || Date.now(), type, title, durationSec: dur, metrics: metrics.m, notes, level, ...(corner.length ? { corner: corner.slice() } : {}) }, { adapt: type !== 'timer' });
-    return { dur, notes, saved: id !== null };
+    return { date: startedAt.current || Date.now(), type, title, durationSec: dur, metrics: metrics.m, notes, level, ...(corner.length ? { corner: corner.slice() } : {}) };
   };
+  const writeDraft = () => { draftIn.current = DRAFT_MS; if (startedAt.current && !ended.current) saveDraft(current(), type !== 'timer'); };
+  const save = async () => {
+    const rec = current();
+    const id = await finishSession(rec, { adapt: type !== 'timer' });
+    await clearDraft();
+    return { dur: rec.durationSec, notes: rec.notes, saved: id !== null };
+  };
+  const draftRef = useRef(writeDraft); draftRef.current = writeDraft;
+  useEffect(() => {
+    // iOS may never bring the app back, so going to the background counts as a possible end.
+    const hide = () => { if (document.hidden) draftRef.current(); }, leave = () => draftRef.current();
+    document.addEventListener('visibilitychange', hide); addEventListener('pagehide', leave);
+    return () => { document.removeEventListener('visibilitychange', hide); removeEventListener('pagehide', leave); };
+  }, []);
   const saveRef = useRef(save); saveRef.current = save;
 
   useEffect(() => () => {
@@ -77,6 +103,7 @@ export function WorkoutRunner({ blocks, level, title, type, weakPoints = [], rec
   const startNext = () => { setBetween(false); setIdx(idx + 1); };
   const nextBlock = () => {
     if (ended.current) return;
+    writeDraft();
     if (idx + 1 >= blocks.length) { end(false); return; }
     betweenLeft.current = BETWEEN_SEC;
     setBetween(true);

@@ -200,8 +200,11 @@ export class PersonalModel implements StrokeAdjuster {
     if (this.reason === 'ok' && this.seq !== this.seen) { this.seen = this.seq; this.update([...this.ex, ...this.fresh]); }
   }
 
+  /** did the last endSession() take the new labels in? */
+  kept = false;
   /** After training. Returns what to save. Nothing from a session that looked like somebody else is kept. */
-  endSession(): PersonalState {
+  endSession(o: { /** already saved once during this same session (the app went to the background) */ again?: boolean } = {}): PersonalState {
+    this.kept = false;
     this.endRound();
     if (this.reason !== 'ok') {
       this.now = this.start;
@@ -209,7 +212,8 @@ export class PersonalModel implements StrokeAdjuster {
       if (this.reason === 'labels' && ++this.strikes >= 3) { this.now = none(); this.prev = null; this.ex = prune(this.fresh); this.strikes = 0; }
     } else if (this.fresh.length >= 6 || (this.sessions === 0 && this.fresh.length)) {
       this.ex = prune([...this.ex, ...this.fresh]);
-      this.sessions++;
+      if (!o.again) this.sessions++;
+      this.kept = true;
       this.strikes = 0;
       if (this.bodySeen >= 100) {
         const m = medians(this.bodyNow), k = this.body ? 0.25 : 1;

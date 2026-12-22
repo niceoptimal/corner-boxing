@@ -11,11 +11,11 @@ import { makeRound, scoreRound, wait, type RoundScore, type Section, type Step, 
 import type { TrackerOutput } from '../engine/tracker';
 import type { PoseFrame, PunchBase, PunchEvent } from '../engine/types';
 import { shareText } from '../lib/shareFile';
-import { CameraStage } from '../session/CameraStage';
+import { CameraStage, type StageApi } from '../session/CameraStage';
 import { Coach } from '../session/coach';
 import { StartGate } from '../session/StartGate';
 import { CountUp, Page, Stat } from '../ui/components';
-import { toast } from '../ui/sheet';
+import { askSheet, toast } from '../ui/sheet';
 import { Live } from './Live';
 
 interface Result { score: RoundScore; fps: number; file: string; name: string }
@@ -49,6 +49,15 @@ function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: (
   const st = useRef({ steps: null as Step[] | null, idx: -1, last: 0, seen: false, done: false, events: [] as PunchEvent[], poses: new PosePacker(), fps: [] as number[] }).current;
   const [ui, setUi] = useState({ idx: -1, left: 0, lost: false });
   const show = (idx: number, left: number, lost: boolean) => setUi((u) => (u.idx === idx && u.left === left && u.lost === lost ? u : { idx, left, lost }));
+
+  const stage = useRef<StageApi | null>(null);
+  /** The round waits while it asks; a minute or two of punches shouldn't go with one tap. */
+  const stop = async () => {
+    if (!st.steps || st.done) { if (!st.done) onCancel(); return; }
+    stage.current?.setPaused(true);
+    const a = await askSheet({ title: 'Stop the test round?', body: <p>There’s no file until the round is finished, so this one would be lost.</p>, actions: [{ value: 'stop', label: 'Stop', tone: 'danger' }], cancel: 'Keep going' });
+    if (a) onCancel(); else stage.current?.setPaused(false);
+  };
 
   const onRaw = (f: PoseFrame | null, t: number, fps: number) => {
     st.seen = !!f;
@@ -95,10 +104,10 @@ function Runner({ onDone, onCancel }: { onDone: (r: Result) => void; onCancel: (
   const steps = st.steps, cur = steps && ui.idx >= 0 ? steps[ui.idx] : null;
   const of = steps?.filter((s) => s.kind === 'punch') ?? [], at = steps ? steps.slice(0, ui.idx + 1).filter((s) => s.kind === 'punch').length : 0;
   return (
-    <CameraStage boxing gassedButton={false} onOutput={onOutput} onRaw={onRaw}>
+    <CameraStage boxing gassedButton={false} apiRef={stage} onOutput={onOutput} onRaw={onRaw}>
       <div className="hud">
         <div className="hud-top">
-          <button className="btn small-btn" onClick={onCancel}>Stop</button>
+          <button className="btn small-btn" onClick={stop}>Stop</button>
           <div className="pill"><div className="lbl">Call</div><div className="big">{at}/{of.length || 49}</div></div>
         </div>
         <div className="hud-mid">

@@ -65,6 +65,8 @@ export interface MittCue {
   hitId?: number;
   offBy?: number;
   wrongHandAt?: number;
+  /** it landed, but looked like another punch */
+  misread?: boolean;
   /** passed over because the next punch showed up first */
   skipped?: boolean;
 }
@@ -223,7 +225,8 @@ export class BotCombo {
         c.skipped = true;
         return this.land(n, idx + 1, ev);
       }
-      c.wrongHandAt = t;
+      // A stray flicker of the other hand, long before the beat or barely seen, says nothing about you.
+      if (ev.base !== 'unclear' && ev.confidence >= 0.75 && t > c.at - this.early() * 1.2) c.wrongHandAt = t;
       return null;
     }
     if (t > c.at + this.late(idx)) return null; // tick() will mark it missed
@@ -235,7 +238,9 @@ export class BotCombo {
     const tok = c.token;
     const wristY = ev.features[6] ?? 0; // + = below the shoulder line
     if (clearlyOther(ev, tok.base)) {
-      this.resolve(c, 'wrong', t, `that was ${withA(ev.base as PunchBase)}, not ${withA(tok.base)}`);
+      // The right hand at the right time. The name is the camera's reading, so it's said but not held against you.
+      this.resolve(c, 'unclear', t, `looked like ${withA(ev.base as PunchBase)}`);
+      c.misread = true;
     } else if (tok.target === 'body' && wristY < 0.22) {
       this.resolve(c, 'wrong', t, 'go to the body on that one');
     } else if (ev.verdict.code === 'otherHandDropped') {
@@ -260,13 +265,15 @@ export class BotCombo {
   /** The punch as it should be counted: what landed on a mitt was the punch he asked for. */
   read(ev: PunchEvent): PunchEvent {
     const c = this.cues.find((x): x is MittCue => x.kind === 'mitt' && x.hitId !== undefined && x.hitId === ev.id);
-    return c && c.grade !== 'wrong' ? asCalled(ev, c.token.base) : ev;
+    return c && c.grade !== 'wrong' && !(c.misread && clearlyOther(ev, c.token.base)) ? asCalled(ev, c.token.base) : ev;
   }
 
   /** Final punch event (after the hand came back): slow / no return downgrades the hit. */
   onFinal(ev: PunchEvent): MittCue | null {
     const c = this.cues.find((x): x is MittCue => x.kind === 'mitt' && x.hitId !== undefined && x.hitId === ev.id);
     if (!c) return null;
+    // Seen whole, it was the called punch after all.
+    if (c.misread && !this.done && !clearlyOther(ev, c.token.base)) { c.misread = false; c.grade = 'good'; c.reason = undefined; }
     if ((c.grade === 'perfect' || c.grade === 'good') && (ev.verdict.code === 'slowReturn' || ev.verdict.code === 'noReturn')) {
       c.grade = 'flawed';
       c.reason = ev.verdict.reason;
@@ -298,7 +305,9 @@ export class BotCombo {
       // Attack lands (or the feint ends) now.
       const from = c.tellAt + (c.at - c.tellAt) * 0.25, to = c.at + 250;
       const evs = this.headEvents.filter((e) => e.t >= from && e.t <= to);
-      const moved = evs[0]?.type ?? offLine(head);
+      // A wobble or a duck on the way into the roll comes first; what counts is that you did it in time.
+      const ok = ANSWERS[c.attack], right = evs.find((e) => e.type === c.expect) ?? evs.find((e) => ok.includes(e.type));
+      const moved = right?.type ?? evs[evs.length - 1]?.type ?? offLine(head);
       if (c.feint) {
         if (!moved && now < c.at + HEAD_GRACE_MS) break;
         this.resolve(c, moved ? 'bit' : 'held', now, moved ? 'that was a feint' : undefined);
@@ -306,7 +315,7 @@ export class BotCombo {
         if (now < c.at + HEAD_GRACE_MS) break; // a slip on the beat shows up a few frames later
         this.resolve(c, 'tagged', now, c.attack.includes('Hook') ? 'roll under the hook' : 'move your head off the line');
       } else {
-        const ok = ANSWERS[c.attack];
+        if (!ok.includes(moved) && now < c.at + HEAD_GRACE_MS) break; // still time for the right one
         if (!ok.includes(moved)) this.resolve(c, 'tagged', now, c.attack.includes('Hook') ? 'roll under the hook, don’t slip into it' : 'wrong way');
         else this.resolve(c, moved === ok[0] || (c.expect && moved === c.expect) ? 'perfect' : 'dodged', now);
         c.move = moved;

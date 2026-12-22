@@ -5,7 +5,7 @@ import type { Difficulty } from '../engine/adaptive';
 import { normalizeCamp, type Camp } from '../engine/fightCamp';
 import { emptySkillModel, type SkillModel, type WeakPoint } from '../engine/skillModel';
 import { dataVersion, db, getKV, onDataChange, type SessionRecord } from './db';
-import { isObj, normalizeSession } from './normalize';
+import { isObj, normalizeSession, START_LEVEL } from './normalize';
 import { loadDifficulty, loadSkills, loadWeakHistory, loadWeakPoints, type WeakHistory } from './progress';
 
 export type LessonProgress = Record<string, { passed: boolean; date: number }>;
@@ -25,7 +25,7 @@ export interface CoachData {
   camp: Camp | null;
 }
 
-let data: CoachData = { loaded: false, failed: false, difficulty: { level: 5 }, skills: emptySkillModel(), weak: [], weakHistory: {}, sessions: [], lessons: {}, placement: null, openedTracks: [], lastCheck: null, camp: null };
+let data: CoachData = { loaded: false, failed: false, difficulty: { level: START_LEVEL }, skills: emptySkillModel(), weak: [], weakHistory: {}, sessions: [], lessons: {}, placement: null, openedTracks: [], lastCheck: null, camp: null };
 let loadedVersion = -1;
 let running: Promise<void> | null = null;
 const subs = new Set<() => void>();

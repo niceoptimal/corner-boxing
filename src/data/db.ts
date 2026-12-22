@@ -112,13 +112,16 @@ export const onDataChange = (fn: () => void) => { listeners.add(fn); return () =
 /** Call after writing sessions or coach data directly to a table. */
 export function dataChanged() { version++; for (const fn of listeners) fn(); }
 /** Keys that only their own screen reads: no need to refresh anything else. */
-const QUIET = new Set(['settings', 'timerCfg', 'conditioningCfg', 'calibration']);
+const QUIET = new Set(['draft', 'draftMoments', 'settings', 'timerCfg', 'conditioningCfg', 'calibration']);
 
 export async function getKV<T>(key: string, fallback: T): Promise<T> {
-  try {
-    const r = await db.kv.get(key);
-    return r ? (r.value as T) : fallback;
-  } catch { return fallback; }
+  try { return await readKV(key, fallback); } catch { /* once more: right after start-up storage can refuse */ }
+  try { return await readKV(key, fallback); } catch { return fallback; }
+}
+/** Like getKV, but a storage error stays an error: for anything that is changed and written back. */
+export async function readKV<T>(key: string, fallback: T): Promise<T> {
+  const r = await db.kv.get(key);
+  return r ? (r.value as T) : fallback;
 }
 export async function setKV<T>(key: string, value: T) {
   await db.kv.put({ key, value });

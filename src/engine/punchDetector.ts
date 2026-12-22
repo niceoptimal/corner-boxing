@@ -405,6 +405,12 @@ export class PunchDetector {
     return out;
   }
 
+  /** The bell went: hand over every punch that has landed, without waiting for the hand to come home. */
+  flush(): PunchEvent[] {
+    for (const role of ROLES) { const st = this.arms[role], L = st.live; if (L) this.finish(st, L.path[L.path.length - 1], null, true); }
+    return this.pending.splice(0).sort((a, b) => a.tPeak - b.tPeak);
+  }
+
   /** Tracking was lost: finish what's open (we can't know how the hand came back) and forget the past. */
   private interrupt(role: HandRole) {
     const st = this.arms[role];

@@ -98,8 +98,8 @@ export class CalibrationSession {
     if (this.step !== 'punches') return false;
     const label = PUNCH_LABELS[this.punchIdx];
     if (ev.hand !== punchHand(label)) return false;
-    // Reject punches the rules confidently read as a different punch (e.g. a hook while
-    // asked for jabs) — but keep ambiguous ones: that's exactly what calibration is for.
+    // Reject punches the rules confidently read as a different punch, but keep ambiguous ones. (Letting
+    // repeated sure misreads in was tried: it made naming slightly worse. PersonalModel learns from them.)
     if (ev.base !== label && ev.base !== 'unclear' && ev.confidence >= 0.8) return false;
     (this.samples[label] ??= []).push(ev.features);
     return true;
@@ -110,10 +110,18 @@ export class CalibrationSession {
     this.punchSince = t;
     if (this.punchIdx >= PUNCH_LABELS.length) {
       this.step = 'done';
-      return { step: 'done', prompt: 'Calibration complete', progress: 1, say: 'Calibration complete. Nice work.' };
+      return { step: 'done', prompt: 'Calibration complete', progress: 1, say: this.doneLine() };
     }
     const label = PUNCH_LABELS[this.punchIdx];
     return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[label])}`, progress: 0, punch: label, punchCount: 0, say: `${PUNCHES_PER_TYPE} ${plural(PUNCH_NAME[label])}.` };
+  }
+
+  /** Honest about what it didn't get to see. */
+  private doneLine(): string {
+    const few = PUNCH_LABELS.filter((l) => (this.samples[l]?.length ?? 0) < 2).map((l) => plural(PUNCH_NAME[l]));
+    if (!few.length) return 'Calibration complete. Nice work.';
+    if (few.length > 2) return 'Calibration saved, but I couldn’t see most of your punches well. Try again with more light, a bit further back.';
+    return `Calibration saved. I didn’t see enough of your ${few.join(' and ')}, so those are read the general way.`;
   }
 
   skipPunchType(t: number) { if (this.step === 'punches') return this.nextPunch(t); return null; }

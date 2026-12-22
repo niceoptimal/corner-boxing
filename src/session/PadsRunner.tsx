@@ -137,6 +137,7 @@ export function PadsRunner({ ctx, cfg, onDone }: { ctx: SessionCtx; cfg: PadsCon
       if (e.type === 'restWarning') coach.say(corner.reminder() ?? 'Ten seconds. Back in your stance.', 'essential');
       if (e.type === 'roundEnd') {
         coach.sfx.bell(3);
+        for (const ev of apiRef.current?.tracker.punch.flush() ?? []) ctx.metrics.addPunch(combo.current?.read(ev) ?? ev);
         ctx.metrics.addRound();
         setCombo(null);
         scene.current.resting = true;

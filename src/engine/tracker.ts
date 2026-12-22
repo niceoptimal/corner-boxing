@@ -99,8 +99,8 @@ export class Tracker {
         form = this.formFilter.update(checkForm(ff, this.opts.calib, this.thresholds, {
           punching: { lead: this.punch.isActive('lead'), rear: this.punch.isActive('rear') },
         }), t);
-        // Throwing a cross moves the head too: don't call that a slip.
-        if (boxing) head = this.head.update(frame, ff.headHip.z, { suppress: this.punch.isActive('lead') || this.punch.isActive('rear') });
+        // Throwing a cross moves the head too, so then it takes more to be a slip.
+        if (boxing) head = this.head.update(frame, ff.headHip.z, { punching: this.punch.isActive('lead') || this.punch.isActive('rear') });
         // One steady stretch of hands down = one drop. Brief flickers neither start nor end it.
         if (boxing && !form.guardUp) {
           this.guardUpSince = 0;

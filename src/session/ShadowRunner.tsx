@@ -75,7 +75,9 @@ export function ShadowRunner({ ctx, cfg, weakPoints = [], onDone }: { ctx: Sessi
       if (e.type === 'warning') { coach.sfx.clapper(); coach.say(vary('ten', ['Ten seconds! Finish strong!', 'Ten seconds! Let your hands go!']), 'normal'); }
       if (e.type === 'restWarning') coach.say(corner.reminder() ?? 'Ten seconds. Back in your stance.', 'essential');
       if (e.type === 'roundEnd') {
-        coach.sfx.bell(3); ctx.metrics.addRound();
+        coach.sfx.bell(3);
+        for (const ev of apiRef.current?.tracker.punch.flush() ?? []) ctx.metrics.addPunch(ev);
+        ctx.metrics.addRound();
         const d = metricsDelta(snap.current, ctx.metrics.m);
         setReport(d);
         // the very last round of a workout: the closing line gives the numbers

@@ -53,6 +53,11 @@
 @keyframes s-breathe { 0%, 100% { transform: scale(.62); } 40% { transform: scale(1); } }
 
 .s-end { position: absolute; z-index: 15; left: 50%; bottom: calc(var(--sab) + 16px); transform: translateX(-50%); }
+/* the button that ends the session sits at the bottom: keep the breathing screen above it */
+@media (orientation: portrait) {
+  .overlay-screen.s-recover { padding-bottom: calc(var(--sab) + 84px); }
+  .s-recover .s-breath { width: min(74vw, 38vh); height: min(74vw, 38vh); }
+}
 .s-end.icon-btn { background: rgba(0,0,0,.6); }
 .s-end.sure { background: #5a0d0d; color: #fff; border-color: var(--bad); white-space: nowrap; }
 

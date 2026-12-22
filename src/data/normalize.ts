@@ -89,4 +89,6 @@ export function normalizeSkills(x: unknown): SkillModel {
   return out;
 }
 
-export const normalizeLevel = (x: unknown): { level: number } => ({ level: Math.max(1, Math.min(10, num(isObj(x) ? x.level : undefined, 5))) });
+/** Where somebody starts who skipped the placement test: short combos, and it rises quickly if that's too easy. */
+export const START_LEVEL = 3;
+export const normalizeLevel = (x: unknown): { level: number } => ({ level: Math.max(1, Math.min(10, num(isObj(x) ? x.level : undefined, START_LEVEL))) });

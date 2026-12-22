@@ -48,11 +48,13 @@ describe('pad bot', () => {
     b.onImpact(punch('jab', 'lead', m1.at, { probs: { jab: 0.55, leadHook: 0.35, leadUppercut: 0.1 } }));
     expect(m1.grade).toBe('perfect');
   });
-  it('rejects a clearly different punch with the same hand', () => {
+  it('a clearly different read of the right hand is said, not held against you', () => {
     const b = new BotCombo(parseCombo('3'), 0, cfg, rng(1));
     const [m1] = mitts(b);
     b.onImpact(punch('leadUppercut', 'lead', m1.at, { probs: { jab: 0.05, leadHook: 0.05, leadUppercut: 0.9 } }));
-    expect(m1.grade).toBe('wrong');
+    expect(m1).toMatchObject({ grade: 'unclear', reason: 'looked like an uppercut' });
+    runTo(b, m1.at + 2000);
+    expect(b.result!.verdict.status).toBe('unclear');
   });
   it('a slow return downgrades the hit when the final event arrives', () => {
     const b = new BotCombo(parseCombo('1'), 0, cfg, rng(1));
@@ -72,6 +74,32 @@ describe('pad bot', () => {
       runTo(b, a.at + 1500);
       expect(a.grade).toBe(moved ? 'perfect' : 'tagged');
     }
+  });
+  it('a misread that turns out right once the punch is over counts', () => {
+    const b = new BotCombo(parseCombo('3'), 0, cfg, rng(1));
+    const [m1] = mitts(b);
+    const imp = punch('leadUppercut', 'lead', m1.at, { probs: { jab: 0.05, leadHook: 0.05, leadUppercut: 0.9 } });
+    b.onImpact(imp);
+    b.onFinal({ ...imp, base: 'leadHook', probs: { leadHook: 0.8 } });
+    runTo(b, m1.at + 2000);
+    expect(b.result!.verdict.status).toBe('clean');
+  });
+  it('a stray flicker of the other hand isn’t blamed for a miss', () => {
+    const b = new BotCombo(parseCombo('1'), 0, cfg, rng(1));
+    const [m1] = mitts(b);
+    b.onImpact(punch('cross', 'rear', m1.at, { confidence: 0.5 }));
+    runTo(b, m1.at + 3000);
+    expect(m1.reason).not.toBe('wrong hand');
+    expect(b.noShow).toBe(true);
+  });
+  it('a wobble before the right move doesn’t decide it', () => {
+    const b = new BotCombo(parseCombo('roll'), 0, cfg, rng(1));
+    const a = b.cues[0];
+    if (a.kind !== 'attack') throw new Error('expected attack');
+    b.onHead({ kind: 'head', type: 'slipLeft', t: a.at - 250, magnitude: 0.2 });
+    b.onHead({ kind: 'head', type: 'roll', t: a.at - 60, magnitude: 0.4 });
+    runTo(b, a.at + 1500);
+    expect(a.grade).toBe('perfect');
   });
   it('biting on a feint is flagged', () => {
     const b = surpriseAttack(0, cfg, rng(3), true);

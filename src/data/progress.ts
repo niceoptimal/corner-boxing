@@ -2,7 +2,7 @@
 import { adaptLevel, type Difficulty } from '../engine/adaptive';
 import { avgGuardReturn, cleanPct, emptyMetrics, overallCleanPct, totalPunches, type SessionMetrics } from '../engine/metrics';
 import { findWeakPoints, updateSkills, type SkillModel, type WeakPoint } from '../engine/skillModel';
-import { dataChanged, db, getKV, setKV, type SessionRecord } from './db';
+import { dataChanged, db, getKV, readKV, setKV, type SessionRecord } from './db';
 import { existingLog } from '../session/review/moments';
 import { isObj, normalizeLevel, normalizeMetrics, normalizeSkills } from './normalize';
 
@@ -50,12 +50,19 @@ export function hasContent(m: SessionMetrics): boolean {
 export async function finishSession(rec: Omit<SessionRecord, 'id'>, opts: { adapt?: boolean } = {}) {
   if (!hasContent(rec.metrics) && rec.durationSec < 60) return null;
   const id = await db.sessions.add(rec as SessionRecord);
-  const skills = updateSkills(await loadSkills(), rec.metrics, rec.date);
+  try { await learnFrom(rec, opts.adapt !== false); } catch (e) { console.warn('session saved, but skills and level not updated', e); }
+  return id;
+}
+
+/** What the session says about you. Reads strictly: if storage refuses, nothing is written over with defaults. */
+async function learnFrom(rec: Omit<SessionRecord, 'id'>, adapt: boolean) {
+  const skills = updateSkills(normalizeSkills(await readKV<unknown>('skills', null)), rec.metrics, rec.date);
   await setKV('skills', skills);
-  if (opts.adapt !== false) await setKV('difficulty', adaptLevel(await loadDifficulty(), rec.metrics));
+  if (adapt) await setKV('difficulty', adaptLevel(normalizeLevel(await readKV<unknown>('difficulty', null)), rec.metrics));
   const recent = await recentPunchWork();
   const weak = findWeakPoints(recent, skills);
   await setKV('weakPoints', weak);
+  await readKV('weakHistory', null); // throws if storage refuses
   const hist = await loadWeakHistory();
   for (const w of weak) {
     const h = (hist[w.id] ??= { label: w.label, points: [] });
@@ -67,7 +74,6 @@ export async function finishSession(rec: Omit<SessionRecord, 'id'>, opts: { adap
     if (!weak.some((w) => w.id === k) && !h.resolved && hasEvidence(k, recent, skills)) h.resolved = true;
   }
   await setKV('weakHistory', hist);
-  return id;
 }
 
 /** Delete one session from the history. Skills and level keep what they learned from it. */
