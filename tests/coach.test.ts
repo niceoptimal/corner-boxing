@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { bestVoice, sayable, voiceScore } from '../src/lib/speech';
 import { renderSound, SOUND_IDS } from '../src/lib/sfx';
-import { CorrectionCoach, flawLine, roundLine, vary } from '../src/session/coachLines';
+import { CorrectionCoach, flawLine, missingPart, roundLine, vary } from '../src/session/coachLines';
 import { emptyMetrics, MetricsCollector, metricsDelta } from '../src/engine/metrics';
 import { emptySkillModel, findWeakPoints, nextFocus } from '../src/engine/skillModel';
 import { drillFor } from '../src/engine/adaptive';
 import { BotCombo, botConfig, breakDown, PadFlow, type MittCue } from '../src/engine/padBot';
-import { callText, ComboPicker, parseCombo, placementCombo, rng } from '../src/engine/combos';
+import { callText, comboFor, ComboPicker, parseCombo, placementCombo, rng } from '../src/engine/combos';
 import { ReadyGate, RoundClock, type ClockEvent } from '../src/engine/roundClock';
 import { START_LEVEL } from '../src/data/normalize';
 import { scorePlacement } from '../src/engine/placement';
@@ -181,5 +181,17 @@ describe('scores', () => {
   it('placement without data does not pretend to know', () => {
     const p = scorePlacement({ punchClean: null, comboClean: null, headSuccess: null, guardReturnMs: null });
     expect(p.level).toBe(START_LEVEL);
+  });
+});
+
+describe('a drill that is not working', () => {
+  it('names the part that is missing, with the hand of this stance', () => {
+    const c = comboFor('slipL-slipR-roll', 'orthodox');
+    expect(missingPart(c, ['clean', 'clean', 'miss'], 'orthodox')).toMatchObject({ at: 2, name: 'roll' });
+    expect(missingPart(c, ['clean'], 'orthodox')).toMatchObject({ at: 1, name: 'slip right' });
+    expect(missingPart(comboFor('1-2-3', 'orthodox'), ['clean', 'clean', 'miss'], 'orthodox')!.name).toBe('left hook');
+    expect(missingPart(comboFor('1-2-3', 'southpaw'), ['clean', 'clean', 'miss'], 'southpaw')!.name).toBe('right hook');
+    expect(missingPart(comboFor('1b-2b', 'orthodox'), ['clean', 'miss'], 'orthodox')!.name).toBe('cross to the body');
+    expect(missingPart(c, ['clean', 'clean', 'clean'], 'orthodox')).toBeNull();
   });
 });

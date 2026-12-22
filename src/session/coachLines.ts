@@ -1,6 +1,7 @@
 // What the coach says, and when it's worth saying. Pure (no audio, no DOM) so it can be tested.
 import { handName } from '../engine/punchDetector';
-import type { FlawCode, HandRole, PunchBase, PunchEvent, Stance } from '../engine/types';
+import type { FlawCode, HandRole, HeadMoveType, PunchBase, PunchEvent, Stance } from '../engine/types';
+import type { ComboToken } from '../engine/combos';
 import type { SessionMetrics } from '../engine/metrics';
 import { overallCleanPct, totalPunches } from '../engine/metrics';
 import type { Settings } from '../data/settings';
@@ -41,6 +42,23 @@ export function flawShort(code: FlawCode | undefined, hand: HandRole, stance: St
     case 'chinUp': return 'chin down';
     default: return null;
   }
+}
+
+const MOVE: Record<HeadMoveType, { name: string; tip: string }> = {
+  slipLeft: { name: 'slip left', tip: 'Slip a bit wider. Head outside your left shoulder.' },
+  slipRight: { name: 'slip right', tip: 'Slip a bit wider. Head outside your right shoulder.' },
+  roll: { name: 'roll', tip: 'Go lower on the roll. Bend the knees, under it, up on the other side.' },
+  duck: { name: 'duck', tip: 'Go lower on the duck. Bend the knees, back straight.' },
+  pullBack: { name: 'pull back', tip: 'Lean back further. Weight on your back leg.' },
+};
+/** The first part of the combination that never came: what it was, and what helps if it keeps missing. */
+export function missingPart(combo: ComboToken[], hits: readonly string[], stance: Stance): { at: number; name: string; tip: string } | null {
+  const at = combo.findIndex((_, i) => (hits[i] ?? 'miss') === 'miss'), t = combo[at];
+  if (!t) return null;
+  if (t.kind === 'defense') return { at, ...MOVE[t.move] };
+  const side = handName(t.base === 'jab' || t.base.startsWith('lead') ? 'lead' : 'rear', stance);
+  const name = `${t.base === 'jab' || t.base === 'cross' ? t.base : `${side} ${t.base.endsWith('Hook') ? 'hook' : 'uppercut'}`}${t.target === 'body' ? ' to the body' : ''}`;
+  return { at, name, tip: `Throw the ${name} all the way, and start it from your chin.` };
 }
 
 const PRAISE = ['Good.', 'Nice.', 'Sharp.', 'That’s it.', 'Clean.', 'Yes!', 'Beautiful.', 'Crisp.'];

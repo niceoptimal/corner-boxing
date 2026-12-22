@@ -9,7 +9,7 @@ import type { TrackerOutput } from '../engine/tracker';
 import { CameraStage, type StageApi } from './CameraStage';
 import { allowAutoPause, CallChips, capital, Feedback, GetReady, Recovery, useFeedback, usePauseWhenHidden, useReady, useTimers, type BlockResult, type SessionCtx } from './common';
 import { FormWatch, fromGuard, fromMatch, fromPunch } from './review/report';
-import { flawLine, flawShort, praise, vary } from './coachLines';
+import { flawLine, flawShort, missingPart, praise, vary } from './coachLines';
 
 export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: DrillSpec; onDone: (r: BlockResult & { passed: boolean }) => void }) {
   const { settings } = useStore();
@@ -23,6 +23,9 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
   const paused = useRef(false);
   const done = useRef(false);
   const cleanRef = useRef(0), tries = useRef(0), idle = useRef(0), unclear = useRef(0);
+  /** the part that keeps missing, and how often in a row */
+  const stuck = useRef({ at: -1, n: 0 });
+  const [states, setStates] = useState<string[]>([]);
   const lastFlaw = useRef<PunchEvent | null>(null);
   const lastPunch = useRef<PunchEvent | null>(null);
   const watch = useRef<FormWatch>(null as unknown as FormWatch);
@@ -75,6 +78,7 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
       // Nothing thrown twice in a row: wait for the person instead of nagging.
       matcher.current = new ComboMatcher(drill.combo, now, { startWindowMs: idle.current > 1 ? 30000 : 3500, gapMs: 1400, noRush: true });
       lastFlaw.current = null;
+      setStates([]);
       if (drill.combo.length > 1 || tries.current === 0) coach.say(callText(drill.combo, settings.callStyle, settings.stance), tries.current ? 'normal' : 'essential');
       else coach.sfx.tick();
       return;
@@ -92,9 +96,10 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
     idle.current = 0;
     tries.current++;
     setAttempts(tries.current);
+    setStates(r.hits.map((h) => (h === 'wrong' || h === 'flawed' ? 'miss' : h)));
     r.combo.forEach((t, i) => { if (t.kind === 'defense') ctx.metrics.addHeadCall(r.hits[i] === 'clean'); });
     if (r.verdict.status === 'clean') {
-      cleanRef.current++; unclear.current = 0;
+      cleanRef.current++; unclear.current = 0; stuck.current = { at: -1, n: 0 };
       setClean(cleanRef.current);
       coach.sfx.good();
       const left = goal - cleanRef.current;
@@ -110,11 +115,13 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
     } else {
       coach.sfx.bad();
       const f = lastFlaw.current;
-      const reason = r.verdict.reason ?? 'not clean';
+      const gone = r.verdict.reason === 'finish the combo' ? missingPart(r.combo, r.hits, settings.stance) : null;
+      const reason = gone ? `didn’t see the ${gone.name}` : r.verdict.reason ?? 'not clean';
+      stuck.current = gone ? { at: gone.at, n: stuck.current.at === gone.at ? stuck.current.n + 1 : 1 } : { at: -1, n: 0 };
       const form = f?.base !== 'unclear' && f?.verdict.code && f.verdict.reason === reason ? f : null;
       api.mistake(fromMatch(r, lastPunch.current, now, m));
       showFb((form && flawShort(form.verdict.code, form.hand, settings.stance)) ?? reason, 'bad', 2000);
-      coach.say(form ? flawLine(form.verdict.code!, form.base as 'jab', form.hand, settings.stance) : `${capital(reason)}.`, 'essential');
+      coach.say(form ? flawLine(form.verdict.code!, form.base as 'jab', form.hand, settings.stance) : gone && stuck.current.n % 3 === 0 ? gone.tip : `${capital(reason)}.`, 'essential');
       nextAt.current = now + Math.max(1100, coach.freeInMs() + 200);
     }
     if (tries.current >= maxTries) { coach.say('That’s enough for today. We’ll come back to this one.', 'essential'); finish(false); }
@@ -156,7 +163,7 @@ export function DrillRunner({ ctx, drill, onDone }: { ctx: SessionCtx; drill: Dr
         <div className="s-low s-low-full">
           <Feedback fb={fb} />
           <div className="s-num"><span key={clean} className="bump" style={{ color: 'var(--good)' }}>{clean}</span><small>/{goal}</small></div>
-          {drill.combo.length > 1 ? <CallChips combo={drill.combo} states={[]} stance={settings.stance} /> : <div className="s-sub">clean</div>}
+          {drill.combo.length > 1 ? <CallChips combo={drill.combo} states={states} stance={settings.stance} /> : <div className="s-sub">clean</div>}
         </div>
       )}
       {gassed && <Recovery seconds={45} note={gassed} coach={coach} onDone={afterRest} />}
