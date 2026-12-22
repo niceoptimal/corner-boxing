@@ -23,6 +23,11 @@ export interface CalibUi {
 
 export const PUNCHES_PER_TYPE = 5;
 const GUARD_HOLD_MS = 3000;
+/** hands this close to the mouth are a guard (shoulder widths) */
+const GUARD_UP = 1.1;
+// Some box with the front hand low or far out. Asked for long enough, that is their guard: one hand up, the
+// other no lower than this, and held still. It's saved a bit higher than it is, so a hand that sinks still shows.
+const OWN_GUARD = 2, OWN_GUARD_SAVED = 1.3, OWN_GUARD_STILL = 0.35;
 const FRAMING_HOLD_MS = 1500;
 const SMALL_ROOM_MS = 12000;
 const PUNCH_TYPE_TIMEOUT_MS = 25000;
@@ -46,6 +51,9 @@ export class CalibrationSession {
   private guardFrames: { ff: FrameFeatures; frame: PoseFrame }[] = [];
   /** since when they've been standing too close; a small room has to do after a while */
   private tightSince = 0;
+  /** since when a guard has been asked for, and after how long their own will do */
+  private askedAt = 0;
+  ownGuardAfterMs = 8000;
   private punchIdx = 0;
   private punchSince = 0;
   /** last punch with the right hand, taken or not */
@@ -76,8 +84,9 @@ export class CalibrationSession {
         return { step: 'framing', prompt: q.message ?? 'Step back until you’re in, head to hips', progress: q.framing * 0.9 };
       }
       case 'guard': {
-        const still = ff && frame && q.upperBodyOk && ff.lead.guardDist < 1.1 && ff.rear.guardDist < 1.1;
-        if (still) {
+        this.askedAt ||= t;
+        const l = ff?.lead.guardDist ?? 9, r = ff?.rear.guardDist ?? 9, seen = ff && frame && q.upperBodyOk;
+        if (seen && ((l < GUARD_UP && r < GUARD_UP) || this.ownGuard(t, l, r))) {
           if (!this.since) this.since = t;
           this.guardFrames.push({ ff: ff!, frame: frame! });
           const p = (t - this.since) / GUARD_HOLD_MS;
@@ -86,7 +95,7 @@ export class CalibrationSession {
             this.step = 'punches';
             this.punchSince = t;
             const first = PUNCH_LABELS[0];
-            return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(sideName(first, this.stance))}`, progress: 0, punch: first, punchCount: 0, say: `Guard recorded. Now throw ${PUNCHES_PER_TYPE} ${plural(sideName(first, this.stance))}. Return to guard after each one.` };
+            return { step: 'punches', prompt: `Throw ${PUNCHES_PER_TYPE} ${plural(sideName(first, this.stance))}`, progress: 0, punch: first, punchCount: 0, say: `${this.guardFrames.some((g) => Math.max(g.ff.lead.guardDist, g.ff.rear.guardDist) > GUARD_UP) ? 'Your hands are low, but I’ll go with your guard.' : 'Guard recorded.'} Now throw ${PUNCHES_PER_TYPE} ${plural(sideName(first, this.stance))}. Return to guard after each one.` };
           }
           return { step: 'guard', prompt: 'Hold your guard', progress: p };
         }
@@ -102,6 +111,12 @@ export class CalibrationSession {
       default:
         return { step: 'done', prompt: 'Calibration complete', progress: 1 };
     }
+  }
+
+  private ownGuard(t: number, l: number, r: number) {
+    if (t - this.askedAt < this.ownGuardAfterMs || Math.min(l, r) > GUARD_UP || Math.max(l, r) > OWN_GUARD) return false;
+    const first = this.guardFrames[0]?.ff;
+    return !first || (Math.abs(first.lead.guardDist - l) < OWN_GUARD_STILL && Math.abs(first.rear.guardDist - r) < OWN_GUARD_STILL);
   }
 
   /** Feed detected punches while in the punch step. Returns true if accepted. */
@@ -156,8 +171,8 @@ export class CalibrationSession {
       stance: this.stance,
       shoulderWidth: sw || 0.35,
       armLength: arm || 0.55,
-      guardDistLead: median(fr.map((f) => f.ff.lead.guardDist)) || 0.55,
-      guardDistRear: median(fr.map((f) => f.ff.rear.guardDist)) || 0.55,
+      guardDistLead: Math.min(OWN_GUARD_SAVED, median(fr.map((f) => f.ff.lead.guardDist))) || 0.55,
+      guardDistRear: Math.min(OWN_GUARD_SAVED, median(fr.map((f) => f.ff.rear.guardDist))) || 0.55,
       headNeutral: medVec(fr.map((f) => f.ff.headRel)),
       headHipNeutral: medVec(fr.map((f) => f.ff.headHip)),
       headPitch: median(fr.map((f) => f.ff.headPitch)),
